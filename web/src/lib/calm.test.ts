@@ -212,9 +212,9 @@ function palettes(): Record<'light' | 'dark', Record<string, string>> {
   return { light: pick(0), dark: pick(1) }
 }
 
-const MUTED = /^--color-(green|red)|^--color-mom-(neg|pos)|^--color-drawdown/
+const DIRECTION = /^--color-(green|red)|^--color-mom-(neg|pos)|^--color-drawdown/
 /** Every colour text is written in, and every surface it is written on. */
-const TEXT = ['--color-text-primary', '--color-text-muted', '--color-text-secondary', '--color-accent', '--color-green', '--color-green-text', '--color-red', '--color-red-text', '--color-amber']
+const TEXT = ['--color-text-primary', '--color-text-muted', '--color-text-secondary', '--color-accent', '--color-green-text', '--color-red-text', '--color-amber']
 const SURFACES = ['--color-body', '--color-panel', '--color-elevated']
 /** Text on a tint of its own, or on a filled button. */
 const PAIRS = [
@@ -229,15 +229,18 @@ const PAIRS = [
   ['--color-on-accent', '--color-accent-hover'],
   ['--color-body', '--color-text-primary'],
 ]
-const MAX_CHROMA = 0.1
+/** Fills, never text: candles, bars and the place button. A shape needs 3:1. */
+const FILLS = ['--color-green', '--color-red']
+/** The green and red the owner chose for direction (docs/calm-desk-spec.md §4), and no louder. */
+const MAX_CHROMA = 0.19
 
 describe('calm palette', () => {
   const all = palettes()
 
   for (const [name, t] of Object.entries(all)) {
-    test(`${name}: up/down tones are muted (OKLCH chroma ≤ ${MAX_CHROMA})`, () => {
+    test(`${name}: up/down tones are no louder than the desk's green and red (OKLCH chroma ≤ ${MAX_CHROMA})`, () => {
       const loud = Object.entries(t)
-        .filter(([k]) => MUTED.test(k))
+        .filter(([k]) => DIRECTION.test(k))
         .map(([k, v]) => ({ k, v, c: parseColor(v) }))
         .filter((x) => x.c && chroma(x.c) > MAX_CHROMA)
         .map((x) => `${x.k}: ${x.v} (chroma ${chroma(x.c!).toFixed(3)})`)
@@ -252,6 +255,11 @@ describe('calm palette', () => {
       }
       for (const text of TEXT) for (const on of SURFACES) check(text, on)
       for (const [text, on] of PAIRS) check(text!, on!)
+      expect(low).toEqual([])
+    })
+
+    test(`${name}: the fills clear 3:1 on every surface`, () => {
+      const low = FILLS.flatMap((f) => SURFACES.filter((on) => contrast(parseColor(t[f]!)!, parseColor(t[on]!)!) < 3).map((on) => `${f} on ${on}`))
       expect(low).toEqual([])
     })
 
@@ -273,11 +281,17 @@ describe('one look', () => {
     expect(bad).toEqual([])
   })
 
-  test('the stylesheet uses only the seven sizes and never capitals', () => {
+  test('the stylesheet uses only the six sizes and never capitals', () => {
     const css = code(FILES.find((f) => f.rel === join('ui', 'index.css'))!)
     const sizes = [...css.matchAll(/font-size:\s*(\d+)px/g)].map((m) => Number(m[1]))
     expect(sizes.filter((n) => n !== 16)).toEqual([])
     expect(css).not.toMatch(/text-transform:\s*uppercase|monospace/)
+  })
+
+  test('the fill tones are never written with', () => {
+    const bad = SOURCES.filter((f) => /\btext-(green|red)(?![-\w])/.test(code(f))).map((f) => f.rel)
+    expect(bad).toEqual([])
+    expect(code(FILES.find((f) => f.rel === join('ui', 'index.css'))!)).not.toMatch(/(?<![-\w])color:\s*var\(--color-(green|red)\)/)
   })
 
   test('every colour token a class names exists', () => {

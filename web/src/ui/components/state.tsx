@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { Button } from './Button'
-import { StatusDot } from './Tag'
 import { reasonText } from '../../lib/errors'
 import { when } from '../../lib/num'
 import { Notice } from './Notice'
@@ -66,7 +65,6 @@ export function OfflineBlock({
 }) {
   return (
     <div className={`flex flex-col items-center justify-center gap-2 px-3 text-center ${compact ? 'py-3' : 'py-8'}`}>
-      <StatusDot status="unknown" />
       <span className=" text-sm text-text-secondary">{title}</span>
       <span className="text-xs text-text-secondary">{message}</span>
       {onRetry && (

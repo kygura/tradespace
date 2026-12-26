@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router'
-import { Tag, Button, DataTable, DeskThesis, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, PressButton, Rail, SetupsLog, SkeletonRows, type Column, type Term } from '../components'
-import { api, errText, levelsApi, proprApi, signalsApi, thesisApi, type AccountMode, type ProprAgentProposal, type ProprEngineProposal, type ProprProposal, type ProprScanProposal } from '../../lib/api'
-import { ThesisMark } from '../components/ThesisMark'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useLocation, useNavigate } from 'react-router'
+import { Tag, Button, DataTable, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, PressButton, SetupsLog, SkeletonRows, type Column, type Term } from '../components'
+import { api, errText, levelsApi, proprApi, signalsApi, type AccountMode, type ProprProposal } from '../../lib/api'
+import { Briefing } from '../components/Briefing'
+import { LevelsBook } from '../components/trade/LevelsBook'
+import { useMinuteNow } from '../components/plan/useMinuteNow'
+import { resetAt } from '../../lib/accountLine'
+import type { Market } from '../../lib/hl'
 import { TrappedSidePanel } from '../components/TimingPanels'
-import { openMarks } from '../../lib/thesis'
 import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
 import { useMarkets, useVisiblePoll } from '../../lib/hooks'
 import { useProposals } from '../../lib/proposals'
-import { ladderRungs, narrativeBadge, narrativeLine, regimeTitle, todayIdeas, volatilityLine, type IdeaRow } from '../../lib/ideas'
+import { ladderRungs, narrativeBadge, narrativeLine, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { foldLine, signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
 import { DeskNotePanel, useResearch } from '../components/research'
 import { ago, fmt, px, usd, when } from '../../lib/num'
@@ -36,29 +39,17 @@ function ideaPick(x: IdeaRow): Pick {
   }
 }
 
-/** One coin's liquidation levels on a price scale. */
-function CoinLevels({ coin, mark }: { coin: string; mark: number | null }) {
+/** One coin's liquidation and stop levels, as on Trade. A price pressed opens the ticket there with it. */
+function CoinLevels({ coin, market }: { coin: string; market: Market | null }) {
   const q = useVisiblePoll(() => levelsApi.get(coin), 300_000, [coin])
-  const liq = (q.data?.levels ?? []).filter((l) => l.kind === 'liq' && l.sizeUsd != null).map((l) => ({ price: l.price, usd: l.sizeUsd! }))
   const at = q.data?.liq?.at
   return (
-    <div className="min-w-0 p-[var(--panel-pad)]">
-      <div className="flex items-baseline justify-between gap-2 text-sm">
-        <Link to={tradePath(coin)} className="tap font-semibold text-text-primary no-underline hover:underline">
-          {coin}
-        </Link>
-        {at && <span className={`text-xs ${Date.now() - Date.parse(at) > 60 * 60_000 ? 'text-amber' : 'text-text-secondary'}`}>{ago(at)}</span>}
-      </div>
-      {liq.length && mark ? (
-        <Rail coin={coin} now={mark} levels={liq} />
-      ) : q.loading ? (
-        <SkeletonRows />
-      ) : q.error ? (
-        <p className="m-0 py-3 text-sm text-text-secondary">The levels couldn’t be read.</p>
-      ) : (
-        <p className="m-0 py-3 text-sm text-text-secondary">None measured yet.</p>
-      )}
-    </div>
+    <Panel>
+      <PanelHeader title={`${coin} liquidations`}>
+        {at && <span className={Date.now() - Date.parse(at) > 60 * 60_000 ? 'text-amber' : 'text-text-secondary'}>{ago(at)}</span>}
+      </PanelHeader>
+      <LevelsBook coin={coin} view={q} mark={market?.mark ?? null} change={market?.changePct ?? null} />
+    </Panel>
   )
 }
 
@@ -70,9 +61,6 @@ export function Today() {
   const proposals = useProposals()
   // The desk note: read once when Today opens, never polled.
   const research = useResearch()
-  // One read of the open theses for the marks beside coins; a failure just means no marks.
-  const openTheses = useVisiblePoll(() => thesisApi.list('open').then((r) => r.items), 120_000)
-  const marks = useMemo(() => openMarks(openTheses.data), [openTheses.data])
   // The watch's signal queue; a failure just hides the panel.
   const signals = useVisiblePoll(() => signalsApi.list(), 120_000)
   const signalRows = useMemo(() => signalRowsOf(signals.data), [signals.data])
@@ -89,7 +77,7 @@ export function Today() {
   const runs = today?.runs ?? []
   const latest = runs[0]
   const ideas = useMemo(() => todayIdeas(runs), [runs])
-  const mark = (c: string) => markets.data?.find((m) => m.coin === c)?.mark ?? null
+  const market = (c: string) => markets.data?.find((m) => m.coin === c) ?? null
 
   // The idea's ladder, stop and target go into the ticket on Trade. Nothing is saved until he does it there.
   const toPlan = (x: IdeaRow) => {
@@ -113,7 +101,7 @@ export function Today() {
   const toChart = (coin: string, pick: Pick) => navigate(tradePath(coin), { state: { pick } })
 
   const ideaCols: Column<IdeaRow>[] = [
-    { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="inline-flex items-center gap-2"><span className="font-medium text-text-primary">{x.idea.coin}</span><ThesisMark mark={marks.get(x.idea.coin.toUpperCase())} /></span> },
+    { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-semibold text-text-primary">{x.idea.coin}</span> },
     { key: 'side', label: 'Side', priority: 1, render: (x) => <Tag tone={x.idea.side === 'long' ? 'green' : 'red'}>{x.idea.side === 'long' ? 'Long' : 'Short'}</Tag>, list: 'head' },
     { key: 'setup', label: 'Setup', priority: 3, render: (x) => String(x.idea.setup).replace(/_/g, ' ') },
     {
@@ -153,9 +141,6 @@ export function Today() {
 
   const ex = latest?.report?.execution
   const mode = MODE[ex?.mode ?? latest?.mode ?? '']
-  const regime = latest?.report?.regime ?? null
-  const volLine = volatilityLine(runs, 'BTC')
-  const asks = proposals.data && (proposals.data.items.length > 0 || Object.values(proposals.data.modes).includes('approve'))
   const settings = (
     <>
       {proposals.data && <AccountModes modes={proposals.data.modes} onChanged={proposals.refetch} />}
@@ -170,67 +155,35 @@ export function Today() {
   )
 
   return (
-    <PageContainer title="Today">
+    <PageContainer title="Today" quiet>
       {state && stateError && <ErrorBlock since={stateAt} message={stateRetrying ? 'The desk didn’t answer. Trying again in a few seconds.' : stateError} onRetry={() => void refresh()} />}
       <div className="today">
-        <div className="today-main">
-          {asks && (
-            <div id="waiting" className="order-1">
-              <Approvals data={proposals.data!} onChange={proposals.refetch} />
-            </div>
-          )}
-
-          <Panel className="order-2">
-            <PanelHeader title={regime ? regimeTitle(regime) : 'Regime'}>
-              {(regime?.asOf ?? state?.regime?.asOf) && <span className="text-xs text-text-secondary">as of {when((regime?.asOf ?? state?.regime?.asOf)!)}</span>}
-              <Link to="/regime" className="link-btn text-sm">
-                Regime
-              </Link>
-            </PanelHeader>
-            <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
-              <p className="m-0 text-base text-text-primary max-w-[90ch]">
-                {regime?.stance?.text ??
-                  regime?.headline ??
-                  state?.regime?.headline ??
-                  (state ? 'The regime hasn’t been read yet, so its caps aren’t applied.' : stateError ? `The regime couldn’t be read. ${stateRetrying ? 'Trying again in a few seconds.' : stateError}` : 'Reading the regime…')}
-              </p>
-              {!state && stateError && (
-                <div>
-                  <Button onClick={() => void refresh()}>Try again</Button>
-                </div>
-              )}
-              {regime?.prop && <p className="m-0 text-text-muted max-w-[90ch]">{regime.prop}</p>}
-              {volLine && <p className="m-0 text-text-secondary max-w-[90ch]">Volatility: {volLine}</p>}
-              {regime && (
-                <div className="flex flex-wrap gap-1">
-                  {regime.stance?.riskScale != null && <Tag>Risk ×{fmt(regime.stance.riskScale)}</Tag>}
-                  {regime.stance?.maxLeverage != null && <Tag>Propr up to {fmt(regime.stance.maxLeverage, 0)}x</Tag>}
-                  {regime.changeRisk?.band && (
-                    <Tag tone={regime.changeRisk.band === 'high' ? 'amber' : 'gray'}>
-                      Change risk {regime.changeRisk.band}
-                      {regime.changeRisk.lean && regime.changeRisk.lean !== 'none' ? `, leaning ${regime.changeRisk.lean}` : ''}
-                    </Tag>
-                  )}
-                </div>
-              )}
-            </PanelBody>
-          </Panel>
-
-          <div className="order-5">
-            <SetupsLog onChart={(x) => toChart(x.coin, { key: x.id, title: '', lines: entryLines(x) })} />
+        <Briefing />
+        <div className="today-levels">
+          <CoinLevels coin="BTC" market={market('BTC')} />
+          <CoinLevels coin="ETH" market={market('ETH')} />
+        </div>
+        <SetupsLog onChart={(x) => toChart(x.coin, { key: x.id, title: '', lines: entryLines(x) })} />
+        <div className="today-side">
+          <div id="waiting" className={pendingN ? 'today-wait' : undefined}>
+            <Approvals data={proposals.data} error={proposals.error} onChange={proposals.refetch} />
           </div>
+          <ComingUp pending={(proposals.data?.items ?? []).filter((p) => p.status === 'pending')} />
+        </div>
+      </div>
 
-          <Panel className="order-6">
-            <PanelHeader title="Scan ideas">
-              {mode && <Tag tone={mode.tone}>Auto-trader {mode.label}</Tag>}
-              {latest && <span className="text-xs text-text-secondary">{ago(latest.generated_at)}</span>}
-              <Button tier="quiet" onClick={() => loadToday(true)} disabled={todayLoading}>
-                {todayLoading ? 'Reading…' : 'Refresh'}
-              </Button>
-            </PanelHeader>
+      <div className="cols mt-2">
+        <div>
+          <FoldPanel title="Scan ideas" aside={<span className="text-text-secondary">{[ideas.length ? `${ideas.length}` : null, latest ? ago(latest.generated_at) : null].filter(Boolean).join(', ')}</span>}>
             <PanelBody>
+              <div className="flex items-center justify-between gap-2 px-[var(--panel-pad)] pb-2">
+                {mode ? <Tag tone={mode.tone}>Auto-trader {mode.label}</Tag> : <span />}
+                <Button onClick={() => loadToday(true)} disabled={todayLoading}>
+                  {todayLoading ? 'Reading…' : 'Read again'}
+                </Button>
+              </div>
               {todayError && <ErrorBlock message={`Couldn’t read the scan’s ideas. ${todayError}`} onRetry={() => loadToday(true)} />}
-              {ex?.halted && <p className="m-0 px-[var(--panel-pad)] py-2 text-sm text-text-muted">Auto-trader stopped: {reasonText(ex.halted, 'it couldn’t finish its checks.')}</p>}
+              {ex?.halted && <p className="m-0 px-[var(--panel-pad)] py-2 text-text-muted">Auto-trader stopped: {reasonText(ex.halted, 'it couldn’t finish its checks.')}</p>}
               {!today && !todayError ? (
                 <SkeletonRows />
               ) : !latest ? (
@@ -246,51 +199,67 @@ export function Today() {
                   renderOpen={(x) => <IdeaDetail x={x} onPlan={() => toPlan(x)} onChart={() => toChart(x.idea.coin, ideaPick(x))} />}
                 />
               )}
-              <HowToRead terms={IDEA_TERMS}>
+              <HowToRead className="px-[var(--panel-pad)] py-2" terms={IDEA_TERMS}>
                 What the scan found in the last 24 hours, one row per coin, side and setup. Open a row for why, to see it on the chart, or to put it in the
                 ticket on Trade. Nothing is saved or sent from this page.
               </HowToRead>
             </PanelBody>
-          </Panel>
-
-          <div className="order-7 empty:hidden">
-            {signals.data && (
-              <FoldPanel title="Radar signals" aside={<Tag tone={signals.data.unreviewed ? 'amber' : 'gray'}>{signals.data.unreviewed} unreviewed</Tag>}>
-                <PanelBody>
-                  {signals.data.stale && <p className="m-0 px-[var(--panel-pad)] py-1 text-sm text-text-muted">{signals.data.stale}</p>}
-                  {foldLine(signals.data) && <p className="m-0 px-[var(--panel-pad)] py-1 text-sm text-text-muted">{foldLine(signals.data)}</p>}
-                  {signalRows.length === 0 ? (
-                    <EmptyBlock label="The watch hasn’t queued a signal yet." />
-                  ) : (
-                    <DataTable columns={SIGNAL_COLS} rows={signalRows} rowKey={(x) => x.id} />
-                  )}
-                </PanelBody>
-              </FoldPanel>
-            )}
-          </div>
-          <div className="order-8">
-            <DeskNotePanel r={research} theses={state?.theses} />
-          </div>
-          <div className="order-9 grid gap-[var(--gutter)]">{settings}</div>
+          </FoldPanel>
+          {signals.data && (
+            <FoldPanel title="Radar signals" aside={<Tag tone={signals.data.unreviewed ? 'amber' : 'gray'}>{signals.data.unreviewed} unreviewed</Tag>}>
+              <PanelBody>
+                {signals.data.stale && <p className="m-0 px-[var(--panel-pad)] py-1 text-text-muted">{signals.data.stale}</p>}
+                {foldLine(signals.data) && <p className="m-0 px-[var(--panel-pad)] py-1 text-text-muted">{foldLine(signals.data)}</p>}
+                {signalRows.length === 0 ? <EmptyBlock label="The watch hasn’t queued a signal yet." /> : <DataTable columns={SIGNAL_COLS} rows={signalRows} rowKey={(x) => x.id} />}
+              </PanelBody>
+            </FoldPanel>
+          )}
+          <TrappedSidePanel />
         </div>
-
-        <div className="today-side">
-          <Panel className="order-4">
-            <PanelHeader title="Liquidation levels" />
-            <div className="grid grid-cols-2 divide-x divide-border">
-              <CoinLevels coin="BTC" mark={mark('BTC')} />
-              <CoinLevels coin="ETH" mark={mark('ETH')} />
-            </div>
-          </Panel>
-          <div className="order-3 empty:hidden">
-            <DeskThesis />
-          </div>
-          <div className="order-9 empty:hidden">
-            <TrappedSidePanel />
-          </div>
+        <div>
+          <DeskNotePanel r={research} theses={state?.theses} />
+          {settings}
         </div>
       </div>
     </PageContainer>
+  )
+}
+
+/** "Today 14:30", "Tomorrow 01:00", or the day and the time. */
+const soon = (iso: string, now: number) => {
+  const d = new Date(iso)
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000)
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  return `${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`
+}
+
+/** What happens next, from what the desk already knows. */
+function ComingUp({ pending }: { pending: ProprProposal[] }) {
+  const { state, account } = useDesk()
+  const now = useMinuteNow()
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+  const rows: { at: number; when: string; what: string }[] = [
+    ...pending.map((p) => ({ at: Date.parse(p.expires), when: soon(p.expires, now), what: `The ${p.coin} ${p.side} order runs out` })),
+    ...(state?.cooldown?.day ? [{ at: Date.parse(state.cooldown.day.until), when: soon(state.cooldown.day.until, now), what: 'New entries open again' }] : []),
+    ...(state?.cooldown?.coins ?? []).map((c) => ({ at: Date.parse(c.until), when: soon(c.until, now), what: `${c.pair} entries open again` })),
+    { at: resetAt(account, now), when: soon(new Date(resetAt(account, now)).toISOString(), now), what: 'The trading day starts again' },
+    ...(state?.theses ?? []).flatMap((t) => (t.review_by ? [{ at: Date.parse(t.review_by), when: day(t.review_by), what: `Review the ${t.coin} thesis` }] : [])),
+  ]
+    .filter((x) => x.at > now)
+    .sort((a, b) => a.at - b.at)
+    .slice(0, 4)
+  return (
+    <Panel>
+      <PanelHeader title="Coming up" />
+      <dl className="coming">
+        {rows.map((x) => (
+          <div key={x.what}>
+            <dt>{x.when}</dt>
+            <dd>{x.what}</dd>
+          </div>
+        ))}
+      </dl>
+    </Panel>
   )
 }
 
@@ -299,7 +268,7 @@ const words = (id: string) => id.replace(/_/g, ' ')
 
 const SIGNAL_COLS: Column<SignalRow>[] = [
   { key: 'when', label: 'When', priority: 1, render: (x) => ago(x.ts), list: 'end' },
-  { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.coin}</span>, list: 'head' },
+  { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-semibold text-text-primary">{x.coin}</span>, list: 'head' },
   { key: 'sev', label: 'Severity', priority: 2, render: (x) => <Tag tone={x.severity === 'high' ? 'amber' : 'gray'}>{x.severity}</Tag>, list: 'head' },
   { key: 'kinds', label: 'Kinds', priority: 2, render: (x) => `${x.kinds.map(words).join(' + ')}${x.count > 1 ? ` · ${x.count}` : ''}` },
   { key: 'text', label: 'Signal', priority: 1, render: (x) => `${x.text}${x.blocked ? ' (cooling down)' : ''}`, list: 'line' },
@@ -425,45 +394,55 @@ const PROPOSAL_STATUS: Record<ProprProposal['status'], { label: string; tone: 'g
   expired: { label: 'Expired', tone: 'gray' },
 }
 
-function Approvals({ data, onChange }: { data: { modes: Record<string, AccountMode>; items: ProprProposal[] }; onChange: () => void }) {
-  const asking = Object.values(data.modes).includes('approve')
-  const pending = data.items.filter((p) => p.status === 'pending')
-  const recent = data.items.filter((p) => p.status !== 'pending').slice(0, 5)
+function Approvals({ data, error, onChange }: { data: { modes: Record<string, AccountMode>; items: ProprProposal[] } | null; error: string | null; onChange: () => void }) {
+  const pending = (data?.items ?? []).filter((p) => p.status === 'pending')
+  const recent = (data?.items ?? []).filter((p) => p.status !== 'pending').slice(0, 5)
   return (
     <Panel>
-      <PanelHeader title="Orders to approve">
-        <Tag tone={pending.length ? 'amber' : 'gray'}>{pending.length} waiting</Tag>
-      </PanelHeader>
-      <PanelBody>
-        <div className="p-[var(--panel-pad)] flex flex-col gap-3">
-          {!pending.length && (
-            <p className="m-0 text-sm text-text-muted">
-              {asking ? 'Nothing waiting. An account on Ask me first sends nothing until you approve it here.' : 'Nothing waiting. Every account is on Dry run or Automatic.'}
-            </p>
-          )}
-          {pending.map((p) => (
-            <ProposalRow key={p.id} p={p} first={p === pending[0]} onChange={onChange} />
-          ))}
-          {recent.length > 0 && (
-            <details className="fill-from">
-              <summary>Answered lately ({recent.length})</summary>
-              <div className="flex flex-col gap-3 pt-2">
-                {recent.map((p) => (
-                  <ProposalRow key={p.id} p={p} first={false} onChange={onChange} />
-                ))}
-              </div>
-            </details>
-          )}
-        </div>
-      </PanelBody>
+      <PanelHeader title="Waiting for your OK">{pending.length > 0 && <Tag tone="amber">{pending.length} waiting</Tag>}</PanelHeader>
+      {!data && error && <ErrorBlock message={error} onRetry={onChange} />}
+      {data && !pending.length && <p className="m-0 p-[var(--panel-pad)] text-text-muted">Nothing is waiting for you.</p>}
+      {pending.map((p) => (
+        <ProposalRow key={p.id} p={p} first={p === pending[0]} onChange={onChange} />
+      ))}
+      {recent.length > 0 && (
+        <details className="fill-from px-[var(--panel-pad)] border-t border-border py-1">
+          <summary>Answered lately ({recent.length})</summary>
+          <ul className="m-0 p-0 list-none grid gap-2 pb-2">
+            {recent.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <b className="font-semibold">
+                  {p.coin} {p.side}
+                </b>
+                <Tag tone={PROPOSAL_STATUS[p.status].tone}>{PROPOSAL_STATUS[p.status].label}</Tag>
+                <span className="text-text-secondary">{ago(p.decidedAt)}</span>
+                {p.reasons.length > 0 && <span className="basis-full text-text-muted">{p.reasons.map((r) => reasonText(r, 'a check couldn’t be read')).join(' ')}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </Panel>
   )
+}
+
+/** The order as its sender wrote it, whichever of the three sent it. */
+function orderOf(p: ProprProposal) {
+  if (p.source === 'agent') {
+    const l = p.ladder
+    return { from: p.caller.name, legs: l.rungs.map((r) => ({ px: r.px, qty: r.qty })), avg: l.avgEntry, stop: l.stop, targets: l.targets, riskUsd: l.riskUsd, riskPct: l.riskPct, rr: null, lev: l.leverage, why: p.input.reason ?? null }
+  }
+  if (p.source === 'engine') {
+    const z = p.sized
+    return { from: p.label ?? 'The engine', legs: z.legs.map((l) => ({ px: l.price, qty: l.qty })), avg: null, stop: z.stop, targets: z.targets, riskUsd: z.riskUsd, riskPct: z.riskPct, rr: z.rr, lev: z.setLeverage, why: p.intent.reason ?? null }
+  }
+  const l = p.plan
+  return { from: 'The scan', legs: (l.rungs ?? []).map((r) => ({ px: r.px, qty: r.qty })), avg: l.avgEntry, stop: l.stop, targets: [l.target], riskUsd: l.riskUsd, riskPct: l.riskPct, rr: l.rrAvg || l.rr, lev: l.proprLeverage, why: p.setup.replace(/_/g, ' ') }
 }
 
 function ProposalRow({ p, first, onChange }: { p: ProprProposal; first: boolean; onChange: () => void }) {
   // One answer per order: while one button waits, the other is locked too.
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
-  const st = PROPOSAL_STATUS[p.status]
   const act = async (what: 'approve' | 'reject') => {
     setBusy(what)
     try {
@@ -473,82 +452,44 @@ function ProposalRow({ p, first, onChange }: { p: ProprProposal; first: boolean;
       onChange()
     }
   }
+  const o = orderOf(p)
+  const qty = o.legs.reduce((t, l) => t + (Number(l.qty) || 0), 0)
+  const facts: [string, ReactNode][] = [
+    ['Size', qty ? `${fmt(qty, 6)} ${p.coin}` : '—'],
+    ['Stop', <span className="text-red-text">{px(o.stop)}</span>],
+    [o.targets.length > 1 ? 'Targets' : 'Target', o.targets.length ? <span className="text-green-text">{o.targets.map((t) => px(t)).join(' / ')}</span> : 'None'],
+    ['If it fails', `−${usd(o.riskUsd)}, ${fmt(o.riskPct)}%`],
+    ...(o.rr != null ? [['Reward to risk', fmt(o.rr)] as [string, ReactNode]] : []),
+    ['Leverage', `${fmt(o.lev, 1)}x`],
+  ]
   return (
-    <div className="flex flex-col gap-1 text-sm border-b border-border-subtle pb-2 last:border-b-0 last:pb-0">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <span className="text-base font-medium text-text-primary">
-          {p.coin} {p.side}
-        </span>
-        <Tag tone="gray">{p.source === 'agent' ? `agent · ${p.caller.name}` : p.source === 'engine' ? `engine · ${p.label ?? p.accountId}` : 'scan'}</Tag>
-        {p.source === 'executor' && <span className="text-text-secondary">{p.setup.replace(/_/g, ' ')}</span>}
-        <Tag tone={st.tone}>{st.label}</Tag>
-        <span className="text-xs text-text-secondary">{p.status === 'pending' ? `proposed ${ago(p.created)}, expires ${when(p.expires)}` : `${ago(p.decidedAt)}`}</span>
-      </div>
-      {p.source === 'agent' ? <AgentLegs p={p} /> : p.source === 'engine' ? <EngineLegs p={p} /> : <ScanPlan p={p} />}
-      {p.status === 'pending' && (
-        <p className="m-0 text-text-muted">
-          {p.source === 'agent'
-            ? 'As the agent sent it. Approving runs the ladder checks again (pause, firm rules, size caps, stop, the live price) on the fresh account; if anything fails, nothing is sent.'
-            : p.source === 'engine'
-              ? 'As the engine sized it for this account. Approving evaluates it again on the fresh account and the live price; if any check now fails, nothing is sent.'
-              : 'As proposed at the scan. Approving rebuilds it at the live price and runs every check again; if anything fails, nothing is sent.'}
+    <div className="p-[var(--panel-pad)] grid gap-2.5 border-b border-border last:border-b-0">
+      <div>
+        <p className="m-0 text-lg font-semibold">
+          {p.coin} {p.side}, {o.legs.length > 1 ? `${o.legs.length} limits from ${px(o.legs[0]?.px)} to ${px(o.legs[o.legs.length - 1]?.px)}` : `limit ${px(o.legs[0]?.px ?? o.avg)}`}
         </p>
-      )}
-      {p.status !== 'pending' && p.reasons.length > 0 && <p className="m-0 text-text-secondary">{p.reasons.map((r) => reasonText(r, 'a check couldn’t be read')).join(' · ')}</p>}
-      {p.status === 'pending' && (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <PressButton tier={first ? 'primary' : 'plain'} waiting="Checking and sending…" failed="Not sent" recheck={onChange} disabled={busy === 'reject'} onPress={() => act('approve')}>
-            Approve
-          </PressButton>
-          <PressButton waiting="Rejecting…" failed="Not rejected" recheck={onChange} disabled={busy === 'approve'} onPress={() => act('reject')}>
-            Reject
-          </PressButton>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function ScanPlan({ p }: { p: ProprScanProposal }) {
-  const n = p.plan.rungs?.length ?? 0
-  return (
-    <p className="m-0 tabular text-text-secondary">
-      {n} order{n === 1 ? '' : 's'}
-      {n > 1 ? ` from ${px(p.plan.rungs[0]?.px)} to ${px(p.plan.rungs[n - 1]?.px)}` : ''}, average {px(p.plan.avgEntry)} · stop {px(p.plan.stop)} · target {px(p.plan.target)} · R:R {fmt(p.plan.rrAvg || p.plan.rr)} ·{' '}
-      {usd(p.plan.riskUsd)} at risk ({fmt(p.plan.riskPct)}%) · Propr {fmt(p.plan.proprLeverage, 1)}x
-    </p>
-  )
-}
-
-/** An agent ladder's legs: each post-only limit, then the shared stop and targets, and the agent's reason. */
-function AgentLegs({ p }: { p: ProprAgentProposal }) {
-  const l = p.ladder
-  return (
-    <div className="flex flex-col gap-1 tabular text-text-secondary">
-      <ul className="m-0 pl-4">
-        {l.rungs.map((r, i) => (
-          <li key={i}>
-            limit {p.side === 'long' ? 'buy' : 'sell'} {r.qty} at {px(r.px)}
-          </li>
+        <p className="m-0 text-text-secondary">
+          {o.from}, until {when(p.expires)}
+        </p>
+      </div>
+      <dl className="kv kv--two">
+        {facts.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
         ))}
-      </ul>
-      <p className="m-0">
-        average {px(l.avgEntry)} · stop {px(l.stop)} · {l.targets.length ? `target${l.targets.length === 1 ? '' : 's'} ${l.targets.map((t) => px(t)).join(', ')}` : 'no target'} · {usd(l.riskUsd)} at risk ({fmt(l.riskPct)}%) · {fmt(l.leverage, 1)}x if all fill
-      </p>
-      {p.input.reason && <p className="m-0 text-text-muted">“{p.input.reason}”</p>}
-    </div>
-  )
-}
-
-/** An engine proposal: the legs the engine sized for the account, the stop, the targets and the risk. */
-function EngineLegs({ p }: { p: ProprEngineProposal }) {
-  const z = p.sized
-  return (
-    <div className="flex flex-col gap-1 tabular text-text-secondary">
-      <p className="m-0">
-        {z.legs.map((l) => `${l.qty} at ${px(l.price)}`).join(', ')} · stop {px(z.stop)} · {z.targets.length ? `target${z.targets.length === 1 ? '' : 's'} ${z.targets.map((t) => px(t)).join(', ')}` : 'no target'} · {usd(z.riskUsd)} at risk ({fmt(z.riskPct)}%) · R:R {fmt(z.rr)} · {fmt(z.setLeverage, 1)}x
-      </p>
-      {p.intent.reason && <p className="m-0 text-text-muted">“{p.intent.reason}”</p>}
+      </dl>
+      {o.why && <p className="m-0 text-text-muted">{o.why}</p>}
+      <div className="answers">
+        <PressButton tier={first ? 'primary' : 'plain'} waiting="Checking and sending…" failed="Not sent" recheck={onChange} disabled={busy === 'reject'} onPress={() => act('approve')}>
+          Approve
+        </PressButton>
+        <PressButton waiting="Refusing…" failed="Not refused" recheck={onChange} disabled={busy === 'approve'} onPress={() => act('reject')}>
+          Refuse
+        </PressButton>
+      </div>
+      <p className="m-0 text-xs text-text-secondary">Approving checks it again at the price then. If a check fails, nothing is sent.</p>
     </div>
   )
 }
@@ -580,7 +521,7 @@ function AccountModes({ modes, onChanged }: { modes: Record<string, AccountMode>
     <FoldPanel title="Account modes">
       <div className="p-[var(--panel-pad)] flex flex-col gap-3">
         <p className="m-0 text-sm text-text-muted max-w-[90ch]">
-          Each account has its own mode. Dry run sends nothing (the default). Ask me first queues each order under Orders to approve. Automatic sends it; only your signed-in session can switch an account to it, and orders still need live trading to be switched on for the desk.
+          Each account has its own mode. Dry run sends nothing (the default). Ask me first queues each order under Waiting for your OK. Automatic sends it; only your signed-in session can switch an account to it, and orders still need live trading to be switched on for the desk.
         </p>
         {!rows.length && <p className="m-0 text-sm text-text-muted">{accounts.data ? 'No account is listed on the desk.' : (accounts.error ?? 'Loading the accounts…')}</p>}
         {rows.map((a) => (

@@ -1,69 +1,92 @@
-import { Fragment } from 'react'
 import { EmptyBlock, ErrorBlock, SkeletonRows } from '..'
 import type { ChartLevelsView } from '../../../lib/api'
 import { hlBook } from '../../../lib/hl'
 import { useVisiblePoll, type Loaded } from '../../../lib/hooks'
-import { ago, compact, fmt, pct, px, usdCompact } from '../../../lib/num'
+import { ago, compact, fmt, pct, px, signClass, usdCompact } from '../../../lib/num'
 
+const short = (x: number | null | undefined) => usdCompact(x).replace('.0', '')
 const OLD_MS = 60 * 60_000
 
-/** Liquidation and stop clusters set out like an order book: price down the left, the size as a bar behind the row. */
-export function LevelsBook({ coin, view, mark }: { coin: string; view: Loaded<ChartLevelsView>; mark: number | null }) {
+type Level = ChartLevelsView['levels'][number]
+
+/** Where positions get liquidated and stops rest, set out like an order book: shorts above the price in green, longs
+ * below in red, the price between them. Pressing a row takes its price into the ticket. */
+export function LevelsBook({ coin, view, mark, change, onPrice }: { coin: string; view: Loaded<ChartLevelsView>; mark: number | null; change: number | null; onPrice?: (price: number) => void }) {
   const v = view.data?.coin === coin.toUpperCase() ? view.data : null
   if (!v) return view.loading ? <SkeletonRows rows={5} /> : <ErrorBlock message={view.error ?? 'The levels couldn’t be read.'} onRetry={view.refetch} />
-  const rows = v.levels.filter((l) => (l.kind === 'liq' || l.kind === 'stops') && l.price > 0).sort((a, b) => b.price - a.price)
-  if (!rows.length) return <EmptyBlock label={`No liquidation or stop levels for ${coin} yet.`} />
-  const top = Math.max(...rows.map((l) => l.sizeUsd ?? 0), 1)
+  const all = v.levels.filter((l) => (l.kind === 'liq' || l.kind === 'stops') && l.price > 0).sort((a, b) => b.price - a.price)
+  if (!all.length) return <EmptyBlock label={`No liquidation or stop levels for ${coin} yet.`} />
+  const shorts = all.filter((l) => l.side === 'short')
+  const longs = all.filter((l) => l.side === 'long')
+  const most = Math.max(...all.map((l) => l.sizeUsd ?? 0), 1)
   const at = v.liq?.at ?? v.stops?.at ?? null
   const old = at != null && Date.now() - Date.parse(at) > OLD_MS
-  const nowAt = mark == null ? -1 : rows.findIndex((l) => l.price < mark)
-  const here = (
-    <li className="book-now">
-      <span>{px(mark)}</span>
-      <span className="col-span-3 font-normal text-text-secondary">Price now</span>
-    </li>
-  )
-  return (
-    <>
-      <ul className="book tabular">
-        <li className="book-head">
-          <span>Price</span>
-          <span>What</span>
-          <span>Size</span>
-          <span>Away</span>
-        </li>
-        {rows.map((l, i) => (
-          <Fragment key={`${l.kind} ${l.price} ${i}`}>
-            {i === nowAt && here}
-            <li>
-              <i aria-hidden="true" className={l.kind === 'liq' ? 'bg-amber-bg' : 'bg-elevated'} style={{ width: `${((l.sizeUsd ?? 0) / top) * 100}%` }} />
-              <span className="text-text-primary">{px(l.price)}</span>
-              <span className={l.kind === 'liq' ? 'text-amber' : 'text-text-muted'} title={`${l.side}s, ${l.tag}`}>
-                {l.kind === 'liq' ? 'Liq' : 'Stops'} {l.side === 'long' ? 'L' : 'S'}
-              </span>
-              <span>
-                {l.tag === 'estimated' ? '~' : ''}
-                {usdCompact(l.sizeUsd)}
-              </span>
-              <span className="text-text-secondary">{mark ? pct((l.price / mark - 1) * 100, 1) : '—'}</span>
+  const sum = (rows: Level[]) => rows.reduce((t, l) => t + (l.kind === 'liq' ? (l.sizeUsd ?? 0) : 0), 0)
+  const [s, l] = [sum(shorts), sum(longs)]
+  const top = (rows: Level[]) => rows.reduce<Level | null>((a, b) => ((b.sizeUsd ?? 0) > (a?.sizeUsd ?? 0) ? b : a), null)
+
+  const list = (rows: Level[], label: string) => {
+    const big = top(rows)
+    return (
+      <ul className="book book--four" aria-label={label}>
+        {rows.map((r, i) => {
+          const inside = (
+            <>
+              <i aria-hidden="true" style={{ width: `${((r.sizeUsd ?? 0) / most) * 100}%` }} />
+              <span>{px(r.price)}</span>
+              <span>{r.kind === 'liq' ? `${r.tag === 'estimated' ? '~' : ''}${short(r.sizeUsd)}` : ''}</span>
+              <span>{r.kind === 'stops' ? short(r.sizeUsd) : ''}</span>
+              <span className="text-text-secondary">{mark ? pct((r.price / mark - 1) * 100, 1) : '—'}</span>
+            </>
+          )
+          const row = { className: `book-row ${r === big ? 'book-row--big' : ''}`, 'data-side': r.side === 'short' ? 'up' : 'down' }
+          return (
+            <li key={`${r.kind} ${r.price} ${i}`}>
+              {onPrice ? (
+                <button type="button" {...row} title="Take this price into the ticket" onClick={() => onPrice(r.price)}>
+                  {inside}
+                </button>
+              ) : (
+                <div {...row}>{inside}</div>
+              )}
             </li>
-          </Fragment>
-        ))}
-        {mark != null && nowAt === -1 && here}
+          )
+        })}
       </ul>
-      <p className={`m-0 px-[var(--panel-pad)] py-1.5 text-xs ${old ? 'text-amber' : 'text-text-secondary'}`}>
-        L is longs, S is shorts.{at ? ` Read ${ago(at)}.` : ''}
-      </p>
-    </>
+    )
+  }
+  return (
+    <div className="ladder tabular">
+      <div className="book-head book--four" aria-hidden="true">
+        <span>Price</span>
+        <span>Liquidations</span>
+        <span>Stops</span>
+        <span>Away</span>
+      </div>
+      {list(shorts, `${coin} shorts, above the price`)}
+      <div className="book-now">
+        <b>{px(mark)}</b>
+        <span className={signClass(change)}>{pct(change)}</span>
+      </div>
+      {list(longs, `${coin} longs, below the price`)}
+      {s + l > 0 && (
+        <div className="split">
+          <span style={{ flex: Math.max(s, (s + l) * 0.3) }}>Shorts {fmt((s / (s + l)) * 100, 0)}%</span>
+          <span style={{ flex: Math.max(l, (s + l) * 0.3) }}>Longs {fmt((l / (s + l)) * 100, 0)}%</span>
+        </div>
+      )}
+      {old && <p className="book-note text-amber">Read {ago(at)}, so it may have moved.</p>}
+    </div>
   )
 }
 
-const DEPTH = 12
+const DEPTH = 24
 /** Sizes run from thousandths to millions, so the decimals follow the figure. */
 const size = (n: number) => (n >= 10_000 ? compact(n) : fmt(n, n < 1 ? 4 : n < 100 ? 2 : 0))
 
-/** Hyperliquid's order book for the coin, read every five seconds while its tab is up. */
-export function OrderBook({ coin }: { coin: string }) {
+/** Hyperliquid's order book for the coin, read every five seconds while it is in sight. It shows as many rows a side as
+ * its tile has room for, the ones nearest the price first. */
+export function OrderBook({ coin, onPrice }: { coin: string; onPrice?: (price: number) => void }) {
   const q = useVisiblePoll(() => hlBook(coin), 5_000, [coin])
   if (!q.data) return q.loading ? <SkeletonRows rows={6} /> : <ErrorBlock message={q.error ?? 'Hyperliquid isn’t answering right now.'} onRetry={q.refetch} />
   const add = (side: { px: number; sz: number }[]) => {
@@ -73,36 +96,37 @@ export function OrderBook({ coin }: { coin: string }) {
   const bids = add(q.data.bids)
   const asks = add(q.data.asks)
   if (!bids.length || !asks.length) return <EmptyBlock label={`Hyperliquid has no order book for ${coin}.`} />
-  const top = Math.max(bids[bids.length - 1]!.total, asks[asks.length - 1]!.total)
+  // The bars compare the rows in sight, about a dozen a side.
+  const near = (side: { total: number }[]) => side[Math.min(side.length, 12) - 1]!.total
+  const most = Math.max(near(bids), near(asks))
   const gap = asks[0]!.px - bids[0]!.px
   const row = (l: { px: number; sz: number; total: number }, ask: boolean) => (
     <li key={l.px}>
-      <i aria-hidden="true" className={ask ? 'bg-red-bg' : 'bg-green-bg'} style={{ width: `${(l.total / top) * 100}%` }} />
-      <span className={ask ? 'text-red-text' : 'text-green-text'}>{px(l.px)}</span>
-      <span>{size(l.sz)}</span>
-      <span>{size(l.total)}</span>
+      <button type="button" tabIndex={-1} className="book-row" data-side={ask ? 'down' : 'up'} onClick={() => onPrice?.(l.px)}>
+        <i aria-hidden="true" style={{ width: `${Math.min(1, l.total / most) * 100}%` }} />
+        <span>{px(l.px)}</span>
+        <span>{size(l.sz)}</span>
+        <span className="text-text-muted">{size(l.total)}</span>
+      </button>
     </li>
   )
   return (
     <div className="depth tabular">
-      <div className="book book--three">
-        <div className="book-head">
-          <span>Price</span>
-          <span>Size, {coin}</span>
-          <span>Total</span>
-        </div>
+      <div className="book-head">
+        <span>Order book</span>
+        <span>Size</span>
+        <span>Total</span>
       </div>
-      <ul className="book book--three depth-asks" aria-label="Asks">
+      <ul className="book depth-asks" aria-label="Asks">
         {[...asks].reverse().map((l) => row(l, true))}
       </ul>
-      <div className="book book--three">
-        <div className="book-now">
-          <span>{px((asks[0]!.px + bids[0]!.px) / 2)}</span>
-          <span className="font-normal text-text-secondary">Spread {px(gap)}</span>
-          <span className="font-normal text-text-secondary">{pct((gap / bids[0]!.px) * 100, 3)}</span>
-        </div>
+      <div className="book-now">
+        <span className="text-text-muted">Spread</span>
+        <span>
+          {px(gap)} <span className="text-text-muted">{pct((gap / bids[0]!.px) * 100, 3).replace('+', '')}</span>
+        </span>
       </div>
-      <ul className="book book--three" aria-label="Bids">
+      <ul className="book" aria-label="Bids">
         {bids.map((l) => row(l, false))}
       </ul>
     </div>

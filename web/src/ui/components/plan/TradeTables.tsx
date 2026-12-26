@@ -8,7 +8,7 @@ import type { PriceLevel } from '../../../lib/chart-levels'
 import { useDesk } from '../../../lib/desk'
 import { useMids } from '../../../lib/hooks'
 import { fmt, pct, px, rMult, signClass, usd, usdSigned, when } from '../../../lib/num'
-import { lockFor, openPnlUsd, timeLeft } from '../../../lib/position'
+import { lockFor, openPnlUsd, rSoFar, timeLeft } from '../../../lib/position'
 import { needsResearch } from '../../../lib/research'
 import { say } from '../../../lib/said'
 import type { DeskState, Plan, PlanStatus, Row } from '../../../lib/types'
@@ -19,7 +19,7 @@ import { PositionBar } from './PositionBar'
 import { RevealPnl } from './RevealPnl'
 
 export const SideTag = ({ side }: { side: 'long' | 'short' }) => <Tag tone={side === 'long' ? 'green' : 'red'}>{side === 'long' ? 'Long' : 'Short'}</Tag>
-const Coin = ({ children }: { children: string }) => <span className="font-medium text-text-primary">{children}</span>
+const Coin = ({ children }: { children: string }) => <span className="font-semibold text-text-primary">{children}</span>
 
 // ---------- open and placed ----------
 
@@ -29,6 +29,14 @@ export function rowLines(r: Pick<Row, 'entry' | 'stop' | 'target'>): PriceLevel[
     ...(r.stop != null ? [{ price: r.stop, label: 'Stop', kind: 'stop' as const }] : []),
     ...(r.target != null ? [{ price: r.target, label: 'Target', kind: 'target' as const }] : []),
   ]
+}
+
+/** Sizes from thousandths of a bitcoin to millions of a small coin. */
+const sizeOf = (n: number) => fmt(n, n < 1 ? 4 : n < 100 ? 2 : 0)
+
+function RSoFar({ r, mid }: { r: Row; mid: number | null }) {
+  const x = rSoFar(r.side, r.entry, r.stop, mid)
+  return <span className={`font-semibold ${signClass(x)}`}>{rMult(x, 1)}</span>
 }
 
 export const liveRows = (state: DeskState) => state.rows.filter((r) => r.status === 'open' || r.status === 'planned')
@@ -41,22 +49,17 @@ export function OpenTable({ state, onChart }: { state: DeskState; onChart: (r: R
   const cols: Column<Row>[] = [
     { key: 'pair', label: 'Coin', priority: 1, sortValue: (r) => r.pair, render: (r) => <Coin>{r.pair}</Coin>, list: 'head' },
     { key: 'side', label: 'Side', priority: 1, sortValue: (r) => r.side, render: (r) => <SideTag side={r.side} />, list: 'head' },
-    {
-      key: 'status',
-      label: 'Status',
-      priority: 2,
-      sortValue: (r) => r.status,
-      render: (r) => (r.gate?.override || r.flags.length ? <Tag tone="amber">{r.status === 'planned' ? 'Placed' : 'Open'}, against the rules</Tag> : <Tag>{r.status === 'planned' ? 'Placed' : 'Open'}</Tag>),
-      list: 'head',
-    },
-    { key: 'size', label: 'Value', priority: 2, align: 'right', sortValue: (r) => r.size_usd ?? 0, render: (r) => usd(r.size_usd) },
-    { key: 'entry', label: 'Entry', priority: 1, align: 'right', render: (r) => px(r.entry) },
-    { key: 'now', label: 'Price', priority: 1, align: 'right', render: (r) => px(mid(r)) },
-    { key: 'stop', label: 'Stop', priority: 1, align: 'right', render: (r) => (r.stop == null ? <span className="text-red-text">None</span> : px(r.stop)) },
-    { key: 'target', label: 'Target', priority: 2, align: 'right', render: (r) => px(r.target) },
-    { key: 'risk', label: 'Risk', priority: 2, align: 'right', sortValue: (r) => r.risk_pct ?? 0, render: (r) => `${fmt(r.risk_pct)}%` },
-    { key: 'where', label: 'Stop to target', priority: 1, align: 'right', render: (r) => (r.status === 'open' ? <PositionBar compact side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} /> : 'Not filled'), list: 'end' },
-    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => acctName(r, state) },
+    { key: 'size', label: 'Size', priority: 2, align: 'right', sortValue: (r) => r.size_usd ?? 0, render: (r) => (r.size_usd && r.entry ? sizeOf(r.size_usd / r.entry) : '—'), list: 'hide' },
+    { key: 'entry', label: 'Entry', priority: 1, align: 'right', render: (r) => px(r.entry), list: 'hide' },
+    { key: 'now', label: 'Price', priority: 2, align: 'right', render: (r) => px(mid(r)), list: 'hide' },
+    { key: 'stop', label: 'Stop', priority: 1, align: 'right', render: (r) => (r.stop == null ? <span className="text-red-text">None</span> : <span className="text-red-text">{px(r.stop)}</span>), list: 'hide' },
+    { key: 'target', label: 'Target', priority: 2, align: 'right', render: (r) => <span className="text-green-text">{px(r.target)}</span>, list: 'hide' },
+    { key: 'where', label: 'Stop to target', priority: 1, render: (r) => <PositionBar waiting={r.status === 'planned'} side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} />, list: 'hide' },
+    { key: 'r', label: 'Result', priority: 1, align: 'right', render: (r) => (r.status === 'planned' ? <span className="text-text-secondary">Not filled</span> : <RSoFar r={r} mid={mid(r)} />), list: 'end' },
+    { key: 'line', label: '', priority: 1, listOnly: true, render: (r) => <PositionBar wide waiting={r.status === 'planned'} side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} />, list: 'line' },
+    { key: 'risk', label: 'Risk', priority: 2, align: 'right', sortValue: (r) => r.risk_pct ?? 0, render: (r) => `${fmt(r.risk_pct)}%`, list: 'hide' },
+    { key: 'rules', label: 'Rules', priority: 3, render: (r) => (r.gate?.override || r.flags.length ? <Tag tone="amber">Against the rules</Tag> : <span className="text-text-muted">Kept</span>), list: 'hide' },
+    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => acctName(r, state), list: 'hide' },
   ]
   return <DataTable columns={cols} rows={list} rowKey={(r) => r.id} sortable openLabel={(r) => `${r.pair} ${r.side}`} renderOpen={(r) => <TradeDetail r={r} mid={mid(r)} onChart={() => onChart(r)} />} />
 }
@@ -249,6 +252,15 @@ function PlanDetail({ p, m, state, now }: { p: Plan; m: ReturnType<typeof planMa
 
 export const closedRows = (state: DeskState) => state.rows.filter((r) => r.status === 'closed')
 
+/** How long a trade was on: "2h 10m", "1d 4h". */
+export function heldFor(ms: number): string {
+  if (!(ms > 0)) return '—'
+  const min = Math.max(1, Math.round(ms / 60_000))
+  const [d, h, m] = [Math.floor(min / 1440), Math.floor((min % 1440) / 60), min % 60]
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`
+}
+const held = (r: Row) => heldFor(Date.parse(r.closed ?? '') - Date.parse(r.opened ?? ''))
+
 export function ClosedTable({ state }: { state: DeskState }) {
   const [all, setAll] = useState(false)
   const list = useMemo(() => closedRows(state).sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? '')), [state])
@@ -259,8 +271,10 @@ export function ClosedTable({ state }: { state: DeskState }) {
     { key: 'when', label: 'Closed', priority: 1, sortValue: (r) => r.closed ?? '', render: (r) => <span className="whitespace-nowrap">{when(r.closed)}</span>, list: 'fact' },
     { key: 'entry', label: 'Entry', priority: 3, align: 'right', render: (r) => px(r.entry) },
     { key: 'exit', label: 'Exit', priority: 3, align: 'right', render: (r) => px(r.exit) },
-    { key: 'r', label: 'R', priority: 1, align: 'right', sortValue: (r) => r.realized_r ?? -Infinity, render: (r) => <span className={signClass(r.realized_r)}>{rMult(r.realized_r)}</span>, list: 'end' },
+    { key: 'size', label: 'Size', priority: 4, align: 'right', render: (r) => (r.size_usd && r.entry ? sizeOf(r.size_usd / r.entry) : '—') },
+    { key: 'r', label: 'R', priority: 1, align: 'right', sortValue: (r) => r.realized_r ?? -Infinity, render: (r) => <span className={`font-semibold ${signClass(r.realized_r)}`}>{rMult(r.realized_r)}</span>, list: 'end' },
     { key: 'pnl', label: 'Result', priority: 1, align: 'right', sortValue: (r) => r.pnl_usd ?? -Infinity, render: (r) => <span className={signClass(r.pnl_usd)}>{usdSigned(r.pnl_usd)}</span>, list: 'end' },
+    { key: 'held', label: 'Held', priority: 4, align: 'right', render: held },
     { key: 'pct', label: 'Of account', priority: 4, align: 'right', sortValue: (r) => r.pnl_pct ?? -Infinity, render: (r) => <span className={signClass(r.pnl_pct)}>{pct(r.pnl_pct)}</span> },
     { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => acctName(r, state) },
     {

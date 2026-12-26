@@ -1,10 +1,10 @@
 // The shared parts every page is built from. docs/design.md says when to use which.
 export { Button, PressButton, type ButtonTier, type ButtonProps } from './Button'
 export { Field } from './Field'
+export { Gauge } from './Gauge'
 export { Meter } from './Meter'
 export { Notice } from './Notice'
 export { OpenRow } from './OpenRow'
-export { Rail } from './Rail'
 export { Sheet } from './Sheet'
 export { Tabs, type Tab } from './Tabs'
 export { Tag, StatusDot, type Tone, type DotStatus } from './Tag'

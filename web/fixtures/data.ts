@@ -94,7 +94,7 @@ function deskState(empty: boolean): DeskState {
     regime: empty ? null : { headline: 'Bitcoin is in the lower half of its range. No trend to follow yet.', label: 'range', asOf: ago(5 * H) },
     regimeError: empty ? 'HTTP 404: set REGIME_URL and run: bun run intel' : null,
     vision: true, storage: 'memory', plans,
-    cooldown: empty ? null : { coins: [{ pair: 'LINK', until: ahead(2 * H), tradeId: id('trade-4') }], day: null },
+    cooldown: empty ? null : { coins: [{ pair: 'LINK', until: ahead(2 * H), tradeId: rows.find((r) => r.pair === 'LINK' && (r.realized_r ?? 0) < 0)?.id ?? id('trade-4') }], day: null },
     theses: empty ? [] : [{ coin: 'BTC', bias: 'long', text: 'The range low holds while spot buyers absorb the selling.', invalidation: at('BTC', -6), review_by: ahead(5 * D).slice(0, 10), updated: ago(3 * D) }],
     research: { enabled: true, note: null, review: null },
     desk: { accounts: empty ? [] : [bal('One', 'propr', 10_000, 1.8), bal('Two', 'breakout', 10_000, -0.6)], error: null },
@@ -102,7 +102,8 @@ function deskState(empty: boolean): DeskState {
 }
 
 const check = (p: PlanBody, rows: ReturnType<typeof computeRows>, stats: ReturnType<typeof computeStats>) =>
-  checkPlan(p, { rows, stats, G: LIMITS_DEFAULT, now: NOW, regime: null, propr: null, cooldown: { coins: [], day: null } })
+  // Without the thesis check, as an older server answers: the page then works it out from the state.
+  ({ ...checkPlan(p, { rows, stats, G: LIMITS_DEFAULT, now: NOW, regime: null, propr: null, cooldown: { coins: [], day: null } }), thesis: undefined })
 
 // ---------- Today ----------
 
@@ -196,8 +197,10 @@ const levels = (coin: string): ChartLevelsView => {
     levels: [
       L('entry', -0.6, 'long', 'entry 1', 'inbox', { setupId: sid }), L('entry', -1.2, 'long', 'entry 2', 'inbox', { setupId: sid }), L('stop', -2.2, 'long', 'stop', 'inbox', { setupId: sid }),
       L('tp', 1.6, 'long', 'take-profit 1', 'inbox', { setupId: sid }), L('tp', 3.2, 'long', 'take-profit 2', 'inbox', { setupId: sid }),
-      L('liq', -2.5, 'long', 'nearest long liquidations', 'measured', { sizeUsd: 31e6 }), L('liq', 2.4, 'short', 'nearest short liquidations', 'measured', { sizeUsd: 24e6 }),
-      L('stops', -2.3, 'long', 'biggest long stops', 'stop map', { sizeUsd: 42e6 }), L('stops', 2.1, 'short', 'biggest short stops', 'stop map', { sizeUsd: 18e6 }),
+      L('liq', 2.4, 'short', 'nearest short liquidations', 'measured', { sizeUsd: 24e6 }), L('liq', 5.6, 'short', 'biggest short liquidations', 'measured', { sizeUsd: 41e6 }),
+      L('liq', -1.7, 'long', 'nearest long liquidations', 'measured', { sizeUsd: 31e6 }), L('liq', -4.3, 'long', 'biggest long liquidations', 'measured', { sizeUsd: 84e6 }),
+      L('stops', 1.3, 'short', 'nearest short stops', 'stop map', { sizeUsd: 11e6 }), L('stops', 3.6, 'short', 'biggest short stops', 'stop map', { sizeUsd: 18e6 }),
+      L('stops', -2.9, 'long', 'nearest long stops', 'stop map', { sizeUsd: 16e6 }), L('stops', -3.5, 'long', 'biggest long stops', 'stop map', { sizeUsd: 42e6 }),
     ],
     liq: { use: 'measured', at: ago(12 * 60_000), coverage: 0.4 }, stops: { at: ago(12 * 60_000), coverage: 0.4, wallets: 900 },
   }
@@ -417,7 +420,11 @@ function route(url: URL, empty: boolean, body: unknown): unknown {
     }
     case '/api/today': return empty ? ({ source: 'redis', runs: [], settings: null } satisfies TodayFeed) : today()
     case '/api/frames': return { frames: frames(empty) }
-    case '/api/setups': return { items: empty ? [] : setups(), total: empty ? 0 : 4 }
+    case '/api/setups': {
+      const want = url.searchParams.get('status')?.split(',')
+      const items = empty ? [] : setups().filter((x) => !want || want.includes(x.status))
+      return { items, total: items.length }
+    }
     case '/api/signals': return empty ? ({ items: [], unreviewed: 0, total: 0, stale: null } satisfies RadarSignalsView) : signals()
     case '/api/levels': {
       const v = levels(url.searchParams.get('coin') ?? 'BTC')

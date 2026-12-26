@@ -35,20 +35,23 @@ export function PerpHeader({ coin, market, children }: { coin: string; market: M
   const capped = useVisiblePoll(() => hlOiCapped(), 60_000)
   const sign = (x: number) => (x < 0 ? 'text-red-text' : 'text-green-text')
   return (
-    <div className="stats tabular">
-      <div className="stats-head">
-        {children}
-        <span className="text-lg font-semibold">
-          <EasedNumber value={market?.mark} />
-        </span>
-        {market && <span className={`text-sm ${sign(market.changePct)}`}>{pct(market.changePct)}</span>}
-        {capped.data?.includes(coin) && <Tag tone="amber">At OI cap</Tag>}
-      </div>
+    <div className="stats">
+      {children}
+      <span className="stats-price">
+        <EasedNumber value={market?.mark} />
+        {market && <small className={sign(market.changePct)}>{pct(market.changePct)}</small>}
+      </span>
+      {capped.data?.includes(coin) && <Tag tone="amber">At OI cap</Tag>}
       <dl className="stats-row">
-        <Stat label="24h volume">{market ? usdCompact(market.volumeUsd) : '—'}</Stat>
-        <Stat label="Open interest">{market ? usdCompact(market.oiUsd) : '—'}</Stat>
-        <Stat label="Funding, yearly" tone={market ? sign(market.funding) : undefined}>
-          {market ? pct(fundingAprPct(market.funding), 1) : '—'}
+        <Stat label="24 hours" wide tone={market ? sign(market.changePct) : undefined}>
+          {market ? pct(market.changePct) : '—'}
+        </Stat>
+        <Stat label="Volume">{market ? usdCompact(market.volumeUsd) : '—'}</Stat>
+        <Stat label="Open interest" wide>
+          {market ? usdCompact(market.oiUsd) : '—'}
+        </Stat>
+        <Stat label="Funding" tone={market ? sign(market.funding) : undefined}>
+          {market ? `${pct(fundingAprPct(market.funding), 1)} a year` : '—'}
         </Stat>
         <Stat label="Premium" wide>
           {market ? bp(market.premium) : '—'}

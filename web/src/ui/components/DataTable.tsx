@@ -21,6 +21,8 @@ export interface Column<T> {
    * (the default for the rest). `hide` leaves it out.
    */
   list?: 'head' | 'end' | 'fact' | 'line' | 'hide'
+  /** Shown only when the rows are a list. */
+  listOnly?: boolean
 }
 
 type Sort = { key: string; dir: 'asc' | 'desc' }
@@ -70,7 +72,7 @@ function useListMode(columns: number, wordy: boolean) {
 }
 
 export function DataTable<T>({
-  columns,
+  columns: all,
   rows,
   rowKey,
   onRowClick,
@@ -95,6 +97,7 @@ export function DataTable<T>({
   /** Names a row for its open button, e.g. "BTC long". */
   openLabel?: (row: T) => string
 }) {
+  const columns = useMemo(() => all.filter((c) => !c.listOnly), [all])
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort | null>(defaultSort ?? null)
 
@@ -112,7 +115,7 @@ export function DataTable<T>({
     })
   }, [rows, sort, columns])
 
-  const { box, list, narrow } = useListMode(columns.length, columns.some((c) => c.list === 'line'))
+  const { box, list, narrow } = useListMode(columns.length, all.some((c) => c.list === 'line' && !c.listOnly))
 
   if (rows.length === 0 && emptyLabel) return <>{emptyLabel}</>
 
@@ -159,7 +162,7 @@ export function DataTable<T>({
           <ul className="row-list tabular">
             {sortedRows.map((row) => (
               <li key={rowKey(row)} className={rowClass(row)} aria-current={isSelected?.(row) || undefined} {...rowProps(row)}>
-                <ListRow columns={columns} row={row} narrow={narrow} opener={renderOpen && opener(row)} />
+                <ListRow columns={all} row={row} narrow={narrow} opener={renderOpen && opener(row)} />
                 {renderOpen && openKey === rowKey(row) && (
                   <div className="row-open" onClick={(e) => e.stopPropagation()}>
                     {renderOpen(row)}
@@ -171,7 +174,7 @@ export function DataTable<T>({
         </>
       ) : (
         <div className="table-scroll">
-          <table className="dt w-full text-sm tabular border-collapse">
+          <table className="dt w-full tabular border-collapse">
             <thead>
               <tr className="border-b border-border">
                 {columns.map((col) => {
@@ -182,12 +185,12 @@ export function DataTable<T>({
                       key={col.key}
                       scope="col"
                       aria-sort={canSort ? (active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
-                      className={`px-2 py-2 label ${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)} ${active ? 'text-text-primary' : ''}`}
+                      className={`${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)} ${active ? 'text-text-primary' : ''}`}
                     >
                       {canSort ? (
                         <button type="button" className="sort-btn" onClick={() => toggleSort(col.key)}>
                           {col.label}
-                          <span aria-hidden="true">{active ? (sort!.dir === 'desc' ? ' ▾' : ' ▴') : ''}</span>
+                          {active && <span aria-hidden="true" className={`sort-mark ${sort!.dir === 'asc' ? 'sort-mark--up' : ''}`} />}
                         </button>
                       ) : (
                         col.label
@@ -207,7 +210,7 @@ export function DataTable<T>({
                 <Fragment key={rowKey(row)}>
                 <tr className={`border-b border-border-subtle ${rowClass(row)}`} aria-current={isSelected?.(row) || undefined} style={{ height: 'var(--row-h)' }} {...rowProps(row)}>
                   {columns.map((col) => (
-                    <td key={col.key} className={`px-2 ${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)}`}>
+                    <td key={col.key} className={`${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)}`}>
                       {col.render(row)}
                     </td>
                   ))}

@@ -71,7 +71,7 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
       {node.body && <p className="m-0 text-xs text-text-secondary leading-relaxed whitespace-pre-wrap">{node.body}</p>}
       {node.proposal && (
         <p className="m-0 text-xs text-text-primary tabular-nums">
-          <span className={node.proposal.side === 'long' ? 'text-green' : 'text-red'}>{node.proposal.side}</span> {node.proposal.asset} · {node.proposal.timeframe} · {node.proposal.entry}
+          <span className={node.proposal.side === 'long' ? 'text-green-text' : 'text-red-text'}>{node.proposal.side}</span> {node.proposal.asset} · {node.proposal.timeframe} · {node.proposal.entry}
           {node.proposal.stop ? ` · stop ${fmt(node.proposal.stop, 3)}` : ''}
           {node.proposal.targets.length ? ` · targets ${node.proposal.targets.map((t) => fmt(t, 3)).join(' / ')}` : ''}
           {node.proposal.size ? ` · ${node.proposal.size}` : ''}

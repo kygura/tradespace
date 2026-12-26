@@ -10,24 +10,31 @@ One system, dark and light. `web/src/ui/index.css` holds every value, `web/src/u
 - Every colour is one token: `light-dark(light, dark)`. Add a colour there, never in a component. Charts drawn on canvas
   read tokens with `paint()` from `lib/look.ts` and redraw when the scheme changes.
 - Colour means direction (green, red), a warning (amber) or something to press (blue). Nothing else is coloured.
-- Dense: a page is tiles 4 px apart with a 1 px border, and figures come before sentences. Text sizes: 12 for names, 13
-  for figures (14 on touch), 14 for reading, 18, 22 and 28 for the few big numbers. Weights 400, 500, 600. Sentence case,
-  no capitals. Geist only, with tabular figures.
-- A figure is its name in grey with the value beside it (`.kv`) or under it (`.figures`), never a card of its own.
-- Controls and rows are 30 px high, 44 on touch. Fields use 16 px text on touch so the phone doesn't zoom.
+- Green and red come in two tones: `green-text` and `red-text` to write with, `green` and `red` for candles, bars and the
+  place button.
+- Dense: a page is panels 8 px apart with a 1 px border and a corner of 8, 12 px inside, and never a card in a card. Text
+  sizes: 11 for names of columns, 12 for almost everything, 13 for titles, 15 and 22 for the few big numbers, 30 for an
+  account's balance. Weights 500 and 600. Sentence case, no capitals. Geist only, with tabular figures.
+- Numbers first: the figure is white, its name is grey. Explanations sit behind the small "?".
+- Words, not symbols: tabs, menu items, sides and states are written out. Icons are for closing and opening a list.
+- Controls are 28 px high, fields 34, rows 34; on touch 40 and 44. Fields use 16 px text on touch so the phone doesn't zoom.
 
 ## Layout
 
-- **Frame.** A 44 px bar with Trade, Today, Journal, Accounts and More; under it the account strip: account, left today,
-  above the floor, at risk, target, and any order waiting. The strip counts every open stop as if it had filled
-  (`lib/accountLine.ts`), so it never moves with the price. Under 1,024 px the menu is a bar at the bottom.
-- **Trade** (`/trade/:coin`) is where the app opens. From 1,280 px it fits one window and each tile scrolls by itself:
-  chart, markets over levels and order book, ticket, and a dock with positions, plans, setups and history. From 1,024 px
-  the ticket stays beside the chart. Below that the chart comes first and the ticket is a screen of its own.
-- **Today** reads down: orders to approve, regime, theses, liquidation levels, setups, scan ideas; the rest is folded.
+- **Frame.** A 52 px bar with Trade, Today, Journal, Accounts, Research and Agents, any order waiting, and the account.
+  Under it the limits line: balance, left today, above the floor, at risk, to target. It counts every open stop as if it had
+  filled (`lib/accountLine.ts`), so it never moves with the price. A line of prices closes the page. Under 1,024 px the
+  menu is five words at the bottom and the limits are behind the account button.
+- **Trade** (`/trade/:coin`) is where the app opens. From 1,024 px it fits one window and each panel scrolls by itself: the
+  chart, levels and order book, the ticket, and a dock with positions, plans, setups and history. On a phone the chart
+  comes first with the positions under it, and "Plan a long" or "Plan a short" slides the ticket up under a shorter chart.
+- **Today** puts the briefing beside the BTC and ETH levels, then setups, orders waiting and what comes next. On a phone
+  an order waiting comes first.
+- **Journal** is six figures, the result in R, the month by day, then the trades. **Accounts** is one account at a time:
+  its balance between floor and target, the curve, and how much of each limit is used.
 - A row opens in place to its reasons and buttons. A setup, idea or trade opens on Trade with its levels on the chart.
 
-`lib/calm.test.ts` checks the contrast of every text colour on every surface in both schemes, that up and down stay muted,
+`lib/calm.test.ts` checks the contrast of every text colour on every surface in both schemes, that up and down get no louder,
 and that no component brings its own colour, size or capitals.
 
 ## Parts
@@ -42,7 +49,8 @@ and that no component brings its own colour, size or capitals.
 | `Field` | A label, its input, and a note or what is wrong with it. |
 | `Tag` | A short state. Gray unless it is a direction or a warning. |
 | `Meter` | How much of a limit or a target. |
-| `Rail` | Price levels on a real scale: five a side at most, neighbours added together. |
+| `Gauge` | An account between its floor and its target. |
+| `Curve` | One line over time, green above its base and red below, with marks such as a limit. |
 | `Tabs` | A tile with several views, each with its count. |
 | `OpenRow` | One line that opens in place, instead of a page or a dialog. |
 | `Notice`, `ErrorBlock` | Something old, failed, or simply said, across a panel. |

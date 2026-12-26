@@ -26,7 +26,7 @@ export function MetricStat({
       {delta != null && (
         <span
           className={`text-xs tabular ${
-            deltaPositive == null ? 'text-text-secondary' : deltaPositive ? 'text-green' : 'text-red-text'
+            deltaPositive == null ? 'text-text-secondary' : deltaPositive ? 'text-green-text' : 'text-red-text'
           }`}
         >
           {delta}

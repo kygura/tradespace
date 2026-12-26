@@ -60,16 +60,16 @@ export function setupText(x: SetupEntry): string {
 const SIDE = { long: { tone: 'green', word: 'Long' }, short: { tone: 'red', word: 'Short' } } as const
 
 const COLS: Column<SetupEntry>[] = [
-  { key: 'coin', label: 'Coin', priority: 1, sortValue: (x) => x.coin, render: (x) => <span className="font-medium text-text-primary">{x.coin}</span>, list: 'head' },
+  { key: 'coin', label: 'Coin', priority: 1, sortValue: (x) => x.coin, render: (x) => <span className="font-semibold text-text-primary">{x.coin}</span>, list: 'head' },
   { key: 'side', label: 'Side', priority: 1, sortValue: (x) => x.side, render: (x) => <Tag tone={SIDE[x.side].tone}>{SIDE[x.side].word}</Tag>, list: 'head' },
   { key: 'entry', label: 'Entry', priority: 1, align: 'right', render: (x) => px(x.entry) },
-  { key: 'stop', label: 'Stop', priority: 1, align: 'right', render: (x) => px(x.stop) },
-  { key: 'target', label: 'Target', priority: 2, align: 'right', render: (x) => px(x.targets[0]) },
+  { key: 'stop', label: 'Stop', priority: 1, align: 'right', render: (x) => <span className="text-red-text">{px(x.stop)}</span> },
+  { key: 'target', label: 'Target', priority: 2, align: 'right', render: (x) => <span className="text-green-text">{px(x.targets[0])}</span> },
   { key: 'risk', label: 'At risk', priority: 2, align: 'right', sortValue: (x) => x.riskUsd ?? 0, render: (x) => (x.riskUsd != null ? usd(x.riskUsd) : '—') },
   { key: 'rr', label: 'R:R', priority: 1, align: 'right', sortValue: (x) => x.rr ?? 0, render: (x) => fmt(x.rr), list: 'end' },
   { key: 'acct', label: 'Account', priority: 3, sortValue: (x) => x.accountLabel ?? '', render: (x) => x.accountLabel ?? 'All' },
   { key: 'at', label: 'Built', priority: 2, align: 'right', sortValue: (x) => x.at, render: (x) => <span title={when(x.at)}>{ago(x.at)}</span> },
-  { key: 'status', label: 'Status', priority: 1, sortValue: (x) => x.status, render: (x) => <Tag tone={STATUS[x.status].tone}>{STATUS[x.status].label}</Tag>, list: 'head' },
+  { key: 'status', label: 'Status', priority: 1, sortValue: (x) => x.status, render: (x) => <Tag tone={STATUS[x.status].tone}>{STATUS[x.status].label}</Tag>, list: 'end' },
 ]
 
 /** What a row opens to: the reasons, the size against the room, and what to do with it. */
@@ -106,7 +106,7 @@ function SetupDetail({ x, onChart, charted }: { x: SetupEntry; onChart?: (x: Set
           </div>
         ))}
       </dl>
-      <dl className="kv tabular">
+      <dl className="kv kv--cols tabular">
         {facts.map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>

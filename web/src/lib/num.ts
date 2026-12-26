@@ -59,7 +59,9 @@ export function level(x: number | null | undefined): string {
 /** A percent that is already in percent units, signed: +1.2%, −0.4%. */
 export function pct(x: number | null | undefined, d = 2): string {
   if (!ok(x)) return DASH
-  return (x > 0 ? '+' : x < 0 ? MINUS : '') + fmt(Math.abs(x), d) + '%'
+  // Sign from the rounded value, so −0.001% reads 0%, not −0%.
+  const shown = fmt(Math.abs(x), d)
+  return (shown === '0' ? '' : x > 0 ? '+' : MINUS) + shown + '%'
 }
 
 /** R multiples, signed: +1.8R, −1R. */

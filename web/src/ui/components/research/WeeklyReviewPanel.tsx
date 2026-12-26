@@ -28,14 +28,10 @@ const groupCols = (first: string): Column<ReviewGroup>[] => [
   { key: 'r', label: 'Total R', priority: 1, align: 'right', render: (g) => <span className={signClass(g.total_r)}>{rMult(g.total_r)}</span> },
 ]
 
-export function WeeklyReviewPanel({ r }: { r: Research }) {
+export function WeeklyReviewPanel({ r, bare = false }: { r: Research; /** Inside a tab: no panel or heading of its own. */ bare?: boolean }) {
   const review = r.feed?.review ?? null
-  return (
-    <Panel>
-      <PanelHeader title="Weekly review">
-        <GenerateButton r={r} kind="review" />
-      </PanelHeader>
-      <PanelBody>
+  const body = (
+    <>
         <GenerateStatus r={r} kind="review" />
         <ResearchGate r={r} empty="No review yet. The first one is written on a Monday, or when you run it.">
           {review ? <ReviewBody review={review} /> : null}
@@ -44,7 +40,23 @@ export function WeeklyReviewPanel({ r }: { r: Research }) {
           Every Monday (or when you run it) the week’s numbers are worked out from the journal by plain code, for both accounts. Claude then reads
           those numbers with the week’s trades and notes and writes the findings, with the evidence for each; this part uses no web search.
         </ResearchGuide>
-      </PanelBody>
+    </>
+  )
+  if (bare)
+    return (
+      <>
+        <div className="flex justify-end px-[var(--panel-pad)] pt-2">
+          <GenerateButton r={r} kind="review" />
+        </div>
+        {body}
+      </>
+    )
+  return (
+    <Panel>
+      <PanelHeader title="Weekly review">
+        <GenerateButton r={r} kind="review" />
+      </PanelHeader>
+      <PanelBody>{body}</PanelBody>
     </Panel>
   )
 }

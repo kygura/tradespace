@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
-import { Button, ErrorBlock, Panel, SetupsLog, SkeletonRows } from '../components'
+import { Button, EmptyBlock, ErrorBlock, Panel, SetupsLog, SkeletonRows } from '../components'
 import { usePageTitle } from '../components/PageContainer'
 import { Tabs } from '../components/Tabs'
 import { MarketChart } from '../components/charts/MarketChart'
+import type { Fill } from '../components/charts/tradeLayer'
 import { PerpHeader } from '../components/charts/PerpHeader'
 import { PlanForm } from '../components/plan/PlanForm'
-import { ClosedTable, OpenTable, PlansTable, closedRows, liveRows, rowLines } from '../components/plan/TradeTables'
+import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, rowLines } from '../components/plan/TradeTables'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { LevelsBook, OrderBook } from '../components/trade/LevelsBook'
-import { CoinPicker, Markets } from '../components/trade/Markets'
-import { levelsApi } from '../../lib/api'
+import { CoinPicker } from '../components/trade/Markets'
+import { levelsApi, type ChartLevelsView } from '../../lib/api'
 import { contextLines, entryLines, pickSetup, setupLines, type PriceLevel } from '../../lib/chart-levels'
 import { useCoins } from '../../lib/coins'
 import { useDesk } from '../../lib/desk'
@@ -18,17 +19,18 @@ import { useMarkets, useStoredTf, useVisiblePoll } from '../../lib/hooks'
 import { px } from '../../lib/num'
 import { oneOf, readSaved, save, useSaved } from '../../lib/saved'
 import { tradePath, type Pick, type TradeLink } from '../../lib/trade'
-import type { Row } from '../../lib/types'
+import type { Row, Side } from '../../lib/types'
 
-// Trade: the page the desk opens on. Chart first, markets and levels beside it, the ticket on the right and everything
-// that is running docked below. On a wide screen it all fits one window and each tile scrolls by itself; on a phone the
-// chart comes first, then the dock, and the ticket is a screen of its own. Nothing here sends an order: the ticket
-// writes plans to the journal.
+// Trade: the page the desk opens on. The chart takes what room there is, with the liquidation levels and the order book
+// beside it, the ticket on the right and everything that is on docked below. On a wide screen it all fits one window and
+// each tile scrolls by itself; on a phone the chart and the levels share the first screen and the ticket slides up under
+// the chart. Nothing here sends an order: the ticket writes plans to the journal.
 
 const isCoin = (v: unknown): v is string => typeof v === 'string' && /^[\w:.-]{1,24}$/.test(v)
 const DOCK = ['open', 'plans', 'setups', 'closed'] as const
-const SIDE = ['levels', 'book'] as const
+const SIDE = ['levels', 'setups'] as const
 const NONE: PriceLevel[] = []
+const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN)
 
 export function Trade() {
   const { coin: param } = useParams()
@@ -43,6 +45,8 @@ export function Trade() {
   const [side, setSide] = useSaved<(typeof SIDE)[number]>('trade.side', 'levels', oneOf(SIDE))
   const [ticket, setTicket] = useState(!!link?.ticket)
   const [typed, setTyped] = useState<PriceLevel[]>(NONE)
+  const [pane, setPane] = useState<'chart' | 'levels'>('chart')
+  const [want, setWant] = useState<{ n: number; side?: Side; price?: number } | null>(null)
   const [picked, setPicked] = useState<(Pick & { coin: string }) | null>(null)
 
   const asked = isCoin(param) ? param : (readSaved('trade.coin', isCoin) ?? 'BTC')
@@ -82,10 +86,27 @@ export function Trade() {
     go(c)
   }
   const chartRow = (r: Row) => draw(r.pair, { key: r.id, title: `${r.pair} ${r.side}`, lines: rowLines(r) })
+  // Where his own trades on this coin opened and closed.
+  const fills = useMemo<Fill[]>(
+    () =>
+      (state?.rows ?? []).flatMap((r) => {
+        if (r.pair !== coin || r.status === 'planned' || r.status === 'blocked') return []
+        const at = (iso: string | null, price: number | null, buy: boolean) => (price != null && ms(iso) > 0 ? [{ t: ms(iso), price, buy }] : [])
+        return [...at(r.opened, r.entry, r.side === 'long'), ...at(r.closed, r.exit, r.side === 'short')]
+      }),
+    [state?.rows, coin],
+  )
+  // Under 1024 px the ticket is a sheet, so a side or a price pressed on the page brings it up.
+  const ask = (w: { side?: Side; price?: number }) => {
+    setWant((old) => ({ ...w, n: (old?.n ?? 0) + 1 }))
+    setPane('chart')
+    setTicket(true)
+  }
   const planButton = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
   const closeTicket = useCallback(() => {
     setTicket(false)
-    planButton.current?.querySelector('button')?.focus()
+    ;(opener.current ?? planButton.current?.querySelector('button'))?.focus()
   }, [])
 
   const problem = stateError && (stateRetrying ? 'The desk didn’t answer. Trying again in a few seconds.' : stateError)
@@ -95,33 +116,46 @@ export function Trade() {
     <>
       <h1 className="sr-only">Trade {coin}</h1>
       {state && problem && <ErrorBlock since={stateAt} message={problem} onRetry={() => void refresh()} />}
-      <div className="trade">
+      {!problem && markets.data && markets.error && <ErrorBlock since={markets.readAt} message={markets.error} onRetry={markets.refetch} />}
+      <div className="trade" data-pane={pane} data-ticket={ticket || undefined}>
         <Panel className="trade-chart" label="Chart">
           <PerpHeader coin={coin} market={market}>
             <CoinPicker markets={markets} coins={coins} coin={coin} onPick={pickCoin} />
           </PerpHeader>
-          <MarketChart fill coin={coin} tf={tf} onTfChange={setTf} lines={lines} context={context} guide={false} />
+          <div className="tabs pane-tabs">
+            <button type="button" aria-pressed={pane === 'chart'} onClick={() => setPane('chart')}>
+              Chart
+            </button>
+            <button type="button" aria-pressed={pane === 'levels'} onClick={() => setPane('levels')}>
+              Levels
+            </button>
+          </div>
+          <MarketChart coin={coin} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} />
         </Panel>
 
-        <div className="trade-side">
-          <Panel className="trade-markets" label="Markets">
-            <Markets markets={markets} coins={coins} coin={coin} onPick={pickCoin} />
-          </Panel>
-          <Panel label="Levels and order book">
-            <Tabs
-              label="Levels and order book"
-              value={side}
-              onChange={setSide}
-              tabs={[
-                { id: 'levels', label: 'Liquidations', body: () => <LevelsBook coin={coin} view={levels} mark={market?.mark ?? null} /> },
-                { id: 'book', label: 'Order book', body: () => <OrderBook coin={coin} /> },
-              ]}
-            />
-          </Panel>
-        </div>
+        <Panel className="trade-side" label="Levels and setups">
+          <Tabs
+            label="Levels and setups"
+            value={side}
+            onChange={setSide}
+            tabs={[
+              {
+                id: 'levels',
+                label: 'Levels',
+                body: () => (
+                  <div className="levels">
+                    <LevelsBook coin={coin} view={levels} mark={market?.mark ?? null} change={market?.changePct ?? null} onPrice={(price) => ask({ price })} />
+                    <OrderBook coin={coin} onPrice={(price) => ask({ price })} />
+                  </div>
+                ),
+              },
+              { id: 'setups', label: 'Setups', count: view?.setups.length, body: () => <CoinSetups coin={coin} view={view} shown={pick?.key ?? null} onShow={(id) => draw(coin, { key: id, title: '', lines: setupLines(view, id) })} /> },
+            ]}
+          />
+        </Panel>
 
         {state ? (
-          <PlanForm state={state} now={now} coin={coin} mark={market?.mark ?? null} onCoin={pickCoin} onLines={setTyped} open={ticket} onClose={closeTicket} />
+          <PlanForm state={state} now={now} coin={coin} mark={market?.mark ?? null} onCoin={pickCoin} onLines={setTyped} want={want} open={ticket} onClose={closeTicket} />
         ) : (
           <Panel className="trade-ticket" label="Ticket">
             {missing}
@@ -143,10 +177,52 @@ export function Trade() {
         </Panel>
       </div>
       <div ref={planButton} className="trade-bar">
-        <Button tier="primary" onClick={() => setTicket(true)}>
-          Write a {coin} plan
-        </Button>
+        <button type="button" className="go" onClick={(e) => ((opener.current = e.currentTarget), ask({ side: 'long' }))}>
+          Plan a long
+        </button>
+        <button type="button" className="go go--short" onClick={(e) => ((opener.current = e.currentTarget), ask({ side: 'short' }))}>
+          Plan a short
+        </button>
       </div>
     </>
+  )
+}
+
+/** The live setups on this coin, each with its prices; pressing one draws it on the chart. */
+function CoinSetups({ coin, view, shown, onShow }: { coin: string; view: ChartLevelsView | null; shown: string | null; onShow: (id: string) => void }) {
+  if (!view?.setups.length) return <EmptyBlock label={`No live setup on ${coin}.`} />
+  return (
+    <ul className="row-list">
+      {view.setups.map((s) => {
+        const at = (kind: 'entry' | 'stop' | 'tp') => view.levels.filter((l) => l.setupId === s.id && l.kind === kind).map((l) => px(l.price)).join(' / ') || '—'
+        return (
+          <li key={s.id} aria-current={s.id === shown || undefined}>
+            <div className="row-line">
+              <div>
+                <SideTag side={s.side} />
+              </div>
+              <Button disabled={s.id === shown} onClick={() => onShow(s.id)}>
+                {s.id === shown ? 'On the chart' : 'Show'}
+              </Button>
+            </div>
+            <dl className="kv my-2">
+              {(
+                [
+                  ['Entry', at('entry')],
+                  ['Stop', at('stop')],
+                  ['Targets', at('tp')],
+                ] as const
+              ).map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {s.why && <p className="m-0 text-text-muted">{s.why}</p>}
+          </li>
+        )
+      })}
+    </ul>
   )
 }

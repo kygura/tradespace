@@ -41,7 +41,8 @@ planned one. Every rule below exists to enforce that.
 ## 4. Quiet palette and motion
 
 - No blinking, flashing or pulsing on price moves.
-- Up and down use muted, low-saturation tones. No saturated red and green.
+- Up and down use one bright green and one bright red, and only for direction, profit and loss, and the button that places
+  a plan. Nothing else is green or red, and nothing louder (the owner's call, December 2026; they were muted before).
 - One look, dark and light ([design.md](design.md)). Both follow these rules.
 - Transitions are slow (300 ms or more) and eased. No sounds by default.
 - Alerts arrive as a single soft notice. No badges counting up.

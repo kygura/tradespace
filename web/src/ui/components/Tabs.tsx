@@ -9,7 +9,7 @@ export interface Tab<T extends string> {
 }
 
 /** A tile's tabs and the one that is up. Left and right arrows move between them. */
-export function Tabs<T extends string>({ label, tabs, value, onChange }: { label: string; tabs: readonly Tab<T>[]; value: T; onChange: (t: T) => void }) {
+export function Tabs<T extends string>({ label, tabs, value, onChange, end, fill = false }: { /** Beside the tabs, at the right. */ end?: ReactNode; /** The body stretches to the tile, for a chart. */ fill?: boolean; label: string; tabs: readonly Tab<T>[]; value: T; onChange: (t: T) => void }) {
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
   const up = tabs.find((t) => t.id === value) ?? tabs[0]!
@@ -20,7 +20,8 @@ export function Tabs<T extends string>({ label, tabs, value, onChange }: { label
   }
   return (
     <>
-      <div ref={list} role="tablist" aria-label={label} className="tabs" onKeyDown={(e) => (e.key === 'ArrowRight' ? move(1) : e.key === 'ArrowLeft' ? move(-1) : undefined)}>
+ <div className="tabs">
+      <div ref={list} role="tablist" aria-label={label} className="contents" onKeyDown={(e) => (e.key === 'ArrowRight' ? move(1) : e.key === 'ArrowLeft' ? move(-1) : undefined)}>
         {tabs.map((t) => (
           <button key={t.id} id={`${id}-${t.id}`} type="button" role="tab" aria-selected={t === up} aria-controls={`${id}-body`} tabIndex={t === up ? 0 : -1} onClick={() => onChange(t.id)}>
             {t.label}
@@ -28,7 +29,9 @@ export function Tabs<T extends string>({ label, tabs, value, onChange }: { label
           </button>
         ))}
       </div>
-      <div id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${up.id}`} className="min-h-0 flex-1 overflow-y-auto">
+      {end && <span className="tabs-end">{end}</span>}
+      </div>
+      <div id={`${id}-body`} role="tabpanel" aria-labelledby={`${id}-${up.id}`} className={`min-h-0 flex-1 ${fill ? 'flex flex-col' : 'overflow-y-auto'}`}>
         {up.body()}
       </div>
     </>

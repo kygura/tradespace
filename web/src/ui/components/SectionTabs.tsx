@@ -18,8 +18,6 @@ export interface SectionTab {
   title?: string
   /** Which pathnames select this tab; default: `to` or a sub-path of it. */
   match?: (pathname: string) => boolean
-  /** A status dot before the label: green when true, dim when false, none when omitted. */
-  dot?: boolean
   /** Off the row unless the current path is this tab's. */
   hidden?: boolean
 }
@@ -37,15 +35,7 @@ export function SectionTabs({ label, tabs: all }: { label: string; tabs: readonl
     value: t.to,
     short: t.short,
     title: t.title,
-    label:
-      t.dot === undefined ? (
-        t.label
-      ) : (
-        <span className="inline-flex items-center gap-2">
-          <span aria-hidden="true" className={`inline-block w-2 h-2 rounded-full ${t.dot ? 'bg-green' : 'bg-text-secondary/40'}`} />
-          {t.label}
-        </span>
-      ),
+    label: t.label,
   }))
   return (
     <div className="sticky top-[var(--topbar-h)] z-30 h-[var(--subnav-h)] flex items-center bg-body overflow-x-auto">

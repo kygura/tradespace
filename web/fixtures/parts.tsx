@@ -2,16 +2,11 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/ui/index.css'
-import { Button, ErrorBlock, Field, HowToRead, Meter, Notice, OpenRow, Panel, PanelBody, PanelHeader, PressButton, Rail, Segmented, SkeletonRows, Tag } from '../src/ui/components'
+import { Button, Gauge, ErrorBlock, Field, HowToRead, Meter, Notice, OpenRow, Panel, PanelBody, PanelHeader, PressButton, Segmented, SkeletonRows, Tag } from '../src/ui/components'
 import { Said } from '../src/ui/components/Said'
 import { initLook } from '../src/lib/look'
 import { say } from '../src/lib/said'
 
-const M = 1e6
-const LEVELS = [
-  { price: 53400, usd: 61 * M }, { price: 52100, usd: 118 * M }, { price: 51100, usd: 44 * M }, { price: 51080, usd: 9 * M },
-  { price: 48400, usd: 52 * M }, { price: 47400, usd: 84 * M }, { price: 46200, usd: 139 * M }, { price: 45350, usd: 38 * M },
-]
 const after = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 function Parts() {
@@ -58,10 +53,10 @@ function Parts() {
         </PanelBody>
       </Panel>
       <Panel>
-        <PanelHeader title="Bitcoin liquidation levels" />
-        <PanelBody className="px-[var(--panel-pad)]">
-          <Rail coin="BTC" now={48960} levels={LEVELS} />
-          <HowToRead terms={[['Bar', 'how many dollars would be liquidated there.']]}>Where leveraged positions would be closed by the venue.</HowToRead>
+        <PanelHeader title="An account" />
+        <PanelBody className="p-[var(--panel-pad)]">
+          <Gauge big floor={23_750} start={25_000} target={27_500} now={25_140} />
+          <HowToRead terms={[['Floor', 'the balance at which the firm closes the account.']]}>Where the account is between its floor and its target.</HowToRead>
         </PanelBody>
       </Panel>
       <Panel>
