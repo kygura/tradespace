@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { belowPeak, byCoin, byDay, byWeekday, closedRows, drawdown, equityCurve, lastDays, maxDrawdownPct, monthDays, perfStats, rBuckets, rCurve, ticks } from "./perf";
+import { belowPeak, byCoin, byDay, byNote, byWeekday, closedRows, drawdown, equityCurve, lastDays, monthDays, perfStats, rBuckets, rCurve, ticks } from "./perf";
 import type { Row } from "./types";
 
 let n = 0;
@@ -57,10 +57,6 @@ describe("drawdown", () => {
   test("is the percent below the running high, zero at a new high", () => {
     const dd = drawdown([{ ts: 1, value: 100 }, { ts: 2, value: 110 }, { ts: 3, value: 99 }, { ts: 4, value: 120 }]);
     expect(dd.map((p) => Math.round(p.value * 100) / 100)).toEqual([0, 0, -10, 0]);
-  });
-  test("max drawdown is the deepest point as a positive percent", () => {
-    expect(maxDrawdownPct(equityCurve(SAMPLE, 20000))).toBeCloseTo((100 / 20100) * 100, 6);
-    expect(maxDrawdownPct([])).toBe(0);
   });
 });
 
@@ -122,6 +118,10 @@ describe("perfStats", () => {
 describe("groups", () => {
   test("by coin, biggest absolute P&L first", () => {
     expect(byCoin(SAMPLE).map((g) => [g.key, g.trades, g.wins, g.pnlUsd, g.totalR])).toEqual([["BTC", 2, 2, 250, 5], ["ETH", 2, 0, -100, -2]]);
+  });
+  test("by something written down: best first, and what has nothing written last", () => {
+    const of = (r: Row) => (r.pair === "ETH" ? "retest" : null);
+    expect(byNote(SAMPLE, of).map((g) => [g.key, g.totalR])).toEqual([["retest", -2], ["Not written down", 5]]);
   });
   test("by weekday of the close in UTC, Monday first, all seven days", () => {
     const d = byWeekday(SAMPLE);

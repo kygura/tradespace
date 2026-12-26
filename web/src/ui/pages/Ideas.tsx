@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Button, DataTable, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, PanelBody, SkeletonRows, Tag, type Column, type Term } from '../components'
-import { TrappedSidePanel } from '../components/TimingPanels'
+import { CalibrationPanel, SetupTimingPanel, TrappedSidePanel, VerdictCallsPanel } from '../components/TimingPanels'
+import { VerdictsPanel } from '../components/VerdictsPanel'
 import { DeskNotePanel, useResearch } from '../components/research'
 import { api, errText, signalsApi } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
@@ -142,6 +143,8 @@ export function Ideas() {
               </HowToRead>
             </PanelBody>
           </FoldPanel>
+          <SetupTimingPanel />
+          <VerdictsPanel />
         </div>
         <div>
           {signals.data && (
@@ -155,6 +158,8 @@ export function Ideas() {
           )}
           <TrappedSidePanel />
           <DeskNotePanel r={research} theses={state?.theses} />
+          <VerdictCallsPanel />
+          <CalibrationPanel />
         </div>
       </div>
     </PageContainer>

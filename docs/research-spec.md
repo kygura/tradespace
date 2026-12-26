@@ -85,7 +85,7 @@ type WeeklyReview = { id: string; created: string; model: string; numbers: Revie
 - **Theses**: an editor (new tab `/research/theses`, also linked from Today's coin cards): one row per coin with bias,
   thesis, invalidation, review-by; stale ones marked.
 - **Plan form**: the thesis fit line under the plan's numbers.
-- **Performance**: a "Weekly review" panel: the numbers, findings with evidence, keep doing / change, "Run the review".
+- **Journal**: a "Weekly review" tab: the numbers, findings with evidence, keep doing / change, "Run the review".
 
 ## Change: no on-demand note, research per plan
 
@@ -124,7 +124,7 @@ whether trades the research challenged did worse, once the sample allows it.
 
 **Desk.** The plan form shows "Researching this plan…" after a save and the result under the plan's numbers when it
 lands (poll `/api/state` every 15 s while any plan is `running`, at most 4 minutes). Each plan in the plans list
-shows its research collapsed: stance as text, summary, against, positioning, sources. The Performance review shows
+shows its research collapsed: stance as text, summary, against, positioning, sources. The Journal's review shows
 the by-research table.
 
 ## Signal evidence: the replay and the score

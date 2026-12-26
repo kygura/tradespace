@@ -27,6 +27,8 @@ const ago = (ms: number) => new Date(NOW - ms).toISOString()
 const ahead = (ms: number) => new Date(NOW + ms).toISOString()
 const day = (ms: number) => ago(ms).slice(0, 10)
 const id = (s: string) => `demo-${s}`
+/** The desk's name for the first Propr account: the firm and the end of its id. */
+const ONE = 'propr-mo-propr'
 const sig = (n: number) => Number(n.toPrecision(5))
 const at = (coin: string, pct: number) => sig((MARK[coin] ?? 10) * (1 + pct / 100))
 const src = (raw: number | string | null = 1) => ({ source: 'made-up reading', venue: 'hyperliquid', at: ago(10 * 60_000), raw })
@@ -91,7 +93,7 @@ function deskState(empty: boolean, old = false): DeskState {
       { ...body, id: id('plan-2'), pair: 'LINK', ladder: [{ price: at('LINK', -1), size: 20 }], stop: at('LINK', -3), target: at('LINK', 2), status: 'refused', created: ago(26 * H), trade_id: null, research_status: 'failed', research_attempts: 1, research_error: 'TimeoutError: ANTHROPIC_API_KEY request aborted at client.ts:88' },
     )
   }
-  const bal = (n: string, platform: 'breakout' | 'propr', size: number, pct: number) => ({ id: id(n), label: `Demo ${n}`, platform, plan: 'Classic', stage: 'eval' as const, size, enabled: true, balance: size * (1 + pct / 100), equity: size * (1 + pct / 100), dayStartBalance: size, openPositions: 1, at: ago(6 * 60_000), source: 'ledger' as const, from: 'the desk ledger' })
+  const bal = (n: string, platform: 'breakout' | 'propr', size: number, pct: number) => ({ id: n === 'One' ? ONE : id(n), label: `Demo ${n}`, platform, plan: 'Classic', stage: 'eval' as const, size, enabled: true, balance: size * (1 + pct / 100), equity: size * (1 + pct / 100), dayStartBalance: size, openPositions: 1, at: ago(6 * 60_000), source: 'ledger' as const, from: 'the desk ledger' })
   return {
     now: ago(0), accounts, limits: LIMITS_DEFAULT, pending: null,
     rules: ['Risk per trade: 0.75% on Propr, 0.5% on Breakout, less on smaller coins.', 'Open risk on one account: 1% at most.', 'Two losing trades end the day.', 'A coin that stops out rests for 4 hours.'],
@@ -180,7 +182,7 @@ const setups = (): SetupEntry[] =>
     const entry = at(coin, -s)
     return {
       id: id(`setup-${i}`), at: ago((1 + i * 3) * H), source: (['routine', 'rules', 'agent', 'manual'] as const)[i]!, status: (['ready', 'dry', 'refused', 'skipped'] as const)[i]!,
-      accountId: id('One'), accountLabel: 'Demo One', platform: 'propr', coin, side, orderType: 'limit', timeframe: '4h', entry, stop: sig(entry * (1 - s * 0.015)), targets: [sig(entry * (1 + s * 0.02)), sig(entry * (1 + s * 0.04))],
+      accountId: ONE, accountLabel: 'Demo One', platform: 'propr', coin, side, orderType: 'limit', timeframe: '4h', entry, stop: sig(entry * (1 - s * 0.015)), targets: [sig(entry * (1 + s * 0.02)), sig(entry * (1 + s * 0.04))],
       ...(i < 2 && { qty: sig(1500 / entry), notionalUsd: 1500, leverage: 3, riskUsd: 22.5, riskPct: 0.23, rr: 2, room: { dailyUsd: 260, floorUsd: 600, toTargetUsd: 820, binding: 'daily' as const }, riskOfDailyPct: 8.7, riskOfFloorPct: 3.8 }),
       setup: 'range_retest', trigger: 'A made-up signal: price came back to the range low.', reason: 'The low has held three times and funding is flat, so the crowd is not in it yet.', invalidation: `A 4h close past ${sig(entry * (1 - s * 0.015))}.`,
       checks: ['Stop is 1.5% away.', 'Under the open-risk limit.'], warnings: i === 1 ? ['Funding resets in 20 minutes.'] : [], ...(i > 1 && { refusal: 'It would take the open risk past 1%.' }), ...(i < 2 && { expiresAt: ahead(9 * H) }),
@@ -276,24 +278,24 @@ const exitsPreview = (x: { stop?: number; take_profit?: number }): ExitsPreview 
 })
 const running = (empty: boolean): RunningView => ({
   on: true, unread: [], positions: [],
-  algos: empty ? [] : [{ id: id('algo-1'), account: id('One'), symbol: 'ETH', side: 'long', type: 'twap', reduce_only: false, status: 'running', note: null, quantity: 1.2, filled: 0.45, filled_pct: 37.5, average_price: at('ETH', -0.2), limit: at('ETH', 0.5), stop: at('ETH', -3), targets: [at('ETH', 4)], words: 'equal parts over 2 hours, never over the worst price', next_at: ahead(7 * 60_000), ends_at: ahead(75 * 60_000) }],
-  ended: empty ? [] : [{ id: id('algo-0'), account: id('One'), symbol: 'SOL', side: 'short', type: 'iceberg', reduce_only: false, status: 'filled', note: null, quantity: 14, filled: 14, filled_pct: 100, average_price: at('SOL', 1), ended_at: ago(5 * H) }],
+  algos: empty ? [] : [{ id: id('algo-1'), account: ONE, symbol: 'ETH', side: 'long', type: 'twap', reduce_only: false, status: 'running', note: null, quantity: 1.2, filled: 0.45, filled_pct: 37.5, average_price: at('ETH', -0.2), limit: at('ETH', 0.5), stop: at('ETH', -3), targets: [at('ETH', 4)], words: 'equal parts over 2 hours, never over the worst price', next_at: ahead(7 * 60_000), ends_at: ahead(75 * 60_000) }],
+  ended: empty ? [] : [{ id: id('algo-0'), account: ONE, symbol: 'SOL', side: 'short', type: 'iceberg', reduce_only: false, status: 'filled', note: null, quantity: 14, filled: 14, filled_pct: 100, average_price: at('SOL', 1), ended_at: ago(5 * H) }],
   orders: empty ? [] : [
-    { account: id('One'), order_id: id('rest-1'), group_id: id('group-1'), symbol: 'SOL', type: 'limit', position_side: 'long', qty: 6, filled: 0, price: at('SOL', -3), trigger: null, reduce_only: false, created: ago(3 * H) },
-    { account: id('One'), order_id: id('rest-2'), group_id: id('group-1'), symbol: 'SOL', type: 'stop_market', position_side: 'long', qty: 6, filled: 0, price: null, trigger: at('SOL', -5), reduce_only: true, created: ago(3 * H) },
-    { account: id('One'), order_id: id('rest-3'), group_id: null, symbol: 'BTC', type: 'stop_market', position_side: 'long', qty: 0.04, filled: 0, price: null, trigger: HELD.stop, reduce_only: true, created: ago(9 * H) },
+    { account: ONE, order_id: id('rest-1'), group_id: id('group-1'), symbol: 'SOL', type: 'limit', position_side: 'long', qty: 6, filled: 0, price: at('SOL', -3), trigger: null, reduce_only: false, created: ago(3 * H) },
+    { account: ONE, order_id: id('rest-2'), group_id: id('group-1'), symbol: 'SOL', type: 'stop_market', position_side: 'long', qty: 6, filled: 0, price: null, trigger: at('SOL', -5), reduce_only: true, created: ago(3 * H) },
+    { account: ONE, order_id: id('rest-3'), group_id: null, symbol: 'BTC', type: 'stop_market', position_side: 'long', qty: 0.04, filled: 0, price: null, trigger: HELD.stop, reduce_only: true, created: ago(9 * H) },
   ],
 })
 
 const proposals = (): ProprProposal[] => [
-  { id: id('order-3'), created: ago(3 * 60_000), expires: ahead(57 * 60_000), accountId: id('One'), coin: 'BTC', side: 'long', setup: 'close', status: 'pending', decidedAt: null, reasons: [], source: 'change', text: 'Close 50% of the BTC long' },
+  { id: id('order-3'), created: ago(3 * 60_000), expires: ahead(57 * 60_000), accountId: ONE, coin: 'BTC', side: 'long', setup: 'close', status: 'pending', decidedAt: null, reasons: [], source: 'change', text: 'Close 50% of the BTC long' },
   {
-    id: id('order-1'), created: ago(14 * 60_000), expires: ahead(46 * 60_000), accountId: id('One'), coin: 'BTC', side: 'long', setup: 'agent', status: 'pending', decidedAt: null, reasons: [], source: 'agent', caller: { keyId: id('key-1'), name: 'Demo agent' },
+    id: id('order-1'), created: ago(14 * 60_000), expires: ahead(46 * 60_000), accountId: ONE, coin: 'BTC', side: 'long', setup: 'agent', status: 'pending', decidedAt: null, reasons: [], source: 'agent', caller: { keyId: id('key-1'), name: 'Demo agent' },
     input: { symbol: 'BTC', side: 'long', range_low: at('BTC', -1.2), range_high: at('BTC', -0.6), orders: 3, stop: at('BTC', -2.2), targets: [at('BTC', 1.6), at('BTC', 3.2)], leverage: 3, reason: 'The low has held three times and funding is flat.' },
     ladder: { qty: 0.03, avgEntry: at('BTC', -0.9), stop: at('BTC', -2.2), targets: [at('BTC', 1.6), at('BTC', 3.2)], rungs: [-0.6, -0.9, -1.2].map((k) => ({ px: at('BTC', k), qty: 0.01 })), riskUsd: 25, riskPct: 0.25, leverage: 0.2, setLeverage: 3, rr: [{ target: at('BTC', 1.6), fromAvg: 1.9, fromWorst: 1.4 }] },
   },
   {
-    id: id('order-2'), created: ago(3 * H), expires: ago(2 * H), accountId: id('One'), coin: 'ETH', side: 'short', setup: 'failed_breakout', status: 'refused', decidedAt: ago(2.5 * H), reasons: ['The live price moved past the entry.'], source: 'executor',
+    id: id('order-2'), created: ago(3 * H), expires: ago(2 * H), accountId: ONE, coin: 'ETH', side: 'short', setup: 'failed_breakout', status: 'refused', decidedAt: ago(2.5 * H), reasons: ['The live price moved past the entry.'], source: 'executor',
     plan: { qty: 0.4, avgEntry: at('ETH', 2), stop: at('ETH', 3.6), target: at('ETH', -2.5), rr: 2.5, rrAvg: 2.8, riskUsd: 21, riskPct: 0.21, notionalUsd: 1300, proprLeverage: 3, rungs: [{ px: at('ETH', 2), qty: 0.4, market: false }] },
   },
 ]
@@ -417,8 +419,12 @@ const cases = (): CasesView => {
     id: id(`case-${i}`), at: ago((i + 2) * D), source: 'routine', coin, inputs: { side: i === 1 ? 'short' : 'long', timeframe: '4h', setup: 'range_retest', evidence: null, crowd: 'against' }, horizonH: 72, entry: at(coin, -1), stop: at(coin, i === 1 ? 1.5 : -2.5), target: at(coin, i === 1 ? -4 : 3), idea: 'The low has held three times and the crowd is not in it.', taken: (['real', 'paper', 'passed'] as const)[i]!, passedWhy: i === 2 ? 'It would take the open risk past 1%.' : null, ideas: [], written: null, real: [], paper: null,
     result: { outcome: (['made_money', 'lost', 'not_filled'] as const)[i]!, basis: i === 2 ? null : 'paper', r: [1.8, -1, null][i]!, how: (['target', 'stop', null] as const)[i]!, note: 'Closed inside two days.' }, parts: { pricedIn: part('held', 'Funding stayed flat.'), notPricedIn: part('held', 'The bounce came.'), confirmation: part(i ? 'never came' : 'held', 'A higher low on the 1h.'), kill: part(i === 1 ? 'broke' : 'held', 'The low.') }, after: null, past: null, review: null, done: true, settled: true, line: `${coin} from the low of the range`, review_due: i === 1,
   }))
+  // The first real idea stands for the Propr trades of the last weeks, the next one for a shorter time frame.
+  const did = (n: number) => ({ tradeId: id(`trade-${n}`), accountId: ONE, opened: null, closed: null, entry: null, exit: null, r: null, pctOfAccount: null })
+  items[0]!.real = [1, 2, 5, 9, 10, 13].map(did)
+  items.push({ ...items[0]!, id: id('case-3'), inputs: { ...items[0]!.inputs, timeframe: '1h', setup: 'failed_breakout' }, real: [3, 6, 7, 11, 14].map(did) })
   const tally = (n: number) => ({ ideas: n, made_money: 1, lost: 1, stopped_out: 1, not_filled: 1, running: 0 })
-  return { at: ago(H), total: 3, counts: { real: tally(1), paper: tally(1), passed: tally(1) }, items }
+  return { at: ago(H), total: 3, counts: { real: tally(2), paper: tally(1), passed: tally(1) }, items }
 }
 
 const keys = (): AgentKeyView[] => [
@@ -511,13 +517,13 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/inbox': return empty ? { items: [], total: 0 } : inbox()
     case '/api/verdicts': return empty ? { since: ago(30 * D), days: 30, counts: { verdicts: 0, signals: 0 }, verdicts: [] } : verdicts()
     case '/api/calibration': return empty ? calibrationReport([], { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW) : calibration()
-    case '/api/propr/proposals': return { modes: { [id('One')]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
+    case '/api/propr/proposals': return { modes: { [ONE]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
     case '/api/orders/running': return running(empty)
     case '/api/orders/types': return { types: ['Limit', 'Ladder', 'Market', 'Stop entry', 'TWAP', 'VWAP', 'POV', 'Chase', 'Iceberg', 'Swarm'].map((label, i) => ({ id: label === 'Stop entry' ? 'stop' : label.toLowerCase(), label, available: i < 3 || !old, ...(i > 2 && old ? { why: 'Not switched on yet' } : {}) })) }
     case `/api/positions/${encodeURIComponent(id('position-btc'))}/close`: return closePreview(body as { share?: number })
     case `/api/positions/${encodeURIComponent(id('position-btc'))}/exits`: return exitsPreview(body as { stop?: number; take_profit?: number })
     case '/api/public/briefing': return publicNews(empty)
-    case '/api/public/accounts': return { accounts: empty ? [] : [{ id: id('One'), label: 'Demo One', platform: 'propr' }, { id: id('Two'), label: 'Demo Two', platform: 'breakout' }] }
+    case '/api/public/accounts': return { accounts: empty ? [] : [{ id: ONE, label: 'Demo One', platform: 'propr' }, { id: id('Two'), label: 'Demo Two', platform: 'breakout' }] }
     case '/api/routine': return { enabled: true }
     case '/api/research': return empty ? ({ enabled: false, note: null, review: null } satisfies ResearchFeed) : research()
     case '/api/thesis': return { items: empty ? [] : theses() }

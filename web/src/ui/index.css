@@ -570,6 +570,8 @@ td:first-child {
 .seg--wrap .seg-item {
   flex: 1 0 auto;
   max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 480px) {
   .seg--wrap .seg-item {
@@ -1379,6 +1381,7 @@ input[aria-invalid='true'] {
   padding-block: 0;
 }
 .find-btn {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3845,6 +3848,53 @@ button.book-row:focus-visible {
 .rule > small {
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
+}
+.acct .tag {
+  flex: none;
+}
+.acct b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rule-name,
+.plan-part > h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.rule-words {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-muted);
+}
+.plan-part {
+  padding-top: 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+.plan-part:last-child {
+  border-bottom: 0;
+}
+.plan-part > h3 {
+  padding: 0 var(--panel-pad) 6px;
+}
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+}
+.figures .bars > div {
+  grid-template-columns: 74px minmax(0, 1fr) 24px;
+}
+.figures .bars b {
+  text-align: right;
+}
+.kpis dd > b.kpi-few {
+  font-size: var(--text-base);
+  color: var(--color-text-muted);
+  letter-spacing: 0;
 }
 .rule b {
   font-size: var(--text-lg);

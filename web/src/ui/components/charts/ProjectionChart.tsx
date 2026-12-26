@@ -1,7 +1,7 @@
 import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { usd, usdCompact } from '../../../lib/num'
 import { fanRows, type SimResult } from '../../../lib/sim'
-import { fmtChartDate } from './EquityChart'
+import { fmtChartDate } from './theme'
 
 // The forward projection as a fan (hypertrade's FanChart, trimmed): the p10–p90 band, the p25–p75 band and the median,
 // from the end of the replay. The dashed line is what has been put in by the horizon.

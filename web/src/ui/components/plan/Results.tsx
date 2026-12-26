@@ -1,10 +1,13 @@
-// The Journal's pictures of the closed trades: six figures, the running result, the month by day and what made it.
+// The Journal's pictures of the closed trades: six figures, the running result, the month by day, what made it and the
+// figures behind them.
 import { useMemo, useState } from 'react'
+import { casesApi } from '../../../lib/api'
+import { useVisiblePoll } from '../../../lib/hooks'
 import { EmptyBlock, Meter, Panel, PanelBody, PanelHeader, Segmented, Tabs } from '..'
-import { fmt, rMult, signClass } from '../../../lib/num'
-import { belowPeak, byCoin, byDay, byWeekday, closedRows, lastDays, monthDays, perfStats, rCurve, type Group } from '../../../lib/perf'
+import { fmt, rMult, signClass, usdSigned } from '../../../lib/num'
+import { belowPeak, byCoin, byDay, byNote, byWeekday, closedRows, ENOUGH_TRADES, lastDays, monthDays, perfStats, rBuckets, rCurve, type Group } from '../../../lib/perf'
 import { oneOf, useSaved } from '../../../lib/saved'
-import type { DeskState } from '../../../lib/types'
+import type { DeskState, Row } from '../../../lib/types'
 import { Curve } from '../charts/Curve'
 
 const RANGES = ['7', '30', 'all'] as const
@@ -33,13 +36,15 @@ export function Kpis({ state }: { state: DeskState }) {
   const s = useMemo(() => perfStats(state.rows), [state.rows])
   const rs = closed.flatMap((r) => (r.realized_r != null ? [r.realized_r] : []))
   const kept = closed.filter((r) => !r.flags.length && !r.gate?.override).length
+  const few = s.closed < ENOUGH_TRADES
+  const rate = (name: string, value: string, note: string, bar?: number) => (few ? <Kpi name={name} value="Needs more trades" tone="kpi-few" note={`${s.closed} of ${ENOUGH_TRADES}`} /> : <Kpi name={name} value={value} note={note} bar={bar} />)
   return (
     <dl className="kpis">
-      <Kpi name="Net result" value={rMult(s.totalR, 1)} tone={signClass(s.totalR)} note={`${s.closed} closed trades`} />
-      <Kpi name="Win rate" value={s.winRate != null ? `${fmt(s.winRate, 0)}%` : '—'} note={`${s.wins} won, ${s.losses} lost`} bar={(s.winRate ?? 0) / 100} />
-      <Kpi name="Average win" value={rMult(s.avgWinR, 1)} tone={signClass(s.avgWinR)} note={rs.length ? `best ${rMult(Math.max(...rs), 1)}` : 'no trade yet'} />
-      <Kpi name="Average loss" value={rMult(s.avgLossR, 1)} tone={signClass(s.avgLossR)} note={rs.length ? `worst ${rMult(Math.min(...rs), 1)}` : 'no trade yet'} />
-      <Kpi name="Profit factor" value={fmt(s.profitFactor, 1)} note="won for each 1 lost" />
+      <Kpi name="Net result" value={rMult(s.totalR, 1)} tone={signClass(s.totalR)} note={`${s.closed} closed ${s.closed === 1 ? 'trade' : 'trades'}`} />
+      {rate('Win rate', `${fmt(s.winRate, 0)}%`, `${s.wins} won, ${s.losses} lost`, (s.winRate ?? 0) / 100)}
+      <Kpi name="Average win" value={rMult(s.avgWinR, 1)} tone={signClass(s.avgWinR)} note={s.avgWinR != null ? `best ${rMult(Math.max(...rs), 1)}` : 'no win yet'} />
+      <Kpi name="Average loss" value={rMult(s.avgLossR, 1)} tone={signClass(s.avgLossR)} note={s.avgLossR != null ? `worst ${rMult(Math.min(...rs), 1)}` : 'no loss yet'} />
+      {rate('Profit factor', s.profitFactor == null ? 'No loss yet' : fmt(s.profitFactor, 1), 'won for each 1 lost')}
       <Kpi name="Rules kept" value={s.closed ? `${fmt((kept / s.closed) * 100, 0)}%` : '—'} note={`${kept} of ${s.closed} trades`} bar={s.closed ? kept / s.closed : 0} />
     </dl>
   )
@@ -70,7 +75,8 @@ export function ResultCurve({ state, now }: { state: DeskState; now: number }) {
 
 export function MonthPanel({ state, now }: { state: DeskState; now: number }) {
   const [back, setBack] = useState(0)
-  const [by, setBy] = useState<'coin' | 'day'>('coin')
+  const [by, setBy] = useState<'coin' | 'setup' | 'tf' | 'day'>('coin')
+  const written = useWritten()
   const days = useMemo(() => byDay(state.rows, (r) => r.realized_r), [state.rows])
   const today = new Date(now)
   const month = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - back, 1))
@@ -111,12 +117,66 @@ export function MonthPanel({ state, now }: { state: DeskState; now: number }) {
           value={by}
           onChange={setBy}
           tabs={[
-            { id: 'coin', label: 'By coin', body: bars(byCoin(state.rows)) },
-            { id: 'day', label: 'By weekday', body: bars(byWeekday(state.rows), true) },
+            { id: 'coin', label: 'Coin', body: bars(byCoin(state.rows)) },
+            { id: 'setup', label: 'Setup', body: bars(byNote(state.rows, written.setup), true) },
+            { id: 'tf', label: 'Time frame', body: bars(byNote(state.rows, written.tf), true) },
+            { id: 'day', label: 'Weekday', body: bars(byWeekday(state.rows), true) },
           ]}
         />
       </div>
     </Panel>
+  )
+}
+
+/** The setup and the time frame of a trade, from the trade record: the desk writes them down with the idea, he never does. */
+function useWritten() {
+  const q = useVisiblePoll(() => casesApi.list({ taken: 'real', limit: 200 }), 300_000)
+  return useMemo(() => {
+    const of = new Map((q.data?.items ?? []).flatMap((c) => c.real.map((t) => [t.tradeId, c.inputs] as const)))
+    const words = (x: string | null | undefined) => (x ? x.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : null)
+    return { setup: (r: Row) => words(of.get(r.id)?.setup), tf: (r: Row) => of.get(r.id)?.timeframe }
+  }, [q.data])
+}
+
+/** The rest of the figures, and how many trades landed in each range of R. */
+export function Figures({ state }: { state: DeskState }) {
+  const s = useMemo(() => perfStats(state.rows), [state.rows])
+  const buckets = useMemo(() => rBuckets(closedRows(state.rows).flatMap((r) => (r.realized_r != null ? [r.realized_r] : []))), [state.rows])
+  const dip = useMemo(() => Math.min(0, ...belowPeak(rCurve(state.rows)).map((p) => p.value)), [state.rows])
+  const most = Math.max(1, ...buckets.map((b) => b.count))
+  const few = s.closed < ENOUGH_TRADES
+  const trade = (r: Row | null) => (r ? `${r.pair} ${r.side}, ${r.realized_r != null ? rMult(r.realized_r, 1) : usdSigned(r.pnl_usd)}` : 'None')
+  const rows: [string, string, string?][] = [
+    ['Average for each trade', few ? 'Needs more trades' : rMult(s.expectancyR), few ? undefined : signClass(s.expectancyR)],
+    ['Result in dollars', usdSigned(s.pnlUsd), signClass(s.pnlUsd)],
+    ['Deepest drop from a high', rMult(dip, 1)],
+    ['Most losses in a row', String(s.longestLosingStreak)],
+    ['Best trade', trade(s.best)],
+    ['Worst trade', trade(s.worst)],
+    ...(s.withR < s.closed ? [['No stop, so no R', `${s.closed - s.withR} of ${s.closed}`] as [string, string]] : []),
+  ]
+  return (
+    <div className="figures">
+      <dl className="kv p-[var(--panel-pad)]">
+        {rows.map(([k, v, tone]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd className={tone}>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <dl className="bars" aria-label="Trades by result">
+        {buckets.map((b) => (
+          <div key={b.label}>
+            <dt>{b.label}R</dt>
+            <dd>
+              <span>{b.count > 0 && <i data-down={b.loss || undefined} style={{ width: `${(b.count / most) * 100}%` }} />}</span>
+              <b>{b.count}</b>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Tag, Button, DataTable, EmptyBlock, FoldPanel, Gauge, HowToRead, Meter, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, PressButton, Segmented, Tabs, type Column, type Term } from '../components'
+import { Tag, Button, DataTable, EmptyBlock, ErrorBlock, Gauge, HowToRead, Meter, MetricStat, PageContainer, Panel, PanelHeader, PressButton, Segmented, Tabs, type Column, type Term } from '../components'
 import { proprLine } from '../components/AccountMenu'
 import { Curve, type Mark } from '../components/charts/Curve'
 import { RANGE_OPTIONS, daysOf, useRange } from '../components/plan/Results'
@@ -13,15 +13,15 @@ import { useDesk } from '../../lib/desk'
 import { PLAN, planStage, pnlFromRoom } from '../../lib/ideas'
 import { shortPropr } from '../../lib/accounts'
 import { ago, fmt, pct, signClass, usd, when } from '../../lib/num'
-import { byDay, drawdown, equityCurve, lastDays, perfStats } from '../../lib/perf'
+import { byDay, drawdown, ENOUGH_TRADES, equityCurve, lastDays, perfStats } from '../../lib/perf'
 import { useProposals } from '../../lib/proposals'
 import { oneOf, useSaved } from '../../lib/saved'
 import { tradePath } from '../../lib/trade'
 import type { Account, AcctId, AcctState, DeskBalance, DeskState, Limits } from '../../lib/types'
 
 // Accounts: one account at a time, with its balance between the floor and the target, how it got there, and how much of
-// each limit is used. Then the desk ledger, what each account is for, and the $10K to $100K plan. The firm's size, plan,
-// split, stage and rules are edited under Settings; the limits the gate enforces under Change limits.
+// each limit is used. Under it, in tabs: what is open, every account the desk lists, payouts, the firm's size, plan, split,
+// stage and rules (Settings), the limits the gate enforces, and the $10K to $100K plan.
 
 const IDS: AcctId[] = ['propr', 'breakout']
 const FIRM: Record<AcctId, string> = { breakout: 'Breakout', propr: 'Propr' }
@@ -36,7 +36,7 @@ const ACCT_TERMS: readonly Term[] = [
   ['Loss this week', 'closed losses since Monday 00:00 UTC, against your weekly stop.'],
 ]
 
-const DOCK = ['open', 'payouts', 'settings', 'limits'] as const
+const DOCK = ['open', 'all', 'payouts', 'settings', 'limits', 'plan'] as const
 
 export function Accounts({ state }: { state: DeskState }) {
   const { account: id, setAccount } = useDesk()
@@ -51,6 +51,49 @@ export function Accounts({ state }: { state: DeskState }) {
   const mode = modeWord(state, id, modes)
   const p = state.propr
   const known = line.known
+  const some = closedRows(mine).length > 0
+  const all = everyAccount(state)
+
+  const value = (
+    <>
+      <div className="p-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 break-words">
+            <div className="text-text-secondary">{accountName(state, id)} balance</div>
+            <div className="text-2xl font-semibold">{usd(line.balance)}</div>
+          </div>
+          <div className="flex-none text-right">
+            <div className="text-text-secondary">Left to lose today</div>
+            <div className="text-xl font-semibold">{known ? usd(line.leftToday) : 'Not known'}</div>
+          </div>
+        </div>
+        <Gauge big floor={line.size - line.floorRoom} start={line.size} target={line.targetUsd > 0 ? line.size + line.targetUsd : null} now={line.balance} notes={{ floor: `, ${fmt(s.dd)}% down`, target: `, ${fmt(s.tgt)}% up` }} />
+        {line.old && <p className="m-0 mt-3 text-text-secondary">Read {ago(line.old, now)}. What is left today isn’t known until it is read again.</p>}
+        {!line.old && (!known || s.halved) && (
+          <div role="alert" className="mt-3 text-red-text">
+            {!known && `No stop on ${line.noStop.join(', ')}, so what is left today can’t be worked out. `}
+            {s.halved && 'Down 4% or more: risk caps are halved.'}
+          </div>
+        )}
+        {!some && <p className="m-0 mt-3 text-text-secondary">The balance over time, your month and the last 20 days show here once a trade has closed.</p>}
+      </div>
+    </>
+  )
+  const more = (
+    <Tabs
+      label={accountName(state, id)}
+      value={dock}
+      onChange={setDock}
+      tabs={[
+        { id: 'open', label: 'Open here', count: liveRows(mine).length, body: () => <OpenTable state={mine} onChart={(r) => navigate(tradePath(r.pair), { state: { pick: { key: r.id, title: '', lines: rowLines(r) } } })} /> },
+        { id: 'all', label: 'Every account', count: all.length, body: () => <EveryAccount rows={all} error={state.desk?.error} /> },
+        { id: 'payouts', label: 'Payouts', count: mine.payouts.length, body: () => <Payouts key={id} state={mine} id={id} /> },
+        { id: 'settings', label: 'Settings', body: () => <div className="p-[var(--panel-pad)]"><AccountForm key={id} id={id} acct={a[id]} s={s} /></div> },
+        { id: 'limits', label: 'Change limits', body: () => <LimitsForm state={state} /> },
+        { id: 'plan', label: 'The plan', body: () => <ThePlan state={state} /> },
+      ]}
+    />
+  )
 
   return (
     <PageContainer title="Accounts" quiet className="grid gap-[var(--gutter)] grid-cols-[minmax(0,1fr)]">
@@ -66,54 +109,27 @@ export function Accounts({ state }: { state: DeskState }) {
               <AccountPick key={x} state={state} id={x} mode={modeWord(state, x, modes)} on={x === id} onPick={() => setAccount(x)} />
             ))}
           </div>
-          <Month state={mine} now={now} />
+          {some && <Month state={mine} now={now} />}
         </div>
-        <div>
-          <Panel className="p-4">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="text-text-secondary">{accountName(state, id)} balance</div>
-                <div className="text-2xl font-semibold">{usd(line.balance)}</div>
-              </div>
-              <div className="text-right">
-                <div className="text-text-secondary">Left to lose today</div>
-                <div className="text-xl font-semibold">{known ? usd(line.leftToday) : '—'}</div>
-              </div>
-            </div>
-            <Gauge big floor={line.size - line.floorRoom} start={line.size} target={line.targetUsd > 0 ? line.size + line.targetUsd : null} now={line.balance} notes={{ floor: `, ${fmt(s.dd)}% down`, target: `, ${fmt(s.tgt)}% up` }} />
-            {line.old && <p className="m-0 mt-3 text-text-secondary">Read {ago(line.old, now)}. What is left today isn’t known until it is read again.</p>}
-            {!line.old && (!known || s.halved) && (
-              <div role="alert" className="mt-3 text-red-text">
-                {!known && `No stop on ${line.noStop.join(', ')}, so what is left today can’t be worked out. `}
-                {s.halved && 'Down 4% or more: risk caps are halved.'}
-              </div>
-            )}
-          </Panel>
-          <ValueCurve state={mine} id={id} now={now} />
-          <Panel>
-            <Tabs
-              label={accountName(state, id)}
-              value={dock}
-              onChange={setDock}
-              tabs={[
-                { id: 'open', label: 'Open here', count: liveRows(mine).length, body: () => <OpenTable state={mine} onChart={(r) => navigate(tradePath(r.pair), { state: { pick: { key: r.id, title: '', lines: rowLines(r) } } })} /> },
-                { id: 'payouts', label: 'Payouts', count: mine.payouts.length, body: () => <Payouts key={id} state={mine} id={id} /> },
-                { id: 'settings', label: 'Settings', body: () => <div className="p-[var(--panel-pad)]"><AccountForm key={id} id={id} acct={a[id]} s={s} /></div> },
-                { id: 'limits', label: 'Change limits', body: () => <LimitsForm state={state} /> },
-              ]}
-            />
-          </Panel>
-        </div>
+        {some ? (
+          <div>
+            <Panel>{value}</Panel>
+            <ValueCurve state={mine} id={id} now={now} />
+            <Panel>{more}</Panel>
+          </div>
+        ) : (
+          <div>
+            <Panel>
+              {value}
+              <div className="border-t border-border">{more}</div>
+            </Panel>
+          </div>
+        )}
         <div>
           <LimitsNow state={state} id={id} now={now} mode={mode} />
-          <Days state={mine} limit={state.limits.dayLossPct} now={now} />
+          {some && <Days state={mine} limit={state.limits.dayLossPct} now={now} />}
         </div>
       </div>
-
-      <DeskBalances desk={state.desk} />
-      <ProprAccounts accounts={p.accounts} />
-      <RolesPanel />
-      <PlanAndRoute state={state} />
     </PageContainer>
   )
 }
@@ -156,10 +172,8 @@ function Month({ state, now }: { state: DeskState; now: number }) {
   const worst = days.length ? Math.min(...days) : null
   const rows: [string, string, string?][] = [
     ['Closed trades', String(closed.length)],
-    ['Days with a close', String(days.length)],
-    ['Best day', pct(best), signClass(best)],
-    ['Worst day', pct(worst), signClass(worst)],
-    ['Average hold', took.length ? heldFor(took.reduce((x, y) => x + y, 0) / took.length) : '—'],
+    ...(days.length ? ([['Days with a close', String(days.length)], ['Best day', pct(best), signClass(best)], ['Worst day', pct(worst), signClass(worst)]] as [string, string, string?][]) : []),
+    ['Average hold', closed.length < ENOUGH_TRADES || !took.length ? 'Needs more trades' : heldFor(took.reduce((x, y) => x + y, 0) / took.length)],
     ['Paid out so far', usd(paid)],
   ]
   return (
@@ -242,22 +256,36 @@ function LimitsNow({ state, id, now, mode }: { state: DeskState; id: AcctId; now
   const rest: [string, string][] = [
     ['Most risk per trade', `${fmt(id === 'propr' ? lim.riskPropr : lim.riskBreakout)}%`],
     ['Most in one direction', `${fmt(lim.sameSideRisk)}%`],
-    ['Firm’s limit a day', `${fmt(s.daily)}%`],
     ['Wait after a loss', `${lim.cooldownMin} min`],
     ['Loosening a limit', 'takes 24 hours'],
     ...(mode ? [['Orders', mode] as [string, string]] : []),
   ]
+  const firm = [
+    `Lose no more than ${usd((s.daily / 100) * l.size)} in a day, ${fmt(s.daily)}%.`,
+    `Never fall under ${usd(l.size - l.floorRoom)}.`,
+    ...(l.targetUsd > 0 && state.accounts[id].stage === 'eval' ? [`Reach ${usd(l.size + l.targetUsd)} to pass.`] : []),
+    `You keep ${fmt(state.accounts[id].split)}% of the profit${state.accounts[id].stage === 'funded' ? '' : ' once funded'}.`,
+  ]
+  const left = (n: number) => fmt(Math.max(0, n))
   return (
     <Panel>
       <PanelHeader title="Limits">
         <span className="text-text-secondary">Day starts again {nextReset(id, now)}</span>
         <HowToRead terms={ACCT_TERMS}>The account against the firm’s rules and your own stops. The gate uses these same numbers to say go or block.</HowToRead>
       </PanelHeader>
-      <Rule name="Loss today" value={l.old ? 'Not known' : usd((day / 100) * l.size)} of={usd(l.dayLimit)} share={l.old ? 0 : day / lim.dayLossPct} tone="up" note={l.old ? `Read ${ago(l.old, now)}` : l.noStop.length ? 'A trade has no stop' : `${usd(l.leftToday)} left`} />
-      <Rule name="Total loss" value={usd(total)} of={usd(l.floorRoom)} share={total / l.floorRoom} tone="up" note={`Floor ${usd(l.size - l.floorRoom)}`} />
-      <Rule name="At risk now" value={`${fmt(s.open_risk)}%`} of={`${fmt(lim.openRisk)}%`} share={s.open_risk / lim.openRisk} tone={l.old ? 'ink' : 'warn'} note={open === 1 ? '1 open position' : `${open} open positions`} />
+      <Rule name="Loss today" value={l.old ? 'Not known' : usd((day / 100) * l.size)} of={usd(l.dayLimit)} share={l.old ? 0 : day / lim.dayLossPct} tone="up" note={l.old ? `Read ${ago(l.old, now)}` : l.noStop.length ? 'A trade has no stop' : `${usd(l.leftToday)} left${l.atRisk > 0 ? ' if the open stops fill' : ''}`} />
+      <Rule name="Total loss" value={usd(total)} of={usd(l.floorRoom)} share={total / l.floorRoom} tone="up" note={`${usd(Math.max(0, l.floorRoom - total))} left above the floor`} />
+      <Rule name="At risk now" value={`${fmt(s.open_risk)}%`} of={`${fmt(lim.openRisk)}%`} share={s.open_risk / lim.openRisk} tone={l.old ? 'ink' : 'warn'} note={`${left(lim.openRisk - s.open_risk)}% left, ${open === 1 ? '1 open position' : `${open} open positions`}`} />
       <Rule name="Losing trades today" value={l.old ? 'Not known' : String(s.today_losses)} of={String(lim.dayLosses)} share={l.old ? 0 : s.today_losses / lim.dayLosses} tone="act" note={l.old ? `Read ${ago(l.old, now)}` : `${Math.max(0, lim.dayLosses - s.today_losses)} left`} />
-      <Rule name="Loss this week" value={`${fmt(week)}%`} of={`${fmt(lim.weekLossPct)}%`} share={week / lim.weekLossPct} tone="up" note="Starts again Monday" />
+      <Rule name="Loss this week" value={`${fmt(week)}%`} of={`${fmt(lim.weekLossPct)}%`} share={week / lim.weekLossPct} tone="up" note={`${left(lim.weekLossPct - week)}% left, starts again Monday`} />
+      <div className="rule">
+        <h3 className="rule-name">The firm’s rules</h3>
+        <ul className="rule-words">
+          {firm.map((x) => (
+            <li key={x}>{x}</li>
+          ))}
+        </ul>
+      </div>
       <dl className="kv p-[var(--panel-pad)]">
         {rest.map(([k, v]) => (
           <div key={k}>
@@ -301,7 +329,7 @@ function Days({ state, limit, now }: { state: DeskState; limit: number; now: num
 
 // ---------- the plan for both firms ----------
 
-function PlanAndRoute({ state }: { state: DeskState }) {
+function ThePlan({ state }: { state: DeskState }) {
   const a = state.accounts
   const passed = IDS.filter((id) => a[id].stage === 'passed')
   const paid = state.payouts.reduce((t, p) => t + (Number(p.net_usd) || 0), 0)
@@ -309,9 +337,9 @@ function PlanAndRoute({ state }: { state: DeskState }) {
   const next = PLAN[stage]
   return (
     <>
-      {/* Where you are + plan */}
-      <FoldPanel title="$10K to $100K on both firms">
-        <PanelBody>
+      <Roles />
+      <section className="plan-part">
+        <h3>$10K to $100K on both firms</h3>
           <p className="m-0 px-[var(--panel-pad)] pt-3 text-base text-text-primary">
             {passed.length
               ? passed.map((id) => `${FIRM[id]} ${cap(a[id].plan)} ${usd(a[id].size)} passed its evaluation; funding waits on your KYC and the agreement.`).join(' ')
@@ -346,23 +374,19 @@ function PlanAndRoute({ state }: { state: DeskState }) {
               <li>Use the cheaper routes below on every purchase.</li>
             </ul>
           </div>
-        </PanelBody>
-      </FoldPanel>
-
-      {/* Budget route */}
-      <FoldPanel title="Budget route">
+      </section>
+      <section className="plan-part">
+        <h3>Budget route</h3>
         <DataTable columns={ROUTE_COLS} rows={ROUTES} rowKey={(x) => x.pair} isSelected={(x) => x.pick} />
         <div className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
           <span className="label">Cheaper routes</span>
           <ul className="m-0 pl-5 list-disc text-text-muted">
             <li>Breakout’s 5% first-order code, on base fees.</li>
-            <li>Propr 10% through Voltrade Proof of Trader, until 30 Nov.</li>
             <li>Breakout Spark waitlist.</li>
             <li>Propr code drops of 20–25% every few weeks.</li>
           </ul>
         </div>
-      </FoldPanel>
-
+      </section>
     </>
   )
 }
@@ -396,69 +420,49 @@ const ROUTE_COLS: Column<Route>[] = [
   { key: 'why', label: 'Why', priority: 1, render: (x) => x.why, list: 'line' },
 ]
 
-const PROPR_COLS: Column<NonNullable<DeskState['propr']['accounts']>[number]>[] = [
-  { key: 'id', label: 'Account', priority: 1, render: (x) => `${shortPropr(x.accountId)}${x.primary ? ' · firm card' : ''}` },
-  { key: 'size', label: 'Size', priority: 1, align: 'right', render: (x) => (x.live ? usd(x.live.startingBalance) : '—') },
-  { key: 'balance', label: 'Balance', priority: 1, align: 'right', render: (x) => (x.live ? usd(x.live.balance) : '—') },
-  { key: 'risk', label: 'Open risk', priority: 1, align: 'right', render: (x) => (!x.live ? '—' : x.live.openRiskUsd == null ? `no stop: ${x.live.unprotected.join(', ')}` : usd(x.live.openRiskUsd)) },
-  { key: 'read', label: 'Read', priority: 1, render: (x) => (x.error ? <span className="text-text-secondary">Propr isn’t showing this account right now.{x.live ? ` Last read ${ago(x.live.readAt)}.` : ''}</span> : x.live ? ago(x.live.readAt) : '—') },
-]
+// ---------- every account ----------
 
-// ---------- desk balances ----------
+const FROM: Record<DeskBalance['source'], string> = { ledger: 'Desk ledger', seed: 'Your dashboard', size: 'Starting size' }
 
-const SOURCE: Record<DeskBalance['source'], string> = { ledger: 'Desk ledger', seed: 'Dashboard read', size: 'Starting size' }
-
-/** Every desk account's balance from the desk ledger, with where each number came from. */
-function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
-  if (!desk) return null
-  return (
-    <Panel>
-      <PanelHeader title="Balances" />
-      <PanelBody>
-        {desk.error && (
-          <p role="alert" className="m-0 px-[var(--panel-pad)] pt-2 text-sm text-red-text">
-            The desk’s account list couldn’t be read. {reasonText(desk.error, '')}
-          </p>
-        )}
-        {desk.accounts.length === 0 && !desk.error ? (
-          <EmptyBlock label="No desk accounts." />
-        ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3">
-            {desk.accounts.map((b) => (
-              <div key={b.id} className="flex flex-col min-w-0">
-                <MetricStat
-                  label={`${b.label}${b.enabled ? '' : ' (off)'}`}
-                  value={usd(b.balance)}
-                  delta={`${pct(((b.balance - b.size) / b.size) * 100)} on ${usd(b.size)}${b.openPositions ? ` · equity ${usd(b.equity)} · ${b.openPositions} open` : ''}`}
-                  deltaPositive={b.balance === b.size ? null : b.balance > b.size}
-                />
-                <span className="px-[var(--panel-pad)] pb-3 text-xs text-text-secondary" >
-                  {SOURCE[b.source]}
-                  {b.at ? `, ${ago(b.at)}` : ''}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-        <p className="m-0 px-[var(--panel-pad)] pb-2 text-sm text-text-muted max-w-[100ch]">
-          The desk ledger is the one home for balances. The figures above are Propr’s own read, or the journal’s estimate from logged trades.
-        </p>
-      </PanelBody>
-    </Panel>
-  )
+interface AnyAccount {
+  id: string
+  name: string
+  size: number | null
+  balance: number | null
+  /** What its open stops would lose, or why that isn't known. */
+  risk: string
+  read: string
 }
 
-/** Each live Propr account as the journal's sync read it, once there is more than one (one alone is the firm card). */
-function ProprAccounts({ accounts }: { accounts: DeskState['propr']['accounts'] }) {
-  if (!accounts || accounts.length < 2) return null
+/** Every account the desk or Propr lists, once: the firm's own read where there is one, else the desk's ledger. */
+function everyAccount(state: DeskState): AnyAccount[] {
+  const propr = new Map((state.propr.accounts ?? []).map((x) => [`propr-${shortPropr(x.accountId)}`, x]))
+  const read = (x: NonNullable<DeskState['propr']['accounts']>[number]) => (x.error ? `Propr isn’t showing this account right now.${x.live ? ` Last read ${ago(x.live.readAt)}.` : ''}` : x.live ? `Propr, ${ago(x.live.readAt)}` : 'Not read yet')
+  const risk = (x: NonNullable<DeskState['propr']['accounts']>[number] | undefined) => (!x?.live ? '' : x.live.openRiskUsd == null ? `No stop on ${x.live.unprotected.join(', ')}` : usd(x.live.openRiskUsd))
+  const listed = (state.desk?.accounts ?? []).map((b) => {
+    const x = propr.get(b.id)
+    propr.delete(b.id)
+    return { id: b.id, name: `${b.label}${b.enabled ? '' : ' (off)'}`, size: b.size, balance: x?.live?.balance ?? b.balance, risk: risk(x), read: x && (x.live || x.error) ? read(x) : `${FROM[b.source]}${b.at ? `, ${ago(b.at)}` : ''}` }
+  })
+  // Without the desk's list (an older server), Propr's own. An account named only by its end has no other name.
+  return [...listed, ...[...propr].map(([id, x]) => ({ id, name: `Propr, ending ${shortPropr(x.accountId).slice(-4)}`, size: x.live?.startingBalance ?? null, balance: x.live?.balance ?? null, risk: risk(x), read: read(x) }))]
+}
+
+const EVERY_COLS: Column<AnyAccount>[] = [
+  { key: 'name', label: 'Account', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.name}</span>, list: 'head' },
+  { key: 'balance', label: 'Balance', priority: 1, align: 'right', render: (x) => (x.balance == null ? '' : usd(x.balance)), list: 'end' },
+  { key: 'size', label: 'Size', priority: 1, align: 'right', render: (x) => (x.size == null ? '' : usd(x.size)) },
+  { key: 'change', label: 'Change', priority: 1, align: 'right', render: (x) => (x.balance == null || !x.size ? '' : <span className={signClass(x.balance - x.size)}>{pct(((x.balance - x.size) / x.size) * 100)}</span>) },
+  { key: 'risk', label: 'At risk now', priority: 1, align: 'right', render: (x) => x.risk },
+  { key: 'read', label: 'Read from', priority: 1, render: (x) => <span className="text-text-secondary">{x.read}</span>, list: 'line' },
+]
+
+function EveryAccount({ rows, error }: { rows: AnyAccount[]; error?: string | null }) {
   return (
-    <Panel>
-      <PanelHeader title="Propr accounts" />
-      <PanelBody>
-        <DataTable columns={PROPR_COLS} rows={accounts} rowKey={(x) => x.accountId} />
-        <p className="m-0 p-[var(--panel-pad)] text-sm text-text-muted max-w-[100ch]">The Propr firm card and the plan form’s gate stand on the account marked “firm card”.</p>
-      </PanelBody>
-    </Panel>
+    <>
+      {error && <ErrorBlock message={`The desk’s account list couldn’t be read. ${reasonText(error, '')}`} />}
+      {rows.length ? <DataTable columns={EVERY_COLS} rows={rows} rowKey={(x) => x.id} /> : !error && <EmptyBlock label="No account is listed yet." />}
+    </>
   )
 }
 
@@ -477,10 +481,10 @@ const ROLE_COLS: Column<(typeof ROLES)[number]>[] = [
   { key: 'payouts', label: 'Payouts', priority: 1, render: ([, , payouts]) => payouts },
 ]
 
-function RolesPanel() {
+function Roles() {
   return (
-    <FoldPanel title="What each account is for">
-      <PanelBody>
+    <section className="plan-part">
+      <h3>What each account is for</h3>
         <DataTable columns={ROLE_COLS} rows={ROLES} rowKey={([id]) => id} />
         <div className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
           <p className="m-0 text-text-primary max-w-[100ch]">
@@ -496,8 +500,7 @@ function RolesPanel() {
             </li>
           </ul>
         </div>
-      </PanelBody>
-    </FoldPanel>
+    </section>
   )
 }
 
@@ -575,7 +578,7 @@ function Payouts({ state, id: account }: { state: DeskState; id: AcctId }) {
           </div>
         </form>
         {state.payouts.length === 0 ? (
-          <EmptyBlock label="No payouts yet. Add one when a firm pays you; the plan below counts them." />
+          <EmptyBlock label="No payouts yet. Add one when a firm pays you; the plan counts them." />
         ) : (
           <DataTable columns={cols} rows={state.payouts} rowKey={(p) => String(p.id)} />
         )}

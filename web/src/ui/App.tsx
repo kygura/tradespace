@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { AppShell, ErrorBlock, ErrorBoundary, OfflineBlock, PageContainer, SkeletonRows } from './components'
-import { ACCOUNTS, AGENTS, GOALS, PERFORMANCE, RESEARCH, SIMULATE, THESES, movedTo } from '../lib/places'
+import { ACCOUNTS, AGENTS, GOALS, RESEARCH, SIMULATE, THESES, movedTo } from '../lib/places'
 import { DeskProvider, useDesk } from '../lib/desk'
 import type { DeskState } from '../lib/types'
 import { Login } from './pages/Login'
@@ -16,7 +16,6 @@ import { Agents } from './pages/Agents'
 import { ExchangeKeys } from './pages/ExchangeKeys'
 
 // Performance pulls in Recharts: its own chunk, fetched when the screen first opens.
-const Performance = lazy(() => import('./pages/Performance').then((m) => ({ default: m.Performance })))
 // Simulate also draws with Recharts.
 const Goals = lazy(() => import('./pages/Goals').then((m) => ({ default: m.Goals })))
 const Simulate = lazy(() => import('./pages/Simulate').then((m) => ({ default: m.Simulate })))
@@ -94,18 +93,6 @@ function Root() {
           />
           <Route path={`${THESES}/:kind?/:key?`} element={<Theses />} />
           <Route path="/journal" element={<WithState title="Journal">{(s) => <Journal state={s} />}</WithState>} />
-          <Route
-            path={`${PERFORMANCE}/:scope?`}
-            element={
-              <WithState title="Performance">
-                {(s) => (
-                  <Suspense fallback={<PageContainer title="Performance" className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
-                    <Performance state={s} />
-                  </Suspense>
-                )}
-              </WithState>
-            }
-          />
           <Route
             path={`${SIMULATE}/:tab?`}
             element={

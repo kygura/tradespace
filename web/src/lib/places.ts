@@ -12,7 +12,6 @@ export interface Section extends Place {
 export const RESEARCH = '/research'
 export const THESES = '/research/theses'
 export const SIMULATE = '/research/simulate'
-export const PERFORMANCE = '/journal/performance'
 export const GOALS = '/journal/goals'
 export const ACCOUNTS = '/accounts'
 export const AGENTS = '/agents'
@@ -36,7 +35,6 @@ export const MENU: readonly Section[] = [
     label: 'Journal',
     pages: [
       { to: '/journal', label: 'Trades' },
-      { to: PERFORMANCE, label: 'Performance' },
       { to: GOALS, label: 'Goals' },
     ],
   },
@@ -69,7 +67,6 @@ const MOVED: Record<string, string> = {
   regime: '/research/regime',
   theses: THESES,
   simulate: SIMULATE,
-  performance: PERFORMANCE,
   goals: GOALS,
   keys: AGENTS,
   'exchange-keys': '/accounts/keys',
@@ -77,6 +74,8 @@ const MOVED: Record<string, string> = {
 
 /** The new address of an old one, or null when it never was one. */
 export function movedTo(pathname: string): string | null {
+  // Performance is part of the Journal now, whichever account it was open on.
+  if (/^\/(journal\/)?performance(\/|$)/.test(pathname)) return '/journal'
   const [first = '', ...rest] = pathname.replace(/^\/+|\/+$/g, '').split('/')
   const to = Object.hasOwn(MOVED, first) ? MOVED[first] : null
   return to ? [to, ...rest].join('/') : null

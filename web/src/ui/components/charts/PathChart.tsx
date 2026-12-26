@@ -1,7 +1,7 @@
 import { ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { usd, usdCompact } from '../../../lib/num'
 import { curveRows, type SimResult } from '../../../lib/sim'
-import { fmtChartDate } from './EquityChart'
+import { fmtChartDate } from './theme'
 
 // A simulated path against holding BTC and holding USDC from the same start (hypertrade's EquityChart with its
 // benchmarks, without the fan). Dotted verticals mark the scheduled moves.

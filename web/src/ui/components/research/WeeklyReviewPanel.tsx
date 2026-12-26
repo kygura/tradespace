@@ -1,6 +1,5 @@
 import { DataTable, type Column } from '../DataTable'
 import { MetricStat } from '../MetricStat'
-import { Panel, PanelBody, PanelHeader } from '../Panel'
 import type { Term } from '../HowToRead'
 import { fmt, rMult, signClass } from '../../../lib/num'
 import { BY_RESEARCH_LABEL, winRatePct } from '../../../lib/research'
@@ -8,7 +7,7 @@ import type { ReviewGroup, WeeklyReview } from '../../../lib/types'
 import { GenerateButton, GenerateStatus, ResearchGate, ResearchGuide, WrittenBy } from './ResearchState'
 import type { Research } from './useResearch'
 
-// Performance's "Weekly review" (docs/research-spec.md, Desk): the week's numbers, worked out from the journal by plain
+// The Journal's "Weekly review" (docs/research-spec.md, Desk): the week's numbers, worked out from the journal by plain
 // code, then Claude's findings with their evidence, what to keep doing and what to change.
 
 const REVIEW_TERMS: readonly Term[] = [
@@ -28,36 +27,22 @@ const groupCols = (first: string): Column<ReviewGroup>[] => [
   { key: 'r', label: 'Total R', priority: 1, align: 'right', render: (g) => <span className={signClass(g.total_r)}>{rMult(g.total_r)}</span> },
 ]
 
-export function WeeklyReviewPanel({ r, bare = false }: { r: Research; /** Inside a tab: no panel or heading of its own. */ bare?: boolean }) {
+export function WeeklyReview({ r }: { r: Research }) {
   const review = r.feed?.review ?? null
-  const body = (
-    <>
-        <GenerateStatus r={r} kind="review" />
-        <ResearchGate r={r} empty="No review yet. The first one is written on a Monday, or when you run it.">
-          {review ? <ReviewBody review={review} /> : null}
-        </ResearchGate>
-        <ResearchGuide terms={REVIEW_TERMS}>
-          Every Monday (or when you run it) the week’s numbers are worked out from the journal by plain code, for both accounts. Claude then reads
-          those numbers with the week’s trades and notes and writes the findings, with the evidence for each; this part uses no web search.
-        </ResearchGuide>
-    </>
-  )
-  if (bare)
-    return (
-      <>
-        <div className="flex justify-end px-[var(--panel-pad)] pt-2">
-          <GenerateButton r={r} kind="review" />
-        </div>
-        {body}
-      </>
-    )
   return (
-    <Panel>
-      <PanelHeader title="Weekly review">
+    <>
+      <div className="flex justify-end px-[var(--panel-pad)] pt-2">
         <GenerateButton r={r} kind="review" />
-      </PanelHeader>
-      <PanelBody>{body}</PanelBody>
-    </Panel>
+      </div>
+      <GenerateStatus r={r} kind="review" />
+      <ResearchGate r={r} empty="No review yet. The first one is written on a Monday, or when you run it.">
+        {review ? <ReviewBody review={review} /> : null}
+      </ResearchGate>
+      <ResearchGuide terms={REVIEW_TERMS}>
+        Every Monday (or when you run it) the week’s numbers are worked out from the journal by plain code, for both accounts. Claude then reads
+        those numbers with the week’s trades and notes and writes the findings, with the evidence for each; this part uses no web search.
+      </ResearchGuide>
+    </>
   )
 }
 

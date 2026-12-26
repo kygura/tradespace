@@ -6,7 +6,7 @@ import { useVisiblePoll } from '../../lib/hooks'
 import { ago, px, rMult, signClass, when } from '../../lib/num'
 import { DataTable, type Column } from './DataTable'
 import { Tag, type Tone } from './Tag'
-import { EmptyBlock } from './state'
+import { EmptyBlock, SkeletonRows } from './state'
 import { HowToRead, type Term } from './HowToRead'
 import { Panel, PanelBody, PanelHeader } from './Panel'
 import { Segmented } from './Segmented'
@@ -70,8 +70,9 @@ function CaseDetail({ x }: { x: CaseView }) {
 export function TradeRecord() {
   const [taken, setTaken] = useState<Taken>('real')
   const q = useVisiblePoll(() => casesApi.list({ taken, limit: 30 }), 300_000, [taken])
-  if (q.error && !q.data) return null
   const n = q.data?.counts, t = n?.[taken]
+  // Nothing of any kind yet: the Journal says what will come, so an empty table adds nothing.
+  if (!q.data ? q.error : !n!.real.ideas && !n!.paper.ideas && !n!.passed.ideas) return null
   const label = (k: Taken, name: string) => `${name}${n ? ` ${n[k].ideas}` : ''}`
   return (
     <Panel>
@@ -84,9 +85,9 @@ export function TradeRecord() {
             {taken === 'passed' ? 'If they had been placed: ' : ''}{t.made_money} made money · {t.lost} lost ({t.stopped_out} stopped out) · {t.not_filled} never filled · {t.running} running
           </p>
         )}
-        {q.loading && !q.data ? (
-          <EmptyBlock label="Reading the trade record…" />
-        ) : !q.data?.items.length ? (
+        {!q.data ? (
+          <SkeletonRows rows={3} />
+        ) : !q.data.items.length ? (
           <EmptyBlock label={taken === 'real' ? 'No trade on a firm’s account yet.' : 'Nothing here yet.'} />
         ) : (
           <DataTable columns={COLS} rows={q.data.items} rowKey={(x) => x.id} sortable openLabel={(x) => `${x.coin} ${x.inputs.side} idea`} renderOpen={(x) => <CaseDetail x={x} />} />

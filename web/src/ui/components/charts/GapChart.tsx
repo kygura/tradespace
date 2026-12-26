@@ -1,7 +1,7 @@
 import { ComposedChart, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { usd, usdCompact } from '../../../lib/num'
 import { gapRows, type LiquidityRun } from '../../../lib/liquidity'
-import { fmtChartDate } from './EquityChart'
+import { fmtChartDate } from './theme'
 
 // The account marked to market against the account that traded through real volume. The shaded spans are the days the
 // entry and the exit took.
