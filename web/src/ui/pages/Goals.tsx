@@ -4,6 +4,7 @@ import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, P
 import { ApiError, errText, goalsApi, type GoalChatTurn, type GoalIndexRow, type GoalNode, type GoalView, type NodeCheck } from '../../lib/api'
 import { ago, fmt } from '../../lib/num'
 import { prefersReducedMotion } from '../../lib/ease'
+import { GOALS, THESES } from '../../lib/places'
 
 // Goals (src/goals): any goal as a live tree on three horizons, down to trade proposals. Checks are written by code
 // (tape every 15 minutes, macro gate daily); a flip or a review coming due reaches him on the desk channel. He changes
@@ -62,7 +63,7 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
         {node.thesisRef && (
           <>
             {' · '}
-            <Link className="hover:underline" to={`/theses/${node.thesisRef.replace(':', '/')}`}>
+            <Link className="hover:underline" to={`${THESES}/${node.thesisRef.replace(':', '/')}`}>
               thesis {node.thesisRef}
             </Link>
           </>
@@ -319,7 +320,7 @@ export function Goals() {
               onCreated={(gid) => {
                 setAdding(false)
                 void loadList()
-                navigate(`/goals/${gid}`)
+                navigate(`${GOALS}/${gid}`)
               }}
             />
           )}
@@ -330,7 +331,7 @@ export function Goals() {
           ) : (
             <div className="flex flex-wrap gap-2 p-[var(--panel-pad)]">
               {list.map((g) => (
-                <Link key={g.id} to={`/goals/${g.id}`} className={`tap border rounded-control px-3 py-1 text-xs ${g.id === current ? 'border-text-primary text-text-primary' : 'border-border text-text-secondary hover:text-text-primary'}`}>
+                <Link key={g.id} to={`${GOALS}/${g.id}`} className={`tap border rounded-control px-3 py-1 text-xs ${g.id === current ? 'border-text-primary text-text-primary' : 'border-border text-text-secondary hover:text-text-primary'}`}>
                   {g.title}
                   {g.status !== 'active' ? ` (${g.status})` : ''}
                 </Link>

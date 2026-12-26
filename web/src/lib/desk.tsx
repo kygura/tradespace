@@ -5,6 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, errText, plans as plansApi, setSignedOutHandler } from './api'
 import { anyResearchRunning, planResearchError, RESEARCH_POLL_MS, shouldPollResearch } from './research'
+import { SLOW_MS } from './connection'
 import { oneOf, useSaved } from './saved'
 import type { AcctId, DeskState, Side, TodayFeed } from './types'
 
@@ -33,6 +34,8 @@ interface Desk {
   stateAt: number | null
   /** The last read of the state failed and another one is due in a few seconds. */
   stateRetrying: boolean
+  /** A read of the state is taking long. */
+  stateSlow: boolean
   setState: (s: DeskState) => void
   refresh: () => Promise<void>
   /** Bumps on every state refresh from the server, so the plan form can re-check what's on screen. */
@@ -79,6 +82,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [stateError, setStateError] = useState<string | null>(null)
   const [stateAt, setStateAt] = useState<number | null>(null)
   const [stateRetrying, setStateRetrying] = useState(false)
+  const [stateSlow, setStateSlow] = useState(false)
+  const reading = useRef(0)
   const [refreshCount, setRefreshCount] = useState(0)
   const [today, setToday] = useState<TodayFeed | null>(null)
   const [todayError, setTodayError] = useState<string | null>(null)
@@ -139,6 +144,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   // on screen meanwhile (in memory only).
   const refresh = useCallback(async () => {
     stopRetry()
+    const mine = ++reading.current
+    const slow = setTimeout(() => mine === reading.current && setStateSlow(true), SLOW_MS)
     try {
       setState(await api<DeskState>('/api/state'))
       setRefreshCount((n) => n + 1)
@@ -154,6 +161,9 @@ export function DeskProvider({ children }: { children: ReactNode }) {
         retryTimer.current = null
         void refreshRef.current()
       }, wait)
+    } finally {
+      clearTimeout(slow)
+      if (mine === reading.current) setStateSlow(false)
     }
   }, [setState, stopRetry])
   const refreshRef = useRef(refresh)
@@ -254,6 +264,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       stateError,
       stateAt,
       stateRetrying,
+      stateSlow,
       setState,
       refresh,
       refreshCount,
@@ -288,6 +299,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       stateError,
       stateAt,
       stateRetrying,
+      stateSlow,
       setState,
       refresh,
       refreshCount,

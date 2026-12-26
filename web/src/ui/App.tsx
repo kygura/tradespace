@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { AppShell, ErrorBlock, ErrorBoundary, OfflineBlock, PageContainer, SkeletonRows } from './components'
+import { ACCOUNTS, AGENTS, GOALS, PERFORMANCE, RESEARCH, SIMULATE, THESES, movedTo } from '../lib/places'
 import { DeskProvider, useDesk } from '../lib/desk'
 import type { DeskState } from '../lib/types'
 import { Login } from './pages/Login'
@@ -43,6 +44,13 @@ function WithState({ title, children }: { title: string; children: (state: DeskS
   )
 }
 
+/** An old address opens the page that took its place, with whatever came after it. Anything else opens Trade. */
+function Moved() {
+  const { pathname, search, hash, state } = useLocation()
+  const to = movedTo(pathname)
+  return to ? <Navigate to={{ pathname: to, search, hash }} state={state} replace /> : <Navigate to="/trade" replace />
+}
+
 function Root() {
   const { pathname } = useLocation()
   const { session, sessionError, retrySession } = useDesk()
@@ -73,19 +81,19 @@ function Root() {
         <Routes>
           <Route path="/trade/:coin?" element={<Trade />} />
           <Route path="/today" element={<Today />} />
-          <Route path="/regime" element={<Regime />} />
+          <Route path="/research/regime" element={<Regime />} />
           <Route
-            path="/goals/:id?"
+            path={`${GOALS}/:id?`}
             element={
               <Suspense fallback={<PageContainer title="Goals" className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
                 <Goals />
               </Suspense>
             }
           />
-          <Route path="/theses/:kind?/:key?" element={<Theses />} />
+          <Route path={`${THESES}/:kind?/:key?`} element={<Theses />} />
           <Route path="/journal" element={<WithState title="Journal">{(s) => <Journal state={s} />}</WithState>} />
           <Route
-            path="/performance/:scope?"
+            path={`${PERFORMANCE}/:scope?`}
             element={
               <WithState title="Performance">
                 {(s) => (
@@ -97,17 +105,18 @@ function Root() {
             }
           />
           <Route
-            path="/simulate/:tab?"
+            path={`${SIMULATE}/:tab?`}
             element={
               <Suspense fallback={<PageContainer title="Simulate" className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
                 <Simulate />
               </Suspense>
             }
           />
-          <Route path="/accounts" element={<WithState title="Accounts">{(s) => <Accounts state={s} />}</WithState>} />
-          <Route path="/keys" element={<AgentKeys />} />
-          <Route path="/exchange-keys" element={<ExchangeKeys />} />
-          <Route path="*" element={<Navigate to="/trade" replace />} />
+          <Route path={ACCOUNTS} element={<WithState title="Accounts">{(s) => <Accounts state={s} />}</WithState>} />
+          <Route path={AGENTS} element={<AgentKeys />} />
+          <Route path="/accounts/keys" element={<ExchangeKeys />} />
+          <Route path={RESEARCH} element={<Navigate to="/research/regime" replace />} />
+          <Route path="*" element={<Moved />} />
         </Routes>
       </ErrorBoundary>
     </AppShell>

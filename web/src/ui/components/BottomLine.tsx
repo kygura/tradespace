@@ -1,5 +1,6 @@
 import { Link } from 'react-router'
 import { useCoins } from '../../lib/coins'
+import { connection } from '../../lib/connection'
 import { useDesk } from '../../lib/desk'
 import { useMarkets } from '../../lib/hooks'
 import { pct, px, signClass } from '../../lib/num'
@@ -28,12 +29,13 @@ export function Prices() {
 
 /** The last line of the window: whether the desk answers, and the prices. */
 export function BottomLine() {
-  const { stateError } = useDesk()
+  const desk = useDesk()
   const markets = useMarkets()
+  const { tone, text } = connection(desk, !!markets.error)
   return (
     <footer className="app-foot">
-      <span role="status" className={stateError || markets.error ? 'text-amber' : undefined}>
-        {stateError ? 'The desk isn’t answering' : markets.error ? 'Prices aren’t arriving' : 'Up to date'}
+      <span role="status" className={tone === 'ok' ? undefined : 'text-amber'}>
+        {text}
       </span>
       <Prices />
     </footer>

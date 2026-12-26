@@ -1,0 +1,205 @@
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useNavigate } from 'react-router'
+import { accountName } from '../../lib/accountLine'
+import { framesApi, levelsApi, type ChartLevelsView } from '../../lib/api'
+import { recentCoins, useCoins } from '../../lib/coins'
+import { useDesk } from '../../lib/desk'
+import { bigLevels, findGroups, type FindItem } from '../../lib/find'
+import { frameGlance } from '../../lib/frames'
+import type { Market } from '../../lib/hl'
+import { useMarkets, useVisiblePoll } from '../../lib/hooks'
+import { LOOKS, useLook } from '../../lib/look'
+import { pct, px, signClass, usdCompact } from '../../lib/num'
+import { ALL_PAGES } from '../../lib/places'
+import { tradePath } from '../../lib/trade'
+import type { AcctId } from '../../lib/types'
+import { Dialog } from './Dialog'
+import { SideTag, liveRows } from './plan/TradeTables'
+
+// Find: coins, pages and a few commands from one box. It opens things and changes what this browser shows; it never
+// writes to the server.
+
+/** Rest on a coin this long and its levels are read. */
+const REST_MS = 300
+const FRAME = { htf: 'Higher time frame', ltf: 'Lower time frame' } as const
+
+export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan: () => void; onKeys: () => void }) {
+  const { state, account, setAccount } = useDesk()
+  const navigate = useNavigate()
+  const markets = useMarkets()
+  const { coins: mine } = useCoins()
+  const [, setLook] = useLook()
+  const [query, setQuery] = useState('')
+  const [at, setAt] = useState(0)
+  const [recent] = useState(recentCoins)
+  const id = useId()
+  const list = useRef<HTMLDivElement>(null)
+  // The preview needs room beside the list, and a phone shouldn't read what it can't show.
+  const [wide] = useState(() => matchMedia('(min-width: 768px)').matches)
+
+  const other: AcctId = account === 'propr' ? 'breakout' : 'propr'
+  const commands: (FindItem & { run: () => void })[] = [
+    { id: 'plan', label: 'New plan', note: 'Opens the ticket', also: 'order trade long short', run: onPlan },
+    ...(state ? [{ id: 'account', label: `Switch to ${accountName(state, other)}`, also: 'account', run: () => setAccount(other) }] : []),
+    ...LOOKS.map((l) => ({ id: `look-${l.value}`, label: l.value === 'device' ? 'Follow the device' : l.label, note: 'Brightness', also: 'theme mode', run: () => setLook(l.value) })),
+    ...(wide ? [{ id: 'keys', label: 'Keyboard', also: 'help shortcuts keys', run: onKeys }] : []),
+  ]
+  const by = useMemo(() => new Map((markets.data ?? []).map((m) => [m.coin, m])), [markets.data])
+  const everyCoin = useMemo(() => [...mine, ...[...(markets.data ?? [])].sort((a, b) => b.volumeUsd - a.volumeUsd).map((m) => m.coin)], [mine, markets.data])
+  const groups = findGroups(query, {
+    open: state ? liveRows(state).map((r) => r.pair) : [],
+    recent,
+    coins: everyCoin,
+    pages: ALL_PAGES.map((p) => ({ id: `page:${p.to}`, label: p.label, note: p.section })),
+    commands,
+  })
+  const items = groups.flatMap((g) => g.items)
+  const on = items[Math.min(at, items.length - 1)]
+
+  const pick = (item: FindItem | undefined) => {
+    if (!item) return
+    onClose()
+    if (item.coin) navigate(tradePath(item.coin))
+    else if (item.id.startsWith('page:')) navigate(item.id.slice(5))
+    else commands.find((c) => c.id === item.id)?.run()
+  }
+  const move = (i: number) => {
+    setAt(i)
+    list.current?.querySelectorAll('[role=option]')[i]?.scrollIntoView({ block: 'nearest' })
+  }
+  const onKeyDown = (e: KeyboardEvent) => {
+    const n = items.length
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') onClose()
+    else if (e.nativeEvent.isComposing) return
+    else if (e.key === 'ArrowDown' && n) move((Math.min(at, n - 1) + 1) % n)
+    else if (e.key === 'ArrowUp' && n) move((Math.min(at, n - 1) - 1 + n) % n)
+    else if (e.key === 'Enter' && e.target instanceof HTMLInputElement) pick(on)
+    else return
+    e.preventDefault()
+  }
+
+  return (
+    <Dialog onClose={onClose} label="Find" width={720} full>
+      <div className="find" onKeyDown={onKeyDown}>
+        <div className="find-top">
+          <input
+            autoFocus
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={`${id}-list`}
+            aria-activedescendant={on ? `${id}-${on.id}` : undefined}
+            aria-label="Find a coin, a page or a command"
+            placeholder="Coin, page or command"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setAt(0)
+              list.current?.scrollTo(0, 0)
+            }}
+          />
+          <button type="button" className="btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <div className="find-body">
+          <div ref={list} id={`${id}-list`} role="listbox" aria-label="Results" className="find-list">
+            {groups.map((g) => (
+              <div key={g.title} role="group" aria-label={g.title}>
+                <h3 aria-hidden="true">{g.title}</h3>
+                {g.items.map((item) => (
+                  <div key={item.id} id={`${id}-${item.id}`} role="option" aria-selected={item === on} className="find-row" onPointerMove={() => item !== on && setAt(items.indexOf(item))} onClick={() => pick(item)}>
+                    <span>{item.label}</span>
+                    {item.coin ? <Price market={by.get(item.coin)} note={item.note} /> : item.note && <small>{item.note}</small>}
+                  </div>
+                ))}
+              </div>
+            ))}
+            {!items.length && (
+              <p role="status" className="m-0 p-4 text-text-secondary">
+                {!markets.data && markets.loading ? 'Reading the coins…' : `Nothing is called “${query.trim()}”.`}
+              </p>
+            )}
+          </div>
+          {wide && <Preview coin={on?.coin ?? null} market={on?.coin ? by.get(on.coin) : undefined} />}
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+function Price({ market, note }: { market: Market | undefined; note?: string }) {
+  return (
+    <span className="tabular">
+      {note && <small>{note}</small>}
+      {market && (
+        <>
+          {px(market.mark)} <span className={signClass(market.changePct)}>{pct(market.changePct)}</span>
+        </>
+      )}
+    </span>
+  )
+}
+
+/** Beside the list: the coin the keyboard is on, with its big levels and a live setup, and the two time frames. */
+function Preview({ coin, market }: { coin: string | null; market: Market | undefined }) {
+  const frames = useVisiblePoll(() => framesApi.read().then((r) => r.frames), null)
+  const [views, setViews] = useState<Record<string, ChartLevelsView | 'failed'>>({})
+  const known = coin ? views[coin] : undefined
+  useEffect(() => {
+    if (!coin || known) return
+    let gone = false
+    const t = setTimeout(() => {
+      levelsApi.get(coin).then(
+        (v) => !gone && setViews((all) => ({ ...all, [coin]: v })),
+        () => !gone && setViews((all) => ({ ...all, [coin]: 'failed' })),
+      )
+    }, REST_MS)
+    return () => {
+      gone = true
+      clearTimeout(t)
+    }
+  }, [coin, known])
+  const view = known && known !== 'failed' ? known : null
+  const { above, below } = bigLevels(view)
+  const setup = view?.setups[0]
+  const levels = [
+    ['Shorts above', above],
+    ['Longs below', below],
+  ] as const
+
+  return (
+    <aside className="find-side" aria-label="Preview">
+      {coin && (
+        <section>
+          <h3>{coin}</h3>
+          {market && (
+            <p className="m-0 tabular">
+              <b>{px(market.mark)}</b> <span className={signClass(market.changePct)}>{pct(market.changePct)}</span>
+            </p>
+          )}
+          <dl className="kv">
+            {levels.map(([name, l]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{l ? `${px(l.price)} · ${usdCompact(l.sizeUsd)}` : !known ? 'Reading…' : known === 'failed' ? 'Not read' : 'None'}</dd>
+              </div>
+            ))}
+            <div>
+              <dt>Live setup</dt>
+              <dd>{setup ? <SideTag side={setup.side} /> : !known ? 'Reading…' : known === 'failed' ? 'Not read' : 'None'}</dd>
+            </div>
+          </dl>
+        </section>
+      )}
+      {(frames.data ?? []).map((f) => (
+        <section key={f.frame}>
+          <h4>{FRAME[f.frame]}</h4>
+          <p className="find-read">{(f.doc && frameGlance(f.doc.markdown).read) || 'Not written yet.'}</p>
+        </section>
+      ))}
+    </aside>
+  )
+}

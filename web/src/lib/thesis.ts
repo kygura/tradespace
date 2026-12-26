@@ -2,6 +2,7 @@
 // server's own contract; nothing here talks to the network.
 import type { CmpOp, EvidencePolarity, LedgerClaim, LedgerEvidence, LedgerThesis, LedgerThesisStatus, NewClaim, ThesisCheck, ThesisListItem, ThesisMemory, ThesisRevision, ThesisStance, ThesisSubject } from '../../../src/thesis/contract.ts'
 import { ApiError } from './api'
+import { THESES } from './places'
 import { errText } from './errors'
 import { ago, MINUS, parseNum, px, usdCompact } from './num'
 
@@ -84,7 +85,7 @@ export const STANCE_TEXT: Record<ThesisStance, string> = { long: 'Long', short: 
 export const STATUS_TEXT: Record<LedgerThesisStatus, string> = { open: 'Open', invalidated: 'Invalidated', closed: 'Closed' }
 
 export const subjectLabel = (s: ThesisSubject) => s.key
-export const subjectPath = (s: ThesisSubject) => `/theses/${s.kind}/${encodeURIComponent(s.key)}`
+export const subjectPath = (s: ThesisSubject) => `${THESES}/${s.kind}/${encodeURIComponent(s.key)}`
 
 /** A claim that has broken: a claim contradicted or an invalidation triggered. */
 export const isBroken = (c: Pick<LedgerClaim, 'kind' | 'status'>) => (c.kind === 'claim' ? c.status === 'contradicted' : c.status === 'triggered')

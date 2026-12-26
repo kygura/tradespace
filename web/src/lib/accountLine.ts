@@ -2,7 +2,7 @@
 // an open trade's running result, so nothing on the strip moves with the price (docs/calm-desk-spec.md §1). Pure.
 import { RESET_OFFSET } from '../../../src/journal/firms.ts'
 import type { AccountMode } from './api'
-import { compact } from './num'
+import { clock, compact } from './num'
 import type { AcctId, DeskState } from './types'
 
 export interface AccountLine {
@@ -73,4 +73,4 @@ export function resetAt(id: AcctId, now: number): number {
   return Math.ceil((now - RESET_OFFSET[id]) / day) * day + RESET_OFFSET[id]
 }
 /** The same, in this device's time: "01:00". */
-export const nextReset = (id: AcctId, now: number) => new Date(resetAt(id, now)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+export const nextReset = (id: AcctId, now: number) => clock(resetAt(id, now))

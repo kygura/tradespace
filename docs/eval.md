@@ -8,7 +8,7 @@ regime and implied vol.
 
 Ported from Hypertrade's eval lab (same core, same scores). Code: `src/eval/core/` (pure), `src/eval/` (collectors,
 store, refresh, view). CLI: `bun run eval`. Agent brief: [eval-program.md](eval-program.md). Page: under the thesis on
-`/regime`.
+`/research/regime`.
 
 ## 1. What it answers
 

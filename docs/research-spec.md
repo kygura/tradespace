@@ -82,7 +82,7 @@ type WeeklyReview = { id: string; created: string; model: string; numbers: Revie
 - **Today**: a "Desk note" panel under the regime strip: summary, a card per coin (read, thesis fit, catalysts, risks,
   sources as links), "watch" list, when it was written and by which model, a quiet "Write a fresh note" button. No
   note yet: "No note yet today. Nothing to read." Research off: says the key isn't set.
-- **Theses**: an editor (new tab `/theses`, also linked from Today's coin cards): one row per coin with bias,
+- **Theses**: an editor (new tab `/research/theses`, also linked from Today's coin cards): one row per coin with bias,
   thesis, invalidation, review-by; stale ones marked.
 - **Plan form**: the thesis fit line under the plan's numbers.
 - **Performance**: a "Weekly review" panel: the numbers, findings with evidence, keep doing / change, "Run the review".

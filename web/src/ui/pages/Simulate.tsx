@@ -10,6 +10,7 @@ import { ProjectionChart } from '../components/charts/ProjectionChart'
 import { ApiError, errText } from '../../lib/api'
 import { fixed, fmt, pct, signClass, usd } from '../../lib/num'
 import { prefersReducedMotion } from '../../lib/ease'
+import { SIMULATE } from '../../lib/places'
 import { EXAMPLES, legsText, loadThread, moveRows, pathsOf, returnPct, simChat, storeThread, type ChatTurn, type SimBranch, type SimRun } from '../../lib/sim'
 
 // Simulate: he describes a portfolio idea in words, Claude turns it into 1-4 branches, the engine replays them on daily
@@ -204,9 +205,9 @@ function RunCard({ run }: { run: SimRun }) {
 }
 
 const TABS = [
-  { to: '/simulate', label: 'Chat', match: (p: string) => p === '/simulate' || p === '/simulate/' },
-  { to: '/simulate/calendar', label: 'Calendar', short: 'Cal' },
-  { to: '/simulate/cashout', label: 'Cash out', short: 'Cash' },
+  { to: SIMULATE, label: 'Chat', match: (p: string) => p.replace(/\/$/, '') === SIMULATE },
+  { to: `${SIMULATE}/calendar`, label: 'Calendar', short: 'Cal' },
+  { to: `${SIMULATE}/cashout`, label: 'Cash out', short: 'Cash' },
 ]
 
 /** Simulate has three tabs: the chat, the calendar of one branch replayed Jan 2025 to Dec 2026, and one perp trade's
