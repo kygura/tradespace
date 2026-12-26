@@ -17,7 +17,7 @@ export interface PlanHandoff {
   account: AcctId
   pair: string
   side: Side
-  ladder: { price: number; size: number | null }[]
+  ladder: { price: number | null; size: number | null }[]
   stop: number | null
   target: number | null
   note?: string

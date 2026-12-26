@@ -109,8 +109,8 @@ export function install() {
     }
     if (url.origin !== location.origin) return Promise.reject(new TypeError('fixtures: no network'))
     if (url.pathname === '/api/session') return json({ authed: true, passwordRequired: true })
-    // Two posts only work something out and save nothing.
-    const reads = method === 'GET' || (method === 'POST' && (url.pathname === '/api/plans/check' || url.pathname === '/api/branches/calendar' || url.pathname === '/api/branches/chat' || url.pathname === '/api/branches/liquidity'))
+    // Some posts only work something out and save nothing.
+    const reads = method === 'GET' || (method === 'POST' && (url.pathname === '/api/plans/check' || url.pathname === '/api/branches/calendar' || url.pathname === '/api/branches/chat' || url.pathname === '/api/branches/liquidity' || url.searchParams.get('preview') === '1'))
     if (!reads) return json({ error: 'This is a test copy with made-up data. Nothing is saved or sent.' }, 403)
     if (s === 'failed') return json({ error: RAW[n++ % RAW.length] }, 500)
     // One failed read of the desk's state, then a healthy server.

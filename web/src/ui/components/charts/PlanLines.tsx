@@ -15,6 +15,8 @@ export interface Hands {
   /** Moves a price by whole steps, from where the draft has it now. */
   step: (box: Box, steps: number) => void
   back: () => void
+  /** A line was let go where it is now. */
+  drop?: () => void
 }
 export interface OnChart {
   chart: IChartApi
@@ -75,6 +77,7 @@ export function PlanLines({ lines, on, hands, onHold }: { lines: readonly PriceL
     setHeld(null)
     onHold(false)
     if (!keep) hands.current?.back()
+    else if (d.moving) hands.current?.drop?.()
   }
   const down = (e: PointerEvent<HTMLElement>, l: PriceLevel) => {
     const c = on.current
@@ -113,6 +116,7 @@ export function PlanLines({ lines, on, hands, onHold }: { lines: readonly PriceL
     if (!keyed.current) hands.current?.grab()
     keyed.current = true
     hands.current?.step(l.box!, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? BIG_STEP : STEP))
+    hands.current?.drop?.()
   }
 
   return (

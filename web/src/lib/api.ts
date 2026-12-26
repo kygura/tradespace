@@ -168,7 +168,7 @@ interface ProprProposalBase {
   coin: string
   side: 'long' | 'short'
   setup: string
-  status: 'pending' | 'sending' | 'placed' | 'failed' | 'refused' | 'rejected' | 'expired'
+  status: 'pending' | 'sending' | 'placed' | 'failed' | 'refused' | 'rejected' | 'expired' | 'superseded' | 'unknown'
   decidedAt: string | null
   reasons: string[]
 }
@@ -195,7 +195,14 @@ export interface ProprEngineProposal extends ProprProposalBase {
   sized: { legs: Array<{ price: number; qty: number }>; stop: number; targets: number[]; qty: number; avgEntry: number; notionalUsd: number; riskUsd: number; riskPct: number; rr: number; leverage: number; setLeverage: number; warnings: string[] }
 }
 
-export type ProprProposal = ProprScanProposal | ProprAgentProposal | ProprEngineProposal
+/** A change asked for on the page (src/orders/screen.ts): a close, a moved stop or target, a cancel, or going on. */
+export interface ProprChangeProposal extends ProprProposalBase {
+  source: 'change'
+  /** The change in words. */
+  text: string
+}
+
+export type ProprProposal = ProprScanProposal | ProprAgentProposal | ProprEngineProposal | ProprChangeProposal
 
 /** An account's mode (src/engine/modes.ts): an account with none stored is dry. */
 export type AccountMode = 'dry' | 'approve' | 'auto'

@@ -2135,6 +2135,40 @@ kbd {
 .plan-lines [data-off='down'] button::after {
   content: '↓';
 }
+/* A line of an open position was let go: what that would do, over the chart so the chart doesn't move. */
+.chart-move {
+  padding: var(--panel-pad);
+  background: var(--color-panel);
+  border-top: 1px solid var(--color-border-strong);
+}
+/* On a phone it stands under the chart, where it hides none of the lines. */
+@media (min-width: 1024px) {
+  .trade-chart {
+    position: relative;
+  }
+  .chart-move {
+    position: absolute;
+    left: 88px;
+    bottom: 40px;
+    z-index: 13;
+    width: 360px;
+    max-height: calc(100% - 130px);
+    overflow-y: auto;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-control);
+  }
+}
+.manage {
+  display: grid;
+  gap: 10px;
+  max-width: 560px;
+}
+.move-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
 .chart-plus {
   position: absolute;
   top: -11px;
