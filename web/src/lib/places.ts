@@ -26,6 +26,7 @@ export const MENU: readonly Section[] = [
     label: 'Research',
     pages: [
       { to: '/research/regime', label: 'Regime' },
+      { to: '/research/ideas', label: 'Ideas' },
       { to: THESES, label: 'Theses' },
       { to: SIMULATE, label: 'Simulate' },
     ],

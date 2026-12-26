@@ -9,6 +9,7 @@ import { Trade } from './pages/Trade'
 import { Today } from './pages/Today'
 import { Journal } from './pages/Journal'
 import { Accounts } from './pages/Accounts'
+import { Ideas } from './pages/Ideas'
 import { Theses } from './pages/Theses'
 import { Regime } from './pages/Regime'
 import { AgentKeys } from './pages/AgentKeys'
@@ -81,6 +82,7 @@ function Root() {
         <Routes>
           <Route path="/trade/:coin?" element={<Trade />} />
           <Route path="/today" element={<Today />} />
+          <Route path="/research/ideas" element={<Ideas />} />
           <Route path="/research/regime" element={<Regime />} />
           <Route
             path={`${GOALS}/:id?`}

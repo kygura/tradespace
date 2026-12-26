@@ -1731,19 +1731,34 @@ kbd {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+.answers:has([role='group']) {
+  grid-template-columns: 1fr;
+}
+/* While the question is up it is the only thing to answer. */
+.answers:has([role='group']) > :not(:has([role='group'])) {
+  display: none;
+}
+.answers [role='group'] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+}
+.answers [role='group'] > :first-child {
+  grid-column: 1 / -1;
+}
 .answers .btn {
   width: 100%;
   min-height: max(34px, var(--control));
 }
 .coming {
   display: grid;
-  gap: 10px;
+  gap: 6px;
   margin: 0;
   padding: 12px;
 }
 .coming > div {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: 124px minmax(0, 1fr);
   gap: 8px;
 }
 .coming dt {
@@ -2989,6 +3004,36 @@ button.book-row:focus-visible {
 
 /* ── Today ─────────────────────────────────────────────────────────── */
 
+.coming-note {
+  margin: 0;
+  padding: 0 12px 12px;
+  color: var(--color-text-secondary);
+}
+.news {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border-top: 1px solid var(--color-border);
+  list-style: none;
+}
+.news li {
+  display: grid;
+  gap: 1px;
+}
+.news :is(a, span) {
+  /* Two lines of a very long one say what it is; the link has the rest. */
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+}
+.news small {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
 .today {
   display: grid;
   gap: var(--gutter);
@@ -3044,12 +3089,6 @@ button.book-row:focus-visible {
 }
 .today-wait {
   order: -1;
-}
-.today-side {
-  display: contents;
-}
-.today-side > * {
-  min-width: 0;
 }
 .fold-mark {
   flex: none;
@@ -3113,10 +3152,9 @@ button.book-row:focus-visible {
     grid-template-columns: minmax(0, 1fr) 600px;
     align-items: stretch;
   }
-  .today-side {
-    display: grid;
-    gap: var(--gutter);
-    grid-template-rows: auto 1fr;
+  #waiting {
+    grid-column: 2;
+    grid-row: 2 / span 2;
   }
   .today-wide {
     grid-column: 1 / -1;

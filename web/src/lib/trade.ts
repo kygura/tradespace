@@ -15,4 +15,6 @@ export interface TradeLink {
   pick?: Pick
   /** Open the ticket too, where it is a screen of its own. */
   ticket?: boolean
+  /** A price to put in the ticket's entry. */
+  price?: number
 }

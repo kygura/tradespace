@@ -2,6 +2,7 @@
 // change there fails the typecheck here; the journal's figures come from its real engine.
 import { calibrationReport } from '../../src/verdicts/calibration.ts'
 import { computeRows, computeStats, type Trade } from '../../src/journal/engine.ts'
+import type { BriefingFeed } from '../src/lib/coming'
 import type { Account, AcctId } from '../../src/journal/firms.ts'
 import { LIMITS_DEFAULT } from '../../src/journal/limits.ts'
 import { checkPlan } from '../../src/journal/plan.ts'
@@ -414,6 +415,22 @@ function stretch(x: unknown, key = '', stage = false): unknown {
   return x
 }
 
+/** The public briefing: releases ahead and headlines, one of them a prop firm's own and one about nothing of his. */
+const publicNews = (empty: boolean): BriefingFeed => ({
+  feeds: [{ ok: true }],
+  calendar: { events: empty ? [] : [
+    { at: ahead(2 * D + 3 * H), name: 'US CPI', kind: 'cpi', impact: 'high' }, { at: ahead(4 * D), name: 'FOMC decision', kind: 'fomc', impact: 'high' }, { at: ahead(6 * D), name: 'BoJ decision', kind: 'boj', impact: 'high', approx: true },
+  ] },
+  headlines: empty ? [] : [
+    { at: ago(0.4 * H), title: 'Demo prop firm adds Bitcoin challenge accounts', source: 'Demo Wire', group: 'crypto', link: 'https://example.com/1' },
+    { at: ago(1.2 * H), title: 'Bitcoin holds its range as year-end options roll off', source: 'Demo Wire', group: 'crypto', link: 'https://example.com/2' },
+    { at: ago(2 * H), title: 'Storm closes two airports in the north', source: 'Demo Post', group: 'markets', link: 'https://example.com/3' },
+    { at: ago(3 * H), title: 'Nvidia suppliers point to a strong first quarter', source: 'Demo Post', group: 'markets', link: 'https://example.com/4' },
+    { at: ago(5 * H), title: 'Solana app fees rise for a third week', source: 'Demo Wire', group: 'crypto', link: 'https://example.com/5' },
+    { at: ago(8 * H), title: 'Ethereum developers set a date for the next upgrade', source: 'Demo Wire', group: 'crypto', link: 'https://example.com/6' },
+  ],
+})
+
 // ---------- the routes ----------
 
 /** The answer to one read; undefined is a 404. */
@@ -454,6 +471,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/verdicts': return empty ? { since: ago(30 * D), days: 30, counts: { verdicts: 0, signals: 0 }, verdicts: [] } : verdicts()
     case '/api/calibration': return empty ? calibrationReport([], { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW) : calibration()
     case '/api/propr/proposals': return { modes: { [id('One')]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
+    case '/api/public/briefing': return publicNews(empty)
     case '/api/public/accounts': return { accounts: empty ? [] : [{ id: id('One'), label: 'Demo One', platform: 'propr' }, { id: id('Two'), label: 'Demo Two', platform: 'breakout' }] }
     case '/api/routine': return { enabled: true }
     case '/api/research': return empty ? ({ enabled: false, note: null, review: null } satisfies ResearchFeed) : research()
