@@ -98,6 +98,9 @@ import { applyPlanUpdates } from "../goals/updates.ts";
 import { liveHolder } from "../server/lease.ts";
 import { appPassword } from "../app-password.ts";
 import { providerKeys, type ProviderKeysDeps } from "../providers/keys.ts";
+import { approveAct, autoAct, Fingerprints, keyAct } from "../devices/fingerprint.ts";
+import { deviceRoutes } from "../devices/routes.ts";
+import { deviceName, isRemoved, looksLikePhone, readDevices, updateDevices, type Devices } from "../devices/store.ts";
 import { phoneRoutes, type PhoneDeps } from "../push/routes.ts";
 
 type Env = Record<string, string | undefined>;
@@ -244,6 +247,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const research = new ResearchStore(journal.kv);
   const deskAccounts = deps.deskAccounts ?? accountsSource(env, { kv: journal.kv });
   const exchangeKeys = deps.server?.exchangeKeys ? providerKeys({ env, kv: journal.kv, accounts: async () => deskAccounts(), ...deps.server.exchangeKeys }) : null;
+  const prints = new Fingerprints(journal.kv);
+  const devices = PASSWORD ? deviceRoutes({ kv: journal.kv, prints }) : null;
   const phones = deps.server?.phones ? phoneRoutes({ env, kv: journal.kv, ...deps.server.phones }) : null;
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
@@ -496,10 +501,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return a.length === b.length && timingSafeEqual(a, b);
   };
 
-  // A signed session cookie: "<expiry seconds>.<HMAC of it>", keyed by a slow hash of the password, so a cookie is no quick
-  // way to test guesses of it. No server-side state, and changing APP_PASSWORD signs everyone out.
+  // A signed session cookie: "<expiry seconds>.<device id>.<HMAC of both>", keyed by a slow hash of the password, so a cookie
+  // is no quick way to test guesses of it. Changing APP_PASSWORD signs everyone out; Remove signs one device out
+  // (src/devices/store.ts). One from before cookies named their device, "<expiry seconds>.<HMAC of it>", still counts and
+  // is replaced by the new kind at the next page load.
   const mac = (text: string) => createHmac("sha256", cookieKey(PASSWORD)).update(text).digest("base64url");
-  const sign = (exp: number) => mac("desk-session:" + exp);
+  const sign = (exp: number, device: string | null) => mac("desk-session:" + exp + (device ? ":" + device : ""));
+  const sessionCookie = (req: Request, exp: number, device: string) => setSession(req, `${exp}.${device}.${sign(exp, device)}`, exp - Math.floor(Date.now() / 1000));
 
   /** The id of a browser that has signed in before, from its own signed cookie. It opens nothing: see LoginLimit. */
   function deviceOf(req: Request): string | null {
@@ -515,13 +523,31 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return null;
   }
 
-  function sessionOk(req: Request): boolean {
-    const v = cookieOf(req, SESSION_COOKIE);
-    if (!v) return false;
-    const [e, sig] = v.split(".");
-    const exp = Number(e);
-    if (!sig || !Number.isInteger(exp) || exp * 1000 < Date.now()) return false;
-    return safeEqual(sig, sign(exp));
+  /** The devices as last read: every request with a session reads them first (loadDevices). */
+  let known: Devices | null = null;
+  async function loadDevices(req: Request) {
+    if (PASSWORD && cookieOf(req, SESSION_COOKIE)) known = await readDevices(journal.kv);
+  }
+
+  /** The page's sign-in: when it runs out and which device it is, null when there is none or it was removed. `old`: a
+   * cookie that doesn't name its device; the device cookie beside it says who it probably is. */
+  function session(req: Request): { exp: number; device: string | null; old: boolean } | null {
+    const v = cookieOf(req, SESSION_COOKIE)?.split(".");
+    if (!PASSWORD || !v || (v.length !== 2 && v.length !== 3)) return null;
+    const exp = Number(v[0]);
+    const old = v.length === 2;
+    if (!v[0] || !Number.isInteger(exp) || exp * 1000 < Date.now()) return null;
+    if (!safeEqual(v.at(-1)!, sign(exp, old ? null : v[1]!))) return null;
+    const device = old ? deviceOf(req) : v[1]!;
+    if (!known || isRemoved(known, device, old ? exp : undefined)) return null;
+    return { exp, device, old };
+  }
+  const sessionOk = (req: Request) => session(req) != null;
+
+  /** Puts a sign-in on the list, keeping the fingerprint or the OK this device already had. */
+  async function remember(req: Request, id: string, exp: number) {
+    const seen = { name: deviceName(req.headers.get("user-agent") ?? ""), phone: looksLikePhone(req.headers), since: new Date((exp - SESSION_DAYS * 86400) * 1000).toISOString(), exp };
+    known = await updateDevices(journal.kv, Date.now(), (d) => void (d.list[id] = { ...d.list[id], ...seen }));
   }
 
   function setSession(req: Request, value: string, maxAge: number, name = SESSION_COOKIE): string {
@@ -554,7 +580,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
   /** POST /api/login {password}, POST /api/logout, GET /api/session; null for any other path. */
   async function signIn(req: Request, path: string): Promise<Response | null> {
-    if (path === "/api/session" && req.method === "GET") return json({ authed: authed(req), passwordRequired: !!PASSWORD });
+    if (path === "/api/session" && req.method === "GET") {
+      const res = json({ authed: authed(req), passwordRequired: !!PASSWORD });
+      const s = session(req);
+      if (s && (s.old || !known?.list[s.device!])) {
+        const id = s.device ?? newDevice();
+        await remember(req, id, s.exp);
+        for (const c of [sessionCookie(req, s.exp, id), setDevice(req, id)]) res.headers.append("set-cookie", c);
+      }
+      return res;
+    }
     if (path === "/api/login" && req.method === "POST") {
       if (!sameOrigin(req)) return bad("Cross-origin sign-in refused", 403);
       if (!PASSWORD) return json({ authed: true });
@@ -566,9 +601,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return bad("Wrong password", 401);
       }
       const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
-      return noContent(setSession(req, `${exp}.${sign(exp)}`, SESSION_DAYS * 86400), setDevice(req, device ?? newDevice()));
+      // A removed device starts again as a new one.
+      const id = device && !isRemoved(await readDevices(journal.kv), device) ? device : newDevice();
+      await remember(req, id, exp);
+      return noContent(sessionCookie(req, exp, id), setDevice(req, id));
     }
-    if (path === "/api/logout" && req.method === "POST") return noContent(setSession(req, "", 0));
+    if (path === "/api/logout" && req.method === "POST") {
+      const id = session(req)?.device;
+      if (id && known?.list[id]) await updateDevices(journal.kv, Date.now(), (d) => (d.list[id] && !d.list[id].print && !d.list[id].allowed ? void delete d.list[id] : false));
+      return noContent(setSession(req, "", 0));
+    }
     return null;
   }
 
@@ -584,6 +626,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return null;
     }
   }
+
+  /** The page's own address, as the browser gives it: a fingerprint belongs to one. Null when none was sent. */
+  const pageOrigin = (req: Request) => (req.headers.get("origin") && sameOrigin(req) ? new URL(req.headers.get("origin")!).origin : null);
 
   /** Writes must come from this page: same origin when the browser sends one, or one listed in APP_ORIGINS. */
   function sameOrigin(req: Request): boolean {
@@ -734,17 +779,24 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (path === "/api/exchange-keys" || path.startsWith("/api/exchange-keys/")) {
       if (!owner(req)) return bad("Only your signed-in session can manage exchange keys (set APP_PASSWORD).", 403);
       if (!exchangeKeys) return bad("Exchange keys are kept by the server (bun run server), not by this process.", 503);
+      const what = path.slice("/api/exchange-keys/".length) || "save";
+      if (method !== "GET" && what !== "check") {
+        const b = ((await req.clone().json().catch(() => null)) ?? {}) as Record<string, unknown>;
+        const no = await prints.check(req, session(req)?.device ?? null, keyAct(what, b.key, b.provider), b.fingerprint);
+        if (no) return no;
+      }
       return exchangeKeys(req, path);
     }
 
-    // ---------- Alerts on this phone (src/push/routes.ts) ----------
-    if (phones && (path === "/api/phone" || path.startsWith("/api/phone/"))) {
-      if (!PASSWORD || !sessionOk(req)) return bad("Only your signed-in session can turn alerts on (set APP_PASSWORD).", 403);
-      const known = deviceOf(req);
-      const id = known ?? newDevice();
-      const res = await phones(req, path, id);
-      // A sign-in from before browsers had an id gets one now.
-      if (!known) res.headers.append("set-cookie", setDevice(req, id));
+    // ---------- The signed-in devices (src/devices/routes.ts), and alerts on this phone (src/push/routes.ts) ----------
+    const alerts = phones && (path === "/api/phone" || path.startsWith("/api/phone/"));
+    if (alerts || (devices && (path === "/api/devices" || path.startsWith("/api/devices/")))) {
+      const me = session(req);
+      if (!me) return bad("Only your signed-in session can do this (set APP_PASSWORD).", 403);
+      if (!me.device || !known?.list[me.device]) return bad("Reload the page and try again.", 409);
+      if (alerts) return phones(req, path, me.device);
+      const res = await devices!(req, path, { id: me.device, signedInAt: (me.exp - SESSION_DAYS * 86400) * 1000, origin: pageOrigin(req) });
+      if (res.ok && path === `/api/devices/${me.device}/remove`) for (const name of [SESSION_COOKIE, DEVICE_COOKIE]) res.headers.append("set-cookie", setSession(req, "", 0, name));
       return res;
     }
 
@@ -799,6 +851,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return "error" in r ? bad(r.error, r.status) : json({ proposal: r.item });
       }
       if (!owner(req)) return bad("Only your signed-in session can approve an order (set APP_PASSWORD).", 403);
+      // The fingerprint comes first and is for this order with these numbers (src/devices/fingerprint.ts).
+      const waiting = claimProposal(await store.list(Date.now()), id, "sending", Date.now());
+      if ("error" in waiting) return bad(waiting.error, waiting.status);
+      const no = await prints.check(req, session(req)?.device ?? null, approveAct(waiting.item), ((await req.json().catch(() => null)) as { fingerprint?: unknown } | null)?.fingerprint);
+      if (no) return no;
       const claimed = await store.mutate((l) => claimProposal(l, id, "sending", Date.now()));
       if ("error" in claimed) return bad(claimed.error, claimed.status);
       const p = claimed.item;
@@ -1360,6 +1417,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/desk-modes" && method === "PUT") {
         args = await b();
         if (args.mode === "auto" && !owner(req)) return bad("Only your signed-in session can switch an account to auto (set APP_PASSWORD).", 403);
+        const { fingerprint, ...rest } = args;
+        args = rest;
+        if (args.mode === "auto") {
+          const no = await prints.check(req, session(req)?.device ?? null, autoAct(args.account), fingerprint);
+          if (no) return no;
+        }
         name = "desk_mode_set";
       } else if (path === "/api/trades/log" && method === "POST") [name, args] = ["trade_log", await b()];
       else if (parts.length === 0 && method === "GET") [name, args] = ["setups_inbox", Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"))];
@@ -1720,6 +1783,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   return async (req: Request) => {
     try {
       const path = pathOf(new URL(req.url));
+      await loadDevices(req);
       const yielded = await cronYield(req, path);
       if (yielded) return yielded;
       // Vercel's schedule calls this with CRON_SECRET as a bearer token; it never has a session.

@@ -39,6 +39,10 @@ export const phone = {
   test: () => post<{ sent: true }>('/api/phone/test'),
   async remove(): Promise<void> {
     await post('/api/phone/remove')
+    await phone.forget()
+  },
+  /** Drops the browser's own registration. */
+  async forget(): Promise<void> {
     await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription().then((s) => s?.unsubscribe())
   },
 }

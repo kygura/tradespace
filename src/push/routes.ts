@@ -1,4 +1,4 @@
-// "This phone" on Accounts: turn alerts on, send a test, remove. For the browser that asks, by its signed device cookie.
+// "This phone" on Accounts: turn alerts on, send a test, remove. For the browser that asks, by its signed session cookie.
 //
 //   GET  /api/phone          whether alerts are on here
 //   POST /api/phone/key      the server's public key to subscribe with, made the first time
@@ -7,6 +7,7 @@
 //   POST /api/phone/remove
 //
 // The page's own sign-in only (src/journal/app.ts): not a script's password, not an agent key.
+import { deviceName } from "../devices/store.ts";
 import type { Kv } from "../journal/store.ts";
 import { ensurePushKeys, parseSubscription, PHONES_MAX, pushKeys, readPhones, removePhone, rings, updatePhones } from "./phones.ts";
 import { sendPush, type Send } from "./send.ts";
@@ -27,14 +28,7 @@ const TEST_TTL_SEC = 60;
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const bad = (error: string, status = 400) => json({ error }, status);
 
-/** "Chrome on Android", from what the browser says of itself. Only a name to tell phones apart by. */
-export function deviceName(ua: string): string {
-  const browser = /EdgA?\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /SamsungBrowser\//.test(ua) ? "Samsung Internet" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
-  const on = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iPhone" : /Mac OS X/.test(ua) ? "a Mac" : /Windows/.test(ua) ? "Windows" : /Linux|CrOS/.test(ua) ? "Linux" : null;
-  return on ? `${browser} on ${on}` : browser;
-}
-
-/** `device`: the id in this browser's signed cookie. */
+/** `device`: this browser's id, from its signed session cookie. */
 export function phoneRoutes(d: PhoneDeps): (req: Request, path: string, device: string) => Promise<Response> {
   const now = d.now ?? Date.now;
   const send = d.send ?? sendPush;
