@@ -8,8 +8,7 @@ import { Figures, Kpis, MonthPanel, ResultCurve } from '../components/plan/Resul
 import { WeeklyReview, useResearch } from '../components/research'
 import { oneOf, useSaved } from '../../lib/saved'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
-import { accountName } from '../../lib/accountLine'
-import { acctName } from '../../lib/accounts'
+import { accountName, rowAccount } from '../../lib/accountLine'
 import { api } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { say } from '../../lib/said'
@@ -113,7 +112,7 @@ function GateLog({ state }: { state: DeskState }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <Tag tone="red">{r.status === 'blocked' ? 'Blocked' : 'Entered anyway'}</Tag>
                   <span className="text-base text-text-primary">
-                    {acctName(r, state)} · {r.pair} {r.side}
+                    {rowAccount(r, state)} · {r.pair} {r.side}
                   </span>
                   <span className="text-xs text-text-secondary">{when(r.opened)}</span>
                 </div>

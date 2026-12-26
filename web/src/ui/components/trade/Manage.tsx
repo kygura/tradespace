@@ -11,6 +11,7 @@ import { take } from '../../../lib/slippage'
 import { nudge, num } from '../../../lib/ticket'
 import type { Side } from '../../../lib/types'
 import { Button, PressButton } from '..'
+import { Sheet } from '../Sheet'
 
 /** One position on the exchange, as the panels need it. */
 export interface HeldPosition {
@@ -29,9 +30,34 @@ const signed = (x: number | null | undefined) => (x == null ? '—' : `${x < 0 ?
 const tone = (x: number | null | undefined) => (x == null ? '' : x < 0 ? 'text-red-text' : 'text-green-text')
 
 /** What pressing does on this account, said before it is pressed. */
-function Where({ mode }: { mode: AccountMode | undefined }) {
-  if (!mode) return <p className="note m-0">&nbsp;</p>
+function Where({ mode, first = '\u00a0' }: { mode: AccountMode | undefined; /** What to do before there is anything to say. */ first?: string }) {
+  if (!mode) return <p className="note m-0">{first}</p>
   return <p className="note m-0">{mode === 'dry' ? 'Test account: this is written down and nothing is sent.' : mode === 'approve' ? 'This account can’t close or move a stop from here yet. It is written down and nothing is sent: do it at the exchange.' : 'It waits for your OK first. Nothing is sent before you approve it.'}</p>
+}
+
+/** Close, Move stop or Move target. Its panel stands over the page beside the button, since the table it is in is only a
+ * few rows high on a laptop. */
+export function ManageButton({ p, what }: { p: HeldPosition; what: 'close' | 'stop' | 'target' }) {
+  const [open, setOpen] = useState(false)
+  const [moved, setMoved] = useState<Moved>({})
+  const button = useRef<HTMLButtonElement>(null)
+  const close = () => setOpen(false)
+  const name = what === 'close' ? 'Close' : `Move ${what}`
+  const whole = what === 'close' ? `Close the ${p.coin} ${p.side}` : `Move the ${p.coin} ${p.side}’s ${what}`
+  // The row under it opens and closes on a press: one in here isn't for the row.
+  return (
+    <span onClick={(e) => e.stopPropagation()}>
+      <Button ref={button} aria-haspopup="dialog" aria-expanded={open} aria-label={whole} onClick={() => (setMoved({}), setOpen(true))}>
+        {name}
+      </Button>
+      <Sheet open={open} onClose={close} anchor={button} label={whole} width={440}>
+        <div className="manage-sheet">
+          <h2 className="panel-title">{whole}</h2>
+          {what === 'close' ? <ClosePanel p={p} onClose={close} /> : <MovePanel p={p} value={moved} onChange={setMoved} only={what} onClose={close} />}
+        </div>
+      </Sheet>
+    </span>
+  )
 }
 
 const SHARES = [25, 50, 75, 100] as const
@@ -169,7 +195,7 @@ export function MovePanel({ p, value, onChange, onClose, only }: { p: HeldPositi
       {only !== 'stop' && row('target', 'Target', p.target, v?.take_profit)}
       {wide && <p role="alert" className="note note--warn m-0">A stop only gets tighter. It is at {px(p.stop)} now.</p>}
       {now?.error && <p role="alert" className="note note--warn m-0">{now.error}</p>}
-      <Where mode={v?.mode} />
+      <Where mode={v?.mode} first="Type the new price to see what it would come to." />
       <div className="flex flex-wrap items-center gap-2">
         <PressButton
           key={key}

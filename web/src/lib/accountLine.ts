@@ -4,7 +4,7 @@ import { RESET_OFFSET } from '../../../src/journal/firms.ts'
 import type { AccountMode } from './api'
 import { shortPropr } from './accounts'
 import { clock, compact } from './num'
-import type { AcctId, DeskState } from './types'
+import type { AcctId, DeskState, Row } from './types'
 
 export interface AccountLine {
   size: number
@@ -112,13 +112,24 @@ function deskAccount(state: DeskState, id: AcctId) {
   return mine.find((a) => a.id === main) ?? mine[0] ?? null
 }
 
+const clean = (label: string | undefined) => label?.replace(/\s*\([\w-]+\)\s*$/, '').trim()
+
 /** The account's name from the server's list ("Propr 25K Turbo"), without its id. */
 export function accountName(state: DeskState, id: AcctId): string {
-  const own = deskAccount(state, id)?.label.replace(/\s*\([\w-]+\)\s*$/, '').trim()
+  const own = clean(deskAccount(state, id)?.label)
   if (own) return own
   // Not on the list: the size the firm itself last gave, and no size at all rather than a default.
   const size = id === 'propr' ? state.propr.live?.startingBalance : null
   return size ? `${FIRM[id]} ${compact(size).replace('.0K', 'K')}` : FIRM[id]
+}
+
+/** The account a trade is on, by the same name the header gives it. One of several Propr accounts the list doesn't name goes
+ * by the end of its id. */
+export function rowAccount(r: Pick<Row, 'account' | 'propr_account'>, state: DeskState): string {
+  if (r.account !== 'propr' || !r.propr_account || r.propr_account === state.propr.live?.accountId) return accountName(state, r.account)
+  const id = shortPropr(r.propr_account)
+  const own = clean(state.desk?.accounts.find((a) => a.id === `propr-${id}`)?.label)
+  return own || ((state.propr.accounts?.length ?? 0) > 1 ? `Propr, ending ${id.slice(-4)}` : accountName(state, 'propr'))
 }
 
 /** The accounts to choose from: a firm the server lists no active account for any more is left out, and never all of them. */
