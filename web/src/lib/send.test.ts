@@ -30,6 +30,12 @@ describe('the ticket as an order', () => {
     expect(no(form({ algo: { minutes: '60', limit: '94' } }), 'twap')).toContain('wrong side')
     expect(no(form({ maxSlip: '' }), 'market')).toContain('slippage')
   })
+  test('half a ladder is never an order', () => {
+    expect(no(form({ range: { first: '100', last: '', count: 3, weight: '1', size: '' }, ladder: [{ price: '100', size: '2' }, { price: '', size: '' }] }), 'ladder')).toBe('Set the end price of the ladder.')
+    expect(no(form({ ladder: [{ price: '100', size: '2' }, { price: '98', size: '' }] }), 'ladder')).toBe('Every order of a ladder needs a price and a size.')
+    expect(no(form({ ladder: [{ price: '100', size: '2' }, { price: '98', size: '2' }] }), 'ladder')).toBeNull()
+    expect(make(form({ ladder: [{ price: '100', size: '1' }, { price: '98', size: '3' }] }), 'ladder').orders).toBe(2)
+  })
   test('every type starts with boxes that can be sent', () => {
     for (const t of Object.keys(TYPE_INFO)) expect([t, no(form({ algo: startAlgo(t) }), t)]).toEqual([t, null])
   })

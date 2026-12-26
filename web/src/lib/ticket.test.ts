@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { BLANK, addTarget, asRange, bodyOf, dropTarget, entryOf, formLines, fromSaved, isForm, multipleOf, nudge, onTick, rangeRungs, setBox, sized, stopAt, targetAt, tickOf, wrongWay, type Form } from './ticket'
+import { BLANK, addTarget, asRange, bodyOf, dropTarget, entryOf, formLines, fromSaved, isForm, ladderGap, multipleOf, nudge, onTick, rangeRungs, setBox, sized, stopAt, targetAt, tickOf, wrongWay, type Form } from './ticket'
 
 const form = (p: Partial<Form>): Form => ({ ...BLANK, ...p })
 const at = (price: string, share = '100') => ({ price, share })
@@ -72,6 +72,22 @@ describe('a ladder by its ends', () => {
   test('dragging an end moves the orders between', () => {
     const f = sized(setBox(form({ range, stop: '90' }), 'last', '92'), 10_000, 0.5)
     expect(f.ladder.map((r) => r.price)).toEqual(['100', '98', '96', '94', '92'])
+  })
+  test('without its end it has no size and no order, and it still counts the orders asked for', () => {
+    for (const half of [{ ...range, last: '' }, { ...range, first: '' }, { ...range, last: '100' }])
+      for (const risk of [1, null]) {
+        const f = sized(form({ range: { ...half, size: '10' }, stop: '90', risk }), 10_000, 0.5)
+        expect(ladderGap(f)).toBeTruthy()
+        expect(f.ladder).toHaveLength(5)
+        expect(f.ladder.every((r) => r.size === '')).toBe(true)
+        expect(bodyOf(f, 'propr', 'BTC').ladder).toEqual([])
+      }
+    const f = sized(form({ range: { ...range, last: '' }, stop: '90' }), 10_000, 0.5)
+    expect(ladderGap(f)).toBe('Set the end price of the ladder.')
+    expect(formLines(f, 'BTC', { lossUsd: null, entry: 100 })[0]!.tag).toBe('Start of 5')
+    expect(ladderGap(sized(form({ range, stop: '90' }), 10_000, 0.5))).toBeNull()
+    expect(ladderGap(form({ ladder: [...one('100'), ...one('')] }))).toContain('every entry price')
+    expect(ladderGap(form({ ladder: one('') }))).toBeNull()
   })
   test('orders typed one by one become a ladder with the same ends', () => {
     expect(asRange(form({ ladder: [...one('100', '1'), ...one('97', '1'), ...one('96', '2')], risk: null })).range).toEqual({ first: '100', last: '96', count: 3, weight: '1', size: '4' })

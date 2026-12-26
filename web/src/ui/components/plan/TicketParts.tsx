@@ -115,7 +115,7 @@ export function AlsoOn({ state, id, form, pair, startRisk, now, onReady }: { sta
 
   const seen = answer?.for === body ? answer : null
   const total = body.ladder.reduce((t, r) => t + r.size, 0)
-  if (!total) return <p className="m-0 text-xs text-text-secondary">Its size follows once there is a stop.</p>
+  if (!total) return <p className="m-0 text-xs text-text-secondary">Its size follows from the entry and the stop.</p>
   if (!seen) return <SkeletonRows rows={1} />
   const loss = seen.checks?.math?.lossUsd ?? null
   return (

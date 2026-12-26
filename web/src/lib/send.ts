@@ -1,7 +1,7 @@
 // The ticket's draft as an order for the exchange (POST /api/orders). It never goes out by itself: the server makes it a
 // proposal, or only writes it down on a test account. Pure.
 import type { AccountMode } from './api'
-import { num, type Form } from './ticket'
+import { ladderGap, num, type Form } from './ticket'
 import type { DeskState, PlanBody } from './types'
 
 export interface OrderType {
@@ -52,6 +52,7 @@ export function sendAccounts(state: Pick<DeskState, 'desk'>, modes: Record<strin
 /** Why this draft can't be an order at the exchange, though it can be a plan. */
 export function whyNotSend(f: Form, body: PlanBody, type: string): string | null {
   const t = body.targets ?? []
+  if (type === 'ladder' && (body.ladder.length < 2 || body.ladder.length !== f.ladder.length)) return ladderGap(f) ?? 'Every order of a ladder needs a price and a size.'
   if (body.restByHand || t.some((x) => Math.abs(x.share - 100 / t.length) > 1)) return 'The exchange closes the same share at each target. Give every target the same share, adding to 100, to send it.'
   for (const x of TYPE_INFO[type]?.fields ?? []) {
     const raw = f.algo?.[x.key]?.trim() ?? ''
@@ -81,7 +82,7 @@ export function orderBody(f: Form, body: PlanBody, x: { type: string; account: s
   return {
     account: x.account, coin: body.pair, side: f.side, type: x.type, stop: body.stop, targets: body.targets ?? [], risk_usd: Math.round(x.riskUsd * 100) / 100, leverage: Math.max(1, Math.ceil(x.leverage ?? 1)),
     ...(f.note.trim() ? { reason: f.note.trim() } : {}),
-    ...(x.type === 'ladder' ? { rungs: rungs.map((r) => ({ price: r.price, weight: total > 0 ? r.size / total : 1 })) } : x.type === 'limit' || x.type === 'stop' ? { price } : {}),
+    ...(x.type === 'ladder' ? { orders: f.ladder.length, rungs: rungs.map((r) => ({ price: r.price, weight: total > 0 ? r.size / total : 1 })) } : x.type === 'limit' || x.type === 'stop' ? { price } : {}),
     ...(x.type === 'iceberg' ? { limit: price } : {}),
     ...(x.type === 'market' ? { max_slippage_pct: num(f.maxSlip ?? '') } : {}),
     ...algo,

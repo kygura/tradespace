@@ -14,7 +14,7 @@ import { readDraft, saveDraft } from '../../../lib/saved'
 import { fmt, px, usd, usdSigned } from '../../../lib/num'
 import { lockFor, timeLeft } from '../../../lib/position'
 import { planResearchView } from '../../../lib/research'
-import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, fromSaved, isBlank, isForm, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
+import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, fromSaved, isBlank, isForm, ladderGap, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
 import type { Hands } from '../charts/PlanLines'
 import type { AcctId, DeskState, GateResponse, PlanChecks, PlanMath, Side } from '../../../lib/types'
 import { crossing } from '../../../lib/slippage'
@@ -114,7 +114,7 @@ function rangeText(ladder: RungF[], coin: string): string | null {
   if (!(sum > 0)) return null
   const [a, b] = [sizes[0]!, sizes[sizes.length - 1]!]
   const avg = ladder.reduce((t, r, i) => t + (num(r.price) ?? 0) * sizes[i]!, 0) / sum
-  return `${a === b ? `${fmt(a, 5)} ${coin} each` : `${fmt(a, 5)} ${coin} first, ${fmt(b, 5)} last`}. Average entry ${px(avg)}.`
+  return `${a === b ? `${fmt(a, 5)} ${coin} each` : `${fmt(a, 5)} ${coin} at the start, ${fmt(b, 5)} at the end`}. Average entry ${px(avg)}.`
 }
 
 /** The ladder by its two ends, how many orders, and how much bigger the last one is than the first. */
@@ -123,12 +123,12 @@ function RangeFields({ range: r, set, boxed, first, mark, text }: { range: Range
     <>
       <div className="two">
         <label className="field-in">
-          <span>First</span>
+          <span>Start</span>
           <input ref={first} value={r.first} {...boxed('first')} onChange={(e) => set({ first: e.target.value })} placeholder={mark ? px(mark) : ''} />
         </label>
         <label className="field-in">
-          <span>Last</span>
-          <input value={r.last} {...boxed('last')} onChange={(e) => set({ last: e.target.value })} />
+          <span>End</span>
+          <input value={r.last} {...boxed('last')} onChange={(e) => set({ last: e.target.value })} placeholder="Required" />
         </label>
         <label className="field-in">
           <span>Orders</span>
@@ -138,10 +138,10 @@ function RangeFields({ range: r, set, boxed, first, mark, text }: { range: Range
             ))}
           </select>
         </label>
-        <label className="field-in" title="How many times the first order’s size the last one has">
-          <span>Last is</span>
-          <input value={r.weight} onChange={(e) => set({ weight: e.target.value })} inputMode="decimal" autoComplete="off" aria-label="Last order’s size, times the first" />
-          <span>x first</span>
+        <label className="field-in" title="How many times the first order’s size the one at the end has">
+          <span>End size</span>
+          <input value={r.weight} onChange={(e) => set({ weight: e.target.value })} inputMode="decimal" autoComplete="off" aria-label="Size of the order at the end, times the first" />
+          <span>x start</span>
         </label>
       </div>
       {text && <p className="m-0 text-xs text-text-secondary tabular">{text}</p>}
@@ -518,6 +518,7 @@ export function PlanForm({
   const canSave = hasRung && !!body.pair && !busy
   const past = !checking && checks?.limit?.beyond ? checks.limit : null
   const wrong = wrongWay(f)
+  const gap = isBlank(f) ? null : ladderGap(f)
   const [tooMuch, setTooMuch] = useState(false)
   // Where it goes: an account that may send gets an order for his OK, any other keeps the plan as before.
   const types = account === 'propr' ? (listed.data ?? []) : []
@@ -526,7 +527,7 @@ export function PlanForm({
   const type = advanced ?? (f.ladder.length > 1 ? 'ladder' : 'limit')
   const homes = types.length ? sendAccounts(state, proposals.data?.modes) : []
   const home = homes.find((a) => a.id === f.on) ?? homes[0] ?? null
-  const cant = home ? whyNotSend(f, body, type) : null
+  const cant = home && !gap ? whyNotSend(f, body, type) : null
   const off = advanced ? more.find((t) => t.id === advanced && !t.available) : null
   const sends = !!home && (advanced != null || (home.mode !== 'dry' && !cant))
   // Another account the plan goes to as well: ready once its own check passed.
@@ -535,7 +536,7 @@ export function PlanForm({
   const onReady = useCallback((id: AcctId, o: Other | null) => setReady((r) => ({ ...r, [id]: o })), [])
   const also = others.filter((a) => f.also?.includes(a))
   const alsoReady = also.flatMap((a) => (ready[a]?.ok ? [ready[a]!.body] : []))
-  const placeable = canSave && hasStop && !wrong && !tooMuch && !checking
+  const placeable = canSave && hasStop && !wrong && !gap && !tooMuch && !checking
   const canPlace = placeable && !!checks?.ok && !checkErr && !lock && !(advanced && (cant || off))
   /** One account refused doesn't stop the other. */
   const canPlaceAny = canPlace || (placeable && alsoReady.length > 0)
@@ -791,7 +792,7 @@ export function PlanForm({
             )
           })
         )}
-        {ladder && !f.range && <Button onClick={() => change(asRange(f))}>Set by first and last price</Button>}
+        {ladder && !f.range && <Button onClick={() => change(asRange(f))}>Set by start and end price</Button>}
 
         <div className="pair">
           <label className="field-in">
@@ -900,11 +901,12 @@ export function PlanForm({
             </select>
           </label>
         )}
-        <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} disabled={busy || !!wrong || (hasRung && hasStop && !(also.length ? canPlaceAny : canPlace))} onClick={go}>
+        <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} disabled={busy || !!wrong || !!gap || (hasRung && hasStop && !(also.length ? canPlaceAny : canPlace))} onClick={go}>
           {busy && doing === 'place' ? (sends ? 'Asking…' : 'Saving…') : checking && hasRung && hasStop ? 'Checking…' : also.length ? (sends ? `Send ${word} here, save it on ${also.length === 1 ? accountName(state, also[0]!) : `${also.length} more`}` : `Save ${word} plan on ${Number(canPlace) + alsoReady.length || also.length + 1} ${Number(canPlace) + alsoReady.length === 1 ? 'account' : 'accounts'}`) : !sends ? `Save ${word} plan` : home.mode === 'dry' ? `Write down ${word} ${more.find((t) => t.id === advanced)?.label ?? 'order'}` : `Send ${word} for approval`}
         </button>
         <div role="status" aria-live="polite" className="contents">
           {wrong && <p className="note note--warn">{wrong}</p>}
+          {!wrong && gap && <p className="note note--warn">{gap}</p>}
           {!wrong && past && <p className="note note--warn">The stop is past the limit price: {LIMIT[past.by]} ends at {px(past.price)}, before it.</p>}
           {cant && (advanced || home?.mode !== 'dry') && hasRung && hasStop && <p className="note note--warn">{cant}{advanced ? '' : ' Until then it’s kept as a plan.'}</p>}
           {oneTarget && <p className="note note--warn">This server keeps only the first target until it’s updated.</p>}
