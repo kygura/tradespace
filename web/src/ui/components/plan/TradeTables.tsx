@@ -2,9 +2,8 @@
 // stacks them. A row opens in place to what can be done with it; nothing here places an order on an exchange.
 import { useMemo, useState } from 'react'
 import { Tag, Button, DataTable, EmptyBlock, PressButton, type Column } from '..'
-import { oldRead } from '../../../lib/accountLine'
+import { accountName, oldRead, rowAccount } from '../../../lib/accountLine'
 import { findMarket } from '../../../lib/markets'
-import { acctName } from '../../../lib/accounts'
 import { api, errText, plans as plansApi } from '../../../lib/api'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { useDesk } from '../../../lib/desk'
@@ -17,9 +16,9 @@ import { say } from '../../../lib/said'
 import type { DeskState, Plan, PlanStatus, Row } from '../../../lib/types'
 import { planMath } from '../../../../../src/journal/plan-math.ts'
 import { PlanResearchView } from '../research/PlanResearchView'
-import { FIRM, PlanNumbers, mathCtx, withShares } from './PlanForm'
+import { PlanNumbers, mathCtx, withShares } from './PlanForm'
 import { PositionBar } from './PositionBar'
-import { ClosePanel, MovePanel, type HeldPosition, type Moved } from '../trade/Manage'
+import { ManageButton, type HeldPosition } from '../trade/Manage'
 import { RevealPnl } from './RevealPnl'
 
 export const SideTag = ({ side }: { side: 'long' | 'short' }) => <Tag tone={side === 'long' ? 'green' : 'red'}>{side === 'long' ? 'Long' : 'Short'}</Tag>
@@ -53,6 +52,7 @@ export function OpenTable({ state, onChart, manage = false }: { state: DeskState
   const markets = useMarketsOf(useMemo(() => [...new Set(list.map((r) => r.pair))], [list]))
   if (!list.length) return <EmptyBlock label="No open trades and no plan placed." />
   const mid = (r: Row) => findMarket(markets.data, r.pair)?.px ?? null
+  const held = (r: Row) => (manage && !unseen(state, r) ? positionOf(r, state, findMarket(markets.data, r.pair)?.coin) : null)
   const cols: Column<Row>[] = [
     { key: 'pair', label: 'Coin', priority: 1, sortValue: (r) => r.pair, render: (r) => <Coin>{r.pair}</Coin>, list: 'head' },
     { key: 'side', label: 'Side', priority: 1, sortValue: (r) => r.side, render: (r) => <SideTag side={r.side} />, list: 'head' },
@@ -66,14 +66,15 @@ export function OpenTable({ state, onChart, manage = false }: { state: DeskState
     { key: 'line', label: '', priority: 1, listOnly: true, render: (r) => unseen(state, r) ? <span className="text-text-secondary">Last seen on this account {ago(unseen(state, r))}</span> : <PositionBar wide waiting={r.status === 'planned'} side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} />, list: 'line' },
     { key: 'risk', label: 'Risk', priority: 2, align: 'right', sortValue: (r) => r.risk_pct ?? 0, render: (r) => `${fmt(r.risk_pct)}%`, list: 'hide' },
     { key: 'rules', label: 'Rules', priority: 3, render: (r) => (r.gate?.override || r.flags.length ? <Tag tone="amber">Against the rules</Tag> : <span className="text-text-muted">Kept</span>), list: 'hide' },
-    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => (
+    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => rowAccount(r, state), render: (r) => (
         <>
-          {acctName(r, state)}
+          <span className="cut-name">{rowAccount(r, state)}</span>
           {r.plan_group && list.some((x) => x !== r && x.plan_group === r.plan_group) && <span className="text-text-secondary"> same plan</span>}
         </>
       ), list: 'hide' },
+    ...(list.some(held) ? [{ key: 'close', label: <span className="sr-only">Close</span>, priority: 1, align: 'right', render: (r: Row) => { const p = held(r); return p && <ManageButton p={p} what="close" /> }, list: 'hide' } satisfies Column<Row>] : []),
   ]
-  return <DataTable columns={cols} rows={list} rowKey={(r) => r.id} sortable openLabel={(r) => `${r.pair} ${r.side}`} renderOpen={(r) => <TradeDetail r={r} old={!!unseen(state, r)} mid={mid(r)} held={manage && !unseen(state, r) ? positionOf(r, state, findMarket(markets.data, r.pair)?.coin) : null} onChart={() => onChart(r)} />} />
+  return <DataTable columns={cols} rows={list} rowKey={(r) => r.id} sortable openLabel={(r) => `${r.pair} ${r.side}`} renderOpen={(r) => <TradeDetail r={r} state={state} old={!!unseen(state, r)} mid={mid(r)} held={held(r)} onChart={() => onChart(r)} />} />
 }
 
 /** A row as a position the server can reach, or null. */
@@ -82,14 +83,19 @@ export function positionOf(r: Row, state: DeskState, market = r.pair): HeldPosit
   return on && { ...on, coin: r.pair, market, side: r.side, stop: r.stop, target: r.target }
 }
 
-function TradeDetail({ r, old, mid, held: p, onChart }: { r: Row; old: boolean; mid: number | null; held: HeldPosition | null; onChart: () => void }) {
+/** "0.0446 BTC from 63,360 on Demo One, 64,017 now": what the row has no room for on a phone. */
+export function rowWords(r: Row, state: DeskState, mid: number | null): string {
+  const size = r.size_usd && r.entry ? `${sizeOf(r.size_usd / r.entry)} ${r.pair}` : r.pair
+  const at = r.entry == null ? '' : ` ${r.status === 'planned' ? 'at' : 'from'} ${px(r.entry)}`
+  return `${size}${at} on ${rowAccount(r, state)}${mid != null ? `, ${px(mid)} now` : ''}`
+}
+
+function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: DeskState; old: boolean; mid: number | null; held: HeldPosition | null; onChart: () => void }) {
   const { setState } = useDesk()
   const [exit, setExit] = useState('')
   const [resultUsd, setResultUsd] = useState('')
   const [note, setNote] = useState(r.note)
   const [noting, setNoting] = useState(false)
-  const [doing, setDoing] = useState<'close' | 'stop' | 'target' | null>(null)
-  const [moved, setMoved] = useState<Moved>({})
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null)
 
@@ -111,6 +117,7 @@ function TradeDetail({ r, old, mid, held: p, onChart }: { r: Row; old: boolean; 
 
   return (
     <div className="flex flex-col gap-2 text-sm">
+      <p className="m-0 tabular text-text-primary break-words">{rowWords(r, state, mid)}</p>
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-text-secondary">
         <span>
           {r.status === 'open' ? 'Opened' : 'Placed'} {when(r.opened)}
@@ -122,12 +129,7 @@ function TradeDetail({ r, old, mid, held: p, onChart }: { r: Row; old: boolean; 
       {r.note && !noting && <p className="m-0 text-text-primary max-w-[90ch]">{r.note}</p>}
       {r.flags.length > 0 && <p className="m-0 text-red-text">Rules broken: {r.flags.join(' · ')}</p>}
       <div className="flex flex-wrap items-end gap-2">
-        {p &&
-          (['close', 'stop', 'target'] as const).map((k) => (
-            <Button key={k} aria-expanded={doing === k} onClick={() => (setMoved({}), setDoing(doing === k ? null : k))}>
-              {k === 'close' ? 'Close' : `Move ${k}`}
-            </Button>
-          ))}
+        {p && (['close', 'stop', 'target'] as const).map((k) => <ManageButton key={k} p={p} what={k} />)}
         <Button onClick={onChart}>Show on chart</Button>
         {r.status === 'planned' ? (
           <>
@@ -160,8 +162,6 @@ function TradeDetail({ r, old, mid, held: p, onChart }: { r: Row; old: boolean; 
           {noting ? 'Close note' : r.note ? 'Edit note' : 'Add note'}
         </Button>
       </div>
-      {p && doing === 'close' && <ClosePanel p={p} onClose={() => setDoing(null)} />}
-      {p && doing && doing !== 'close' && <MovePanel key={doing} p={p} value={moved} onChange={setMoved} only={doing} onClose={() => setDoing(null)} />}
       {r.status === 'open' && r.source === 'propr' && <p className="m-0 text-text-secondary">It closes here by itself when the position is gone on Propr.</p>}
       {noting && (
         <div className="flex flex-wrap items-end gap-2">
@@ -214,7 +214,7 @@ export function PlansTable({ state, now }: { state: DeskState; now: number }) {
     { key: 'target', label: 'Target', priority: 2, align: 'right', render: (p) => (p.targets && p.targets.length > 1 ? `${p.targets.length} from ${px(p.target)}` : px(p.target)) },
     { key: 'risk', label: 'At risk', priority: 2, align: 'right', render: (p) => usd(math(p)?.lossUsd) },
     { key: 'rr', label: 'R:R', priority: 1, align: 'right', render: (p) => fmt(math(p)?.rrFull), list: 'end' },
-    { key: 'acct', label: 'Account', priority: 3, sortValue: (p) => p.account, render: (p) => FIRM[p.account] ?? p.account },
+    { key: 'acct', label: 'Account', priority: 3, sortValue: (p) => p.account, render: (p) => <span className="cut-name">{accountName(state, p.account)}</span> },
     { key: 'when', label: 'Written', priority: 2, align: 'right', sortValue: (p) => p.created ?? '', render: (p) => (p.created ? when(p.created) : '—') },
   ]
   return (
@@ -305,7 +305,7 @@ export function ClosedTable({ state }: { state: DeskState }) {
     { key: 'pnl', label: 'Result', priority: 1, align: 'right', sortValue: (r) => r.pnl_usd ?? -Infinity, render: (r) => <span className={signClass(r.pnl_usd)}>{usdSigned(r.pnl_usd)}</span>, list: 'end' },
     { key: 'held', label: 'Held', priority: 4, align: 'right', render: held },
     { key: 'pct', label: 'Of account', priority: 4, align: 'right', sortValue: (r) => r.pnl_pct ?? -Infinity, render: (r) => <span className={signClass(r.pnl_pct)}>{pct(r.pnl_pct)}</span> },
-    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => acctName(r, state) },
+    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => rowAccount(r, state), render: (r) => <span className="cut-name">{rowAccount(r, state)}</span> },
     {
       key: 'flags',
       label: 'Rules',

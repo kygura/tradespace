@@ -2303,6 +2303,24 @@ kbd {
     border-radius: var(--radius-control);
   }
 }
+/* An account's name in a table: a long one is cut, and never pushes the figures out. */
+.cut-name {
+  display: inline-block;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.manage-sheet {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  text-align: left;
+  font-size: var(--text-sm);
+  white-space: normal;
+  cursor: default;
+}
 .manage {
   display: grid;
   gap: 10px;
@@ -2952,6 +2970,12 @@ button.book-row:focus-visible {
   background: var(--color-elevated);
   cursor: default;
   white-space: normal;
+}
+/* Clear of the bars that stay over a phone's page. */
+@media (max-width: 1023px) {
+  .row-open {
+    scroll-margin-block: calc(var(--topbar-h) + 100px) calc(var(--tabbar-h) + 76px);
+  }
 }
 .row-list .row-open {
   margin: 4px calc(-1 * var(--panel-pad)) -8px;
