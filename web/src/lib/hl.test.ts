@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { candleWindow, clearHlCache, fundingAprPct, fundingPerBar, hlCandles, hlFunding, hlInfo, hlMids, hlOiCapped, parseMarkets, parsePredicted, predictedAprPct, premiumPerBar, type Bar } from "./hl";
+import { candleWindow, clearHlCache, fundingAprPct, hlCandles, hlFunding, hlInfo, hlMids, hlOiCapped, parseMarkets, parsePredicted, predictedAprPct, hlMarkets } from "./hl";
 
 const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
 
@@ -104,29 +104,12 @@ describe("candles", () => {
   });
 });
 
-describe("fundingPerBar", () => {
+describe("premium and predicted funding", () => {
   const h = 3_600_000;
-  const bar = (t: number): Bar => ({ t, o: 1, h: 1, l: 1, c: 1, v: 0 });
-  // Funding stamped just after each hour covers the hour that ended there.
-  const funding = [1, 2, 3, 4, 5].map((k) => ({ t: k * h + 12, rate: k / 1e5, premium: null }));
-  test("hourly bars take the rate of their own hour", () => {
-    expect(fundingPerBar([bar(0), bar(h), bar(5 * h)], funding, "1h")).toEqual([1 / 1e5, 2 / 1e5, null]);
-  });
-  test("a 4 h bar is the mean of its four hours; a 15 m bar takes its hour's rate", () => {
-    expect(fundingPerBar([bar(0)], funding, "4h")[0]).toBeCloseTo(2.5 / 1e5, 12);
-    expect(fundingPerBar([bar(h + 900_000)], funding, "15m")[0]).toBe(2 / 1e5);
-  });
-});
-
-describe("premium per bar and predicted funding", () => {
-  const h = 3_600_000;
-  const bar = (t: number): Bar => ({ t, o: 1, h: 1, l: 1, c: 1, v: 0 });
-  test("fundingHistory's premium is kept and averaged per bar like the rate; a missing premium is null, never 0", async () => {
+  test("fundingHistory's premium is kept; a missing premium is null, never 0", async () => {
     const fetchFn = async () => json([{ coin: "BTC", fundingRate: "0.00001", premium: "0.0004", time: h + 5 }, { coin: "BTC", fundingRate: "0.00002", time: 2 * h + 5 }, { coin: "BTC", fundingRate: "0.00003", premium: "0.0002", time: 3 * h + 5 }]);
     const pts = await hlFunding("BTC", 0, 1, { fetchFn });
     expect(pts.map((p) => p.premium)).toEqual([0.0004, null, 0.0002]);
-    expect(premiumPerBar([bar(0), bar(h), bar(2 * h)], pts, "1h")).toEqual([0.0004, null, 0.0002]);
-    expect(premiumPerBar([bar(0)], pts, "4h")[0]).toBeCloseTo(0.0003, 12);
   });
   test("predictedFundings: one coin's venues with their interval, the APR scaled by it, null venues dropped", async () => {
     const raw = [
@@ -140,6 +123,23 @@ describe("premium per bar and predicted funding", () => {
     expect(parsePredicted(raw, "SOL")).toEqual([]);
   });
   test("the OI-cap list keeps strings only", async () => {
-    expect(await hlOiCapped({ fetchFn: async () => json(["BTC", 3, "kPEPE"]) })).toEqual(["BTC", "kPEPE"]);
+    expect(await hlOiCapped(undefined, { fetchFn: async () => json(["BTC", 3, "kPEPE"]) })).toEqual(["BTC", "kPEPE"]);
+  });
+});
+
+describe("trade.xyz's markets beside Hyperliquid's own", () => {
+  const rows = (name: string, px: number) => [{ universe: [{ name, maxLeverage: 20 }] }, [{ markPx: String(px), oraclePx: String(px), funding: "0", openInterest: "1", dayNtlVlm: "1", prevDayPx: String(px) }]];
+  const answer = (own: boolean, xyz: boolean) => async (_: unknown, init?: RequestInit) => {
+    const dex = (JSON.parse(String(init?.body)) as { dex?: string }).dex;
+    if (dex ? !xyz : !own) return new Response("no", { status: 500 });
+    return json(dex ? rows("xyz:SP500", 7000) : rows("BTC", 60000));
+  };
+  const read = async (own: boolean, xyz: boolean) => (await hlMarkets({ fetchFn: answer(own, xyz) as never, fresh: true })).map((m) => m.coin);
+  test("both are read; a failed read of theirs keeps the last one, a failed read of its own is an error", async () => {
+    expect(await read(true, true)).toEqual(["BTC", "xyz:SP500"]);
+    clearHlCache();
+    expect(await read(true, false)).toEqual(["BTC", "xyz:SP500"]);
+    clearHlCache();
+    await expect(read(false, true)).rejects.toThrow();
   });
 });

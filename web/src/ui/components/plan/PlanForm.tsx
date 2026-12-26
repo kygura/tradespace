@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Button, Gauge, Panel, PanelBody } from '..'
 import { accountLine, accountName } from '../../../lib/accountLine'
+import { tickerOf } from '../../../lib/markets'
 import { ApiError, api, errText, plans } from '../../../lib/api'
 import { usePress } from '../../../lib/press'
 import { useDesk } from '../../../lib/desk'
@@ -307,7 +308,7 @@ export function PlanForm({
 
   // "Write a plan" from another page: the idea's ladder, stop and target go into the ticket.
   useEffect(() => {
-    if (!handoff || handoff.n === handledHandoff || handoff.pair.toUpperCase() !== coin.toUpperCase()) return
+    if (!handoff || handoff.n === handledHandoff || tickerOf(handoff.pair).toUpperCase() !== coin.toUpperCase()) return
     handledHandoff = handoff.n
     const next: Form = {
       side: handoff.side,

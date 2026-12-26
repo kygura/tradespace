@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { framesApi, thesisApi } from '../../lib/api'
 import { useCoins } from '../../lib/coins'
+import { nameOf, tickerOf } from '../../lib/markets'
 import { useDesk } from '../../lib/desk'
 import { frameGlance } from '../../lib/frames'
 import { fundingAprPct, hlCandles, type Market } from '../../lib/hl'
@@ -138,17 +139,17 @@ function CoinsTable() {
     return w?.length ? (m.px / w[0]! - 1) * 100 : null
   }
   const cols: Column<Market>[] = [
-    { key: 'coin', label: 'Coin', priority: 1, sortValue: (m) => m.coin, render: (m) => <span className="font-semibold">{m.coin}</span> },
+    { key: 'coin', label: 'Coin', priority: 1, sortValue: (m) => m.coin, render: (m) => <span className="font-semibold">{nameOf(m.coin)}</span> },
     { key: 'last', label: 'Last', priority: 1, align: 'right', render: (m) => <span className="font-semibold">{px(m.px)}</span>, list: 'end' },
     { key: 'day', label: '24 hours', priority: 1, align: 'right', sortValue: (m) => m.changePct, render: (m) => <span className={signClass(m.changePct)}>{pct(m.changePct)}</span>, list: 'end' },
-    { key: 'spark', label: '7 days', priority: 1, render: (m) => <Spark values={week.data?.[m.coin] ?? []} label={`${m.coin}, last 7 days: ${pct(seven(m))}`} /> , list: 'head' },
+    { key: 'spark', label: '7 days', priority: 1, render: (m) => <Spark values={week.data?.[m.coin] ?? []} label={`${nameOf(m.coin)}, last 7 days: ${pct(seven(m))}`} /> , list: 'head' },
     { key: 'week', label: '', priority: 2, align: 'right', render: (m) => <span className={signClass(seven(m))}>{pct(seven(m))}</span>, list: 'hide' },
     {
       key: 'thesis',
       label: 'Thesis',
       priority: 2,
       render: (m) => {
-        const t = marks.get(m.coin.toUpperCase())
+        const t = marks.get(tickerOf(m.coin).toUpperCase())
         return t ? (
           <Link to={t.href} className={t.warn ? 'text-amber' : 'text-text-primary'} onClick={(e) => e.stopPropagation()}>
             {STANCE_TEXT[t.stance]}

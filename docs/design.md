@@ -57,6 +57,12 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   the bottom line says "Slow". One connection per tab, closed while it is hidden. The book and the trades are in `lib/depth.ts`.
 - **Today** puts the briefing beside the BTC and ETH levels, then setups, orders waiting and what comes next. On a phone
   an order waiting comes first.
+- **Every market** (`lib/markets.ts`). Hyperliquid's coins and trade.xyz's stocks, indices and commodities are one list. The
+  latter go by a plain name with the ticker beside it, in the address as `xyz:SP500` or `SP500`; the journal saves the
+  ticker. The picker has Yours, Crypto, Stocks and indices, and Commodities; a star keeps a market in Yours, which starts as
+  the desk's list. The hours their own market is closed are shaded and the header says when it opens (`lib/hours.ts`, with
+  the holidays to renew each December). Six timeframes stay in the row and five wait behind More, with the log scale and
+  full screen. Funding is a view of its own beside Price.
 - **Journal** is six figures, the result in R, the month by day, then the trades. **Accounts** is one account at a time:
   its balance between floor and target, the curve, and how much of each limit is used.
 - A row opens in place to its reasons and buttons. A setup, idea or trade opens on Trade with its levels on the chart.

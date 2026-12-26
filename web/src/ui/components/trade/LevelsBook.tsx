@@ -3,6 +3,7 @@ import { EasedNumber, EmptyBlock, ErrorBlock, SkeletonRows } from '..'
 import type { ChartLevelsView } from '../../../lib/api'
 import { onTheWay } from '../../../lib/chart-levels'
 import { FIGURES, largeFrom, stepOf, useBook, useFigures, useSpread, useTrades, type Figures } from '../../../lib/depth'
+import { isXyz, nameOf, tickerOf } from '../../../lib/markets'
 import type { Loaded } from '../../../lib/hooks'
 import { ago, clockSec, compact, fmt, pct, px, signClass, usdCompact } from '../../../lib/num'
 
@@ -23,7 +24,7 @@ export function LevelsBook({ coin, view, mark, change, onPrice }: { coin: string
   const v = view.data?.coin === coin.toUpperCase() ? view.data : null
   if (!v) return view.loading ? <SkeletonRows rows={5} /> : <ErrorBlock message={view.error ?? 'The levels couldn’t be read.'} onRetry={view.refetch} />
   const all = v.levels.filter((l) => (l.kind === 'liq' || l.kind === 'stops') && l.price > 0).sort((a, b) => b.price - a.price)
-  if (!all.length) return <EmptyBlock label={`No liquidation or stop levels for ${coin} yet.`} />
+  if (!all.length) return <EmptyBlock label={isXyz(coin) ? 'Liquidation levels: not measured for this market.' : `No liquidation or stop levels for ${coin} yet.`} />
   const shorts = all.filter((l) => l.side === 'short')
   const longs = all.filter((l) => l.side === 'long')
   const most = Math.max(...all.map((l) => l.sizeUsd ?? 0), 1)
@@ -131,8 +132,8 @@ const inUnit = (sz: number, price: number, unit: SizeUnit) => (unit === 'usd' ? 
 /** The head of the size column: pressing it changes between coins and dollars. */
 function UnitButton({ coin, unit, onUnit }: { coin: string; unit: SizeUnit; onUnit: (u: SizeUnit) => void }) {
   return (
-    <button type="button" className="head-btn" title={unit === 'usd' ? `Show sizes in ${coin}` : 'Show sizes in dollars'} onClick={() => onUnit(unit === 'usd' ? 'coin' : 'usd')}>
-      Size, {unit === 'usd' ? '$' : coin}
+    <button type="button" className="head-btn" title={unit === 'usd' ? `Show sizes in ${tickerOf(coin)}` : 'Show sizes in dollars'} onClick={() => onUnit(unit === 'usd' ? 'coin' : 'usd')}>
+      Size, {unit === 'usd' ? '$' : tickerOf(coin)}
     </button>
   )
 }
@@ -150,7 +151,7 @@ export function OrderBook({ coin, price, unit, onUnit, onPrice }: { coin: string
   }
   const bids = add(q.data.bids)
   const asks = add(q.data.asks)
-  if (!bids.length || !asks.length) return <EmptyBlock label={`Hyperliquid has no order book for ${coin}.`} />
+  if (!bids.length || !asks.length) return <EmptyBlock label={`Hyperliquid has no order book for ${nameOf(coin)}.`} />
   // The bars compare the rows in sight, about a dozen a side.
   const near = (side: { total: number }[]) => side[Math.min(side.length, 12) - 1]!.total
   const most = Math.max(near(bids), near(asks))
@@ -204,7 +205,7 @@ export function OrderBook({ coin, price, unit, onUnit, onPrice }: { coin: string
 export function TradesList({ coin, unit, onUnit }: { coin: string; unit: SizeUnit; onUnit: (u: SizeUnit) => void }) {
   const q = useTrades(coin)
   if (!q.data) return q.loading ? <SkeletonRows rows={8} /> : <ErrorBlock message={q.error ?? 'Hyperliquid isn’t answering right now.'} onRetry={q.refetch} />
-  if (!q.data.length) return <EmptyBlock label={`No trades on ${coin} yet.`} />
+  if (!q.data.length) return <EmptyBlock label={`No trades on ${nameOf(coin)} yet.`} />
   const large = largeFrom(q.data)
   return (
     <div className="tabular">
@@ -213,7 +214,7 @@ export function TradesList({ coin, unit, onUnit }: { coin: string; unit: SizeUni
         <span>Price</span>
         <UnitButton coin={coin} unit={unit} onUnit={onUnit} />
       </div>
-      <ul className="book trades" aria-label={`Last trades on ${coin}`}>
+      <ul className="book trades" aria-label={`Last trades on ${nameOf(coin)}`}>
         {q.data.map((t) => (
           <li key={t.id}>
             <div className={`book-row ${t.px * t.sz >= large ? 'book-row--big' : ''}`}>

@@ -27,7 +27,10 @@ describe('Find', () => {
   test('finds a coin by its start, any part, or after the exchange’s prefix', () => {
     expect(flat('sol')[0]).toBe('SOL')
     expect(flat('PEPE')[0]).toBe('kPEPE')
-    expect(flat('nvda')[0]).toBe('xyz:NVDA')
+    expect(flat('nvda')[0]).toBe('Nvidia')
+    expect(flat('nvidia')[0]).toBe('Nvidia')
+    expect(findGroups('s&p', { ...S, coins: ['xyz:SP500'] })[0]!.items[0]).toMatchObject({ label: 'S&P 500', ticker: 'SP500', coin: 'xyz:SP500' })
+    expect(findGroups('spx', { ...S, coins: ['xyz:SP500'] })[0]!.items[0]).toMatchObject({ label: 'S&P 500' })
   })
   test('finds pages by their section and commands by other words', () => {
     expect(flat('journal')).toEqual(['Trades', 'Goals'])

@@ -3,6 +3,7 @@ import { useCoins } from '../../lib/coins'
 import { connection } from '../../lib/connection'
 import { useDesk } from '../../lib/desk'
 import { useMarkets } from '../../lib/live'
+import { tickerOf } from '../../lib/markets'
 import { pct, signClass } from '../../lib/num'
 import { tradePath } from '../../lib/trade'
 import { EasedNumber } from './EasedNumber'
@@ -19,7 +20,7 @@ export function Prices() {
         return m
           ? [
               <Link key={c} to={tradePath(c)}>
-                {c} <b><EasedNumber value={m.px} /></b> <span className={signClass(m.changePct)}>{pct(m.changePct)}</span>
+                {tickerOf(c)} <b><EasedNumber value={m.px} /></b> <span className={signClass(m.changePct)}>{pct(m.changePct)}</span>
               </Link>,
             ]
           : []

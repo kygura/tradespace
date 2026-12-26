@@ -17,7 +17,21 @@ const COINS: Array<[string, number, number]> = [
   ['XPL', 0.21, 5],
   ['kPEPE', 0.0091, 10],
 ]
-export const MARK: Record<string, number> = Object.fromEntries(COINS.map(([c, p]) => [c, p]))
+const XYZ: Array<[string, number, number]> = [
+  ['xyz:SP500', 7_400, 50],
+  ['xyz:XYZ100', 27_000, 30],
+  ['xyz:NVDA', 210, 20],
+  ['xyz:ANT', 480, 10],
+  ['xyz:TSLA', 390, 20],
+  ['xyz:AAPL', 260, 20],
+  ['xyz:META', 700, 20],
+  ['xyz:GOOGL', 330, 20],
+  ['xyz:GOLD', 4_300, 25],
+  ['xyz:SILVER', 52, 25],
+  ['xyz:CL', 61, 20],
+]
+const ALL = [...COINS, ...XYZ]
+export const MARK: Record<string, number> = Object.fromEntries(ALL.map(([c, p]) => [c, p]))
 
 /** 0..1, the same for the same seed. */
 const rnd = (seed: number) => {
@@ -25,7 +39,7 @@ const rnd = (seed: number) => {
   return x - Math.floor(x)
 }
 const seedOf = (s: string) => [...s].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) % 9973
-const STEP: Record<string, number> = { '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5, '1w': 6048e5 }
+const STEP: Record<string, number> = { '1m': 6e4, '3m': 18e4, '30m': 18e5, '2h': 72e5, '12h': 432e5, '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5, '1w': 6048e5 }
 
 /** A smooth path that ends at the mark now, so the chart, the table and the levels agree. */
 function price(coin: string, t: number, now: number, step: number): number {
@@ -72,7 +86,7 @@ const trade = (coin: string, t: number) => {
 /** What the stream says for one subscription at this moment; null when there is nothing to say. */
 export function streamed(sub: { type?: string; coin?: string; interval?: string; nSigFigs?: number }, first: boolean): { channel: string; data: unknown } | null {
   const coin = sub.coin ?? ''
-  const i = COINS.findIndex(([c]) => c === coin)
+  const i = ALL.findIndex(([c]) => c === coin)
   if (i < 0) return null
   const now = Date.now()
   switch (sub.type) {
@@ -96,8 +110,8 @@ export function hyperliquid(b: Record<string, unknown>): unknown {
   switch (b.type) {
     case 'metaAndAssetCtxs':
       return [
-        { universe: COINS.map(([name, , maxLeverage]) => ({ name, maxLeverage })) },
-        COINS.map(([name], i) => row(name, i)),
+        { universe: (b.dex ? XYZ : COINS).map(([name, , maxLeverage]) => ({ name, maxLeverage })) },
+        (b.dex ? XYZ : COINS).map(([name], i) => row(name, i + (b.dex ? COINS.length : 0))),
       ]
     case 'allMids':
       return Object.fromEntries(COINS.map(([c]) => [c, String(nowPx(c))]))

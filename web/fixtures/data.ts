@@ -205,6 +205,8 @@ const signals = (): RadarSignalsView => {
   }
 }
 
+/** The desk measures liquidations on coins only. */
+const COINS_WITH_LEVELS = ['BTC', 'ETH', 'HYPE', 'SOL', 'LIT', 'ZEC', 'XPL', 'DOGE', 'XRP', 'SUI', 'LINK', 'AVAX', 'KPEPE']
 const levels = (coin: string): ChartLevelsView => {
   const L = (kind: ChartLevelsView['levels'][number]['kind'], pct: number, side: 'long' | 'short', label: string, tag: ChartLevelsView['levels'][number]['tag'], more: object = {}) => ({ kind, price: at(coin, pct), side, label, tag, src: src(at(coin, pct)), ...more })
   const sid = id(`${coin}-idea`)
@@ -445,7 +447,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/signals': return empty ? ({ items: [], unreviewed: 0, total: 0, stale: null } satisfies RadarSignalsView) : signals()
     case '/api/levels': {
       const v = levels(url.searchParams.get('coin') ?? 'BTC')
-      return empty ? { ...v, setups: [], levels: [], liq: null, stops: null } : v
+      return empty || !COINS_WITH_LEVELS.includes(v.coin) ? { ...v, setups: [], levels: [], liq: null, stops: null } : v
     }
     case '/api/forced': return empty ? { at: null, coins: {} } : forced()
     case '/api/inbox': return empty ? { items: [], total: 0 } : inbox()

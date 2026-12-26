@@ -2,13 +2,14 @@
 // It is built from market data and the draft's prices alone, so no account, balance or key can end up in it. Pure.
 import type { ChartLevelsView, PriceLevel } from './chart-levels'
 import { fundingAprPct, type Market } from './hl'
+import { nameOf } from './markets'
 import { fmtUtcStamp, pct, px, usdCompact } from './num'
 
 const NAME: Partial<Record<PriceLevel['kind'], string>> = { entry: 'Entry', stop: 'Stop', target: 'Target', tp: 'Target' }
 
 export function marketText(x: { coin: string; market: Market | null; view: ChartLevelsView | null; draft: readonly PriceLevel[]; now: number }): string {
   const { coin, market: m, view, draft } = x
-  const out = [`${coin} ${m ? px(m.px) : 'price not read'}, ${fmtUtcStamp(new Date(x.now).toISOString())}`]
+  const out = [`${nameOf(coin)} ${m ? px(m.px) : 'price not read'}, ${fmtUtcStamp(new Date(x.now).toISOString())}`]
   if (m) out.push(`24 h ${pct(m.changePct)}, funding ${pct(fundingAprPct(m.funding), 1)} a year, open interest ${usdCompact(m.oiUsd)}`)
   const levels = (view?.levels ?? []).filter((l) => l.kind === 'liq' || l.kind === 'stops').sort((a, b) => b.price - a.price)
   if (levels.length) {
