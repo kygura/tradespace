@@ -9,7 +9,7 @@ import { appPassword } from "../app-password.ts";
 
 type Env = Record<string, string | undefined>;
 
-export const SECRET_NAMES = ["PROPR_API_KEY", "HYPERLIQUID_AGENT_KEY", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN"] as const;
+export const SECRET_NAMES = ["PROPR_API_KEY", "HYPERLIQUID_AGENT_KEY", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "PUSH_KEYS"] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
 export function secretsFile(env: Env): string {

@@ -6,8 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setupDesk, upkeep, type Desk } from "../src/desk/main.ts";
 import { markFilled, recordTicket } from "../src/desk/ledger.ts";
-import { alertMemory, NEAR_STOP_LEFT, positionAlerts, positionWatch, watchedPositions, type ProprPositionsReader, type WatchedPosition } from "../src/desk/position-alerts.ts";
+import { alertMemory, NEAR_STOP_LEFT, positionAlerts, positionWatch, proprPositionsReader, watchedPositions, type ProprPositionsReader, type WatchedPosition } from "../src/desk/position-alerts.ts";
+import { discoverPropr } from "../src/desk/propr-accounts.ts";
 import type { AlertSink, Ticket } from "../src/desk/types.ts";
+import { tradeClient } from "../src/exec/client.ts";
+import { MemoryKv } from "../src/journal/store.ts";
+import { fakeHl } from "./hyperliquid.fixture.ts";
 
 const T0 = Date.UTC(2026, 11, 13, 12);
 const MIN = 60_000;
@@ -204,6 +208,38 @@ describe("Propr's own positions", () => {
     expect(handListed.positions.map((p) => [p.coin, p.source])).toEqual([["SOL", "ledger"]]);
     const noKey = await watchedPositions(positionWatch({}, null, () => T0, null), [hand], ledger, T0);
     expect(noKey.positions.map((p) => [p.coin, p.source])).toEqual([["SOL", "ledger"]]);
+  });
+});
+
+describe("Hyperliquid positions", () => {
+  const env = { HYPERLIQUID_AGENT_KEY: "11".repeat(32) };
+  const stop = (px: number) => ({ oid: 1, cloid: null, coin: "BTC", side: "A" as const, px, sz: 0.01, orig: 0.01, tif: "Gtc", r: true, trig: { px, tpsl: "sl" }, status: "open", at: T0, end: T0 });
+  /** An account holding 0.01 BTC from 90,000. The client keeps a read for a moment, so what it finds is set up first. */
+  async function hl(stopAt?: number) {
+    const x = fakeHl({ now: T0 }), kv = new MemoryKv();
+    x.st.pos.BTC = { szi: 0.01, entry: 90_000 };
+    if (stopAt) x.st.orders.push(stop(stopAt));
+    const found = await discoverPropr(tradeClient(env, x.f, kv)!, { env, now: T0, kv });
+    return { x, w: positionWatch(env, null, () => T0, proprPositionsReader(env, x.f, kv)), account: found.accounts[0]! };
+  }
+
+  test("one with no stop and one near its stop ring; a stop placed on Hyperliquid itself counts", async () => {
+    const bare = await hl();
+    const r = await watchedPositions(bare.w, [bare.account], [], T0);
+    expect(positionAlerts(r.positions, {}).map((a) => [a.coin, a.kind, a.key.split(":")[0]])).toEqual([["BTC", "manual_order", "nostop"]]);
+    const held = await hl(88_000);
+    const p = (await watchedPositions(held.w, [held.account], [], T0)).positions;
+    expect(positionAlerts(p, { BTC: 90_000 })).toEqual([]);
+    expect(positionAlerts(p, { BTC: 88_400 }).map((a) => a.key.split(":")[0])).toEqual(["nearstop"]);
+  });
+
+  test("it stays watched while the desk has it off its list, or can't size it", async () => {
+    const { w, account } = await hl();
+    expect((await watchedPositions(w, [{ ...account, enabled: false }], [], T0)).positions.length).toBe(1);
+    w.only = [{ ...account, enabled: false, size: 0 }];
+    expect((await watchedPositions(w, [], [], T0)).positions.length).toBe(1);
+    // Listed both ways, it is read once.
+    expect((await watchedPositions(w, [account], [], T0)).positions.length).toBe(1);
   });
 });
 

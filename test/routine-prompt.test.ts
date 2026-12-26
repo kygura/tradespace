@@ -32,6 +32,14 @@ describe("the routine's prompt", () => {
     expect(DESK_KINDS.filter((k) => !events.includes(`\`${k}\``) && !events.includes(`## ${k}`))).toEqual([]);
   });
 
+  test("what already rang on the phone is read, not announced again; what did not is", () => {
+    const summary = main.slice(main.indexOf("## Summary"));
+    expect(summary).toContain("An item with `rang`");
+    expect(summary).toContain("don't announce it again");
+    expect(summary).toContain("An item without `rang` reached nobody yet");
+    expect(main).not.toContain("only notice");
+  });
+
   test("every agent route it names is one AGENT_KEY may reach", () => {
     const routes = [main, ...refs.map(read)].flatMap((t) => [...t.matchAll(/\/api\/v1\/[a-z][\w/<>. -]*/g)].map((m) => m[0].replace(/<[^>]*>/g, "x").trim()));
     expect(routes.length).toBeGreaterThan(20);

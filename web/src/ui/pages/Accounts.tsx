@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Tag, Button, DataTable, EmptyBlock, ErrorBlock, Gauge, HowToRead, Meter, MetricStat, PageContainer, Panel, PanelHeader, PressButton, Segmented, Tabs, type Column, type Term } from '../components'
 import { proprLine } from '../components/AccountMenu'
+import { ThisPhone } from '../components/ThisPhone'
 import { Curve, type Mark } from '../components/charts/Curve'
 import { RANGE_OPTIONS, daysOf, useRange } from '../components/plan/Results'
 import { OpenTable, closedRows, heldFor, liveRows, rowLines } from '../components/plan/TradeTables'
@@ -128,6 +129,7 @@ export function Accounts({ state }: { state: DeskState }) {
         <div>
           <LimitsNow state={state} id={id} now={now} mode={mode} />
           {some && <Days state={mine} limit={state.limits.dayLossPct} now={now} />}
+          <ThisPhone />
         </div>
       </div>
     </PageContainer>

@@ -45,6 +45,7 @@ bun run server
 | `desk` | the desk loop (`docs/desk.md`) on `radar/desk-accounts.json` | polls every `DESK_POLL_SECONDS` (60) |
 | `algos` | works the running execution algos (`docs/algos.md`), real and paper; it starts none itself | every 5 s |
 | `stops` | the stop map (`docs/stops.md`): hypertrade's crawler on BTC and ETH, snapshots in SQLite at `STOPS_DB`. Opt-in: `all` leaves it out, name it | crawl every 5 s, an order pass every `STOPS_EVERY` (15m) |
+| `push` | rings the owner's phones ("Phone alerts" below). Not in `SERVER_LOOPS`: it runs once a phone has alerts on | looks every 5 s |
 
 Each loop is supervised on its own (`src/server/supervisor.ts`): a loop that throws, or returns, is logged and started
 again after a backoff (5 s doubling to 5 min, reset after 10 healthy minutes); the others never notice. A failed tick
@@ -130,7 +131,7 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 | `PORT`, `HOST`, `PUBLIC_URL`, `SERVER_PING_SECONDS` | HTTP; `PUBLIC_URL` makes the server ping its own `/healthz` every 25 s so a host that pauses idle servers (Ample) keeps it awake |
 | `SERVER_LOOPS`, `SERVER_NAME`, `SERVER_LEASES=off`, `SERVER_STATIC_DIR` | loops, the name in leases and `/healthz`, leases off (never in production), the frontend's folder |
 | `SERVER_WEB_URL` | where a page goes when this host has no frontend built (`SERVER_STATIC_DIR` empty): a 302 to the same path there. Default the Vercel site `https://tradespace-projects-8bb1.vercel.app`; `off` keeps the 404. `/api/*` and `/healthz` are never redirected |
-| `SERVER_SECRETS_FILE` | owner secrets read at boot for names the env leaves unset: `PROPR_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, AES-256-GCM with a key derived from `APP_PASSWORD`, file mode 600. Default `<DESK_STATE_DIR>/../secrets/secrets.enc` (`/data/secrets/secrets.enc` on Ample). To change `APP_PASSWORD`, set the old one as `APP_PASSWORD_PREVIOUS` on the service for one start: the file is sealed again under the new one. Without it the file stays as it is, unread, and `/setup/turso` refuses to save over it. `/setup/turso` writes the Turso pair from a browser (site password, or a temporary link: `SERVER_SETUP_LINK`, 24+ characters, until `SERVER_SETUP_LINK_UNTIL`, one save) and restarts the server |
+| `SERVER_SECRETS_FILE` | owner secrets read at boot for names the env leaves unset: `PROPR_API_KEY`, `HYPERLIQUID_AGENT_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `PUSH_KEYS`, AES-256-GCM with a key derived from `APP_PASSWORD`, file mode 600. Default `<DESK_STATE_DIR>/../secrets/secrets.enc` (`/data/secrets/secrets.enc` on Ample). To change `APP_PASSWORD`, set the old one as `APP_PASSWORD_PREVIOUS` on the service for one start: the file is sealed again under the new one. Without it the file stays as it is, unread, and `/setup/turso` refuses to save over it. `/setup/turso` writes the Turso pair from a browser (site password, or a temporary link: `SERVER_SETUP_LINK`, 24+ characters, until `SERVER_SETUP_LINK_UNTIL`, one save) and restarts the server |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `HISTORY_KEEP` | the off-server history and backup in Turso (src/history/turso.ts), through Turso's serverless driver (`@tursodatabase/serverless`). Three tables: `verdicts` (each verdict once, the full record with its crowd readings, written on the ack), `signals` (one short row per queued signal, written as the queue takes it) and `docs` (one snapshot a UTC day of the key store documents: `journal`, `journal:meta`, `guard:propr`, `desk:inbox`, `desk:setups`, `desk:cases`, `desk:settings`, `desk:frame:htf`, `desk:frame:ltf`, `goal:index` and each goal it names, `thesis:index` and each subject it names, `signals:verdicts`; absent keys skipped). The verdict views and calibration read `verdicts` and `signals` for what the live store no longer holds (a signal acked without a verdict leaves the queue 6h after its review). The old `stop_maps` and `sector_rows` tables are no longer written or pruned (the server's `STOPS_DB` and `SECTORS_DB` serve those reads); they stay until dropped by hand. Each write chunk is one `BEGIN CONCURRENT` transaction (the database is a Turso/MVCC one), retried on a clash; a database that refuses concurrent transactions drops to one writer at a time and logs it once. Writes come from the server (the watch's signals, the routine's verdict acks, which Vercel forwards here, and the hourly upkeep's snapshot); the scan writes none. Each process logs its first write that lands (`history: first write landed, …`). Off without both. `HISTORY_KEEP` (a timeframe, default and floor `90d`, calibration's longest window; at most `3y`) is how long rows stay; the server's hourly upkeep (src/server/upkeep.ts) prunes once a day, takes the document snapshot once a UTC day, fills the history once from the live verdict record, and on every server drops orphan signal payloads once a day. `bun run src/history/restore.ts --list` lists the snapshots; `--key <k> [--at <iso>]` prints one; add `--to-store` for a dry run of putting it back into the configured store and `--write` to write it (then restart the server). Never run automatically |
 | `CRON_SECRET` | optional here (the loops call the routes in-process with a random one); set it if anything outside should call `/api/cron/*` |
 | `SCAN_TIMES`, `SCAN_ON_START`, `EVAL_REFRESH`, `CYCLE` | the scan. It reports ideas only: every entry goes through the execution engine (the desk, the routine's takes, the agent API) |
@@ -204,6 +205,21 @@ keys go the other way: they let an agent reach Tradespace.
 - **A key saved before this page** stays in the same place under the same name. There is nothing to move.
 - **A new provider** is one file in `src/providers/` (its shape, its check, how to get a key), a name in `SECRET_NAMES`, and a
   line in `PROVIDERS`. Reading and trading on it is separate work.
+
+## Phone alerts
+
+Accounts, "This phone", on a phone: Turn on alerts, Send a test, Remove. The panel shows once the server answers
+`/api/phone`, and only a signed-in page can use it (`src/push/routes.ts`).
+
+- **What rings** is in docs/radar-watch.md, "One push per event". The `push` loop (`src/push/loop.ts`) looks at the signal
+  queue every 5 seconds and sends each new item to each phone. An order that was already answered is skipped.
+- **Once each.** What went is recorded in `push:sent`, so a restart repeats nothing. A failed send is tried again after 5
+  seconds, doubling to 5 minutes, until the alert is too old to matter.
+- **The sending keys** (`PUSH_KEYS`) are made the first time a phone asks and kept in the encrypted secrets file. If that
+  file is lost, turn alerts on again on each phone.
+- **Phones** are in `push:phones` in the store. The server posts only to the push services of Chrome, Firefox, Safari and
+  Edge. A phone whose service says it is gone is taken off the list.
+- **Signing out** leaves alerts on. Remove turns them off.
 
 ## Hyperliquid
 

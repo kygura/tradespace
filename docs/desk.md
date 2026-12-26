@@ -48,9 +48,9 @@ account's buffer to the daily limit or the floor, or when the target is reached.
 **Position alerts** (`src/desk/position-alerts.ts`, from hypertrade's desk triggers): every poll, a position without a
 stop covering all of it (urgent) and one with 25% or less of its entry-to-stop distance left (high). For a Propr account
 the desk reads Propr's own positions when `PROPR_API_KEY` is set (GET positions every poll; GET orders, for the stops,
-when the positions change or every `DESK_PROPR_ORDERS_EVERY`), an account read from the API by its own id; a failed
-read skips that account for the poll. Every other account uses the
-ledger's positions (what the owner reported). Each key waits `DESK_POSITION_ALERT_COOLDOWN` (3h) before it is sent
+when the positions change or every `DESK_PROPR_ORDERS_EVERY`), an account read from the API by its own id. A Hyperliquid
+account is read the same way with its key, and stays watched while the desk can't list or size it. A failed read skips
+that account for the poll. Every other account uses the ledger's positions (what the owner reported). Each key waits `DESK_POSITION_ALERT_COOLDOWN` (3h) before it is sent
 again; a moved stop is a new key. The keys sent, and the upkeep alerts' "sent once" keys, are kept in `alerts.json` in
 the state dir, so a restart resends nothing.
 

@@ -3,8 +3,10 @@
 // not orders, so they go out in dry mode too (TRADING_ENABLED not true: the desk places nothing, the owner places everything).
 //
 // Positions come from Propr's API for accounts read from it (GET positions every poll, GET orders for the stops when
-// the positions change or every DESK_PROPR_ORDERS_EVERY), and from the desk's ledger for the rest (positions the owner
-// reported). Read only: the reader's type holds GETs and nothing else.
+// the positions change or every DESK_PROPR_ORDERS_EVERY), from Hyperliquid for an account there (src/hyperliquid/venue.ts
+// answers the same reads), and from the desk's ledger for the rest (positions the owner reported). An account the desk
+// can't size for now is still watched: its positions are open all the same. Read only: the reader's type holds GETs and
+// nothing else.
 //
 // Each key has a cooldown (DESK_POSITION_ALERT_COOLDOWN, 3h as in hypertrade) so a condition that persists does not
 // spam, and the keys already sent are kept in a small JSON file in the desk's state dir so a restart does not resend.
@@ -12,6 +14,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Fetch } from "../http.ts";
 import { tradeClient } from "../exec/client.ts";
+import { isHlAccount } from "../hyperliquid/ids.ts";
 import { scrub, type ProprClient } from "../exec/propr.ts";
 import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
@@ -125,6 +128,8 @@ export interface PositionWatch {
   ordersEveryMs: number;
   /** Per Propr account: the orders as last read, when, and the positions they were read for. */
   orders: Map<string, { rows: Array<Record<string, unknown>>; at: number; keys: string }>;
+  /** Accounts watched and nothing more, as last listed (discoverPropr's exitOnly): the desk places nothing on them. */
+  only: DeskAccount[];
 }
 
 export function positionWatch(env: Env, file: string | null, now: () => number = Date.now, reader: ProprPositionsReader | null = proprPositionsReader(env)): PositionWatch {
@@ -134,6 +139,7 @@ export function positionWatch(env: Env, file: string | null, now: () => number =
     cooldownMs: tfEnv(env, ["DESK_POSITION_ALERT_COOLDOWN"], POSITION_ALERT_COOLDOWN_DEFAULT_MIN, 15, 24 * 60) * MIN,
     ordersEveryMs: tfEnv(env, ["DESK_PROPR_ORDERS_EVERY"], PROPR_ORDERS_EVERY_DEFAULT_MIN, 1, 60) * MIN,
     orders: new Map(),
+    only: [],
   };
 }
 
@@ -157,13 +163,15 @@ export async function readProprPositions(w: PositionWatch, proprId: string, now:
 export async function watchedPositions(w: PositionWatch, accounts: DeskAccount[], states: AccountState[], now: number): Promise<{ positions: WatchedPosition[]; notes: string[] }> {
   const positions: WatchedPosition[] = [];
   const notes: string[] = [];
-  for (const a of accounts.filter((x) => x.enabled)) {
+  // A Hyperliquid account goes off the desk's list whenever one read of it fails, and comes back an hour later at best.
+  const watched = accounts.filter((x) => x.enabled || (x.proprAccountId && isHlAccount(x.proprAccountId)));
+  for (const a of [...watched, ...w.only.filter((x) => !watched.some((y) => y.id === x.id))]) {
     const pid = w.reader ? proprIdOf(a) : null;
     if (pid) {
       try {
         for (const p of await readProprPositions(w, pid, now)) positions.push({ accountId: a.id, label: a.label, key: p.key, coin: p.coin, side: p.side, qty: p.qty, entry: p.entry, stop: p.stop, mark: p.mark, source: "propr" });
       } catch (e) {
-        notes.push(`${a.id}: Propr positions unreadable (${scrub(e instanceof Error ? e.message : String(e)).slice(0, 160)})`);
+        notes.push(`${a.id}: positions unreadable (${scrub(e instanceof Error ? e.message : String(e)).slice(0, 160)})`);
       }
       continue;
     }
