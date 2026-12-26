@@ -108,7 +108,7 @@ export function windowMonths(from: string, to: string): string[] {
 export function heat(returnPct: number | undefined, full: number): string | undefined {
   if (returnPct === undefined || returnPct === 0 || !Number.isFinite(returnPct)) return undefined
   const share = Math.min(1, Math.abs(returnPct) / full)
-  const pctMix = Math.round(10 + share * 45)
+  const pctMix = Math.round(8 + share * 22)
   return `color-mix(in srgb, var(--color-${returnPct > 0 ? 'green' : 'red'}) ${pctMix}%, transparent)`
 }
 

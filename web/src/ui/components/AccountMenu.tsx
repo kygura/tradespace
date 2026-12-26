@@ -1,0 +1,133 @@
+import { useRef, useState } from 'react'
+import { Link } from 'react-router'
+import { accountLine, accountName, modeWord } from '../../lib/accountLine'
+import { api, errText } from '../../lib/api'
+import { useDesk } from '../../lib/desk'
+import { reasonText } from '../../lib/errors'
+import { LOOKS, THEMES, useLook, useTheme } from '../../lib/look'
+import { ago, fmt, usd } from '../../lib/num'
+import { useProposals } from '../../lib/proposals'
+import type { AcctId, DeskState } from '../../lib/types'
+import { Button } from './Button'
+import { Segmented } from './Segmented'
+import { Sheet } from './Sheet'
+import { Tag } from './Tag'
+
+// AccountMenu: which account the desk works on, its limits on a phone, reading Propr again, the theme, dark or light, and signing out.
+
+const IDS: AcctId[] = ['propr', 'breakout']
+
+/** One sentence on Propr's own numbers: when they were read, or why they weren't. */
+export function proprLine(p: DeskState['propr'], now = Date.now()): { text: string; failed?: boolean } {
+  if (!p.enabled) return { text: 'Propr isn’t connected. The accounts use the journal’s own numbers.' }
+  if (p.error) return { text: `The last read of Propr failed. ${reasonText(p.error, '')}`.trim(), failed: true }
+  if (!p.readAt) return { text: 'Reading Propr…' }
+  return { text: `Propr read ${ago(p.readAt, now)}.` }
+}
+
+export function AccountMenu() {
+  const { state, setState, account, setAccount, passwordRequired, signOut } = useDesk()
+  const proposals = useProposals()
+  const [open, setOpen] = useState(false)
+  const [look, setLook] = useLook()
+  const [theme, setTheme] = useTheme()
+  const [syncing, setSyncing] = useState(false)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const close = () => setOpen(false)
+  const mode = state && modeWord(state, account, proposals.data?.modes)
+  const line = state && accountLine(state, account)
+
+  const sync = async () => {
+    setSyncing(true)
+    setSyncError(null)
+    try {
+      setState((await api<{ state: DeskState }>('/api/propr/sync', { method: 'POST', body: {} })).state)
+    } catch (e) {
+      setSyncError(errText(e))
+    } finally {
+      setSyncing(false)
+    }
+  }
+  const propr = state && proprLine(state.propr)
+  const trouble = !!syncError || !!propr?.failed
+
+  return (
+    <>
+      <button ref={button} type="button" className="who" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        <span className="min-w-0">
+          <span className="block truncate">{state ? accountName(state, account) : 'Account'}</span>
+          {line && <span className="who-left">{line.noStop.length ? 'A trade has no stop' : `${usd(line.leftToday)} left today`}</span>}
+        </span>
+        {trouble ? <Tag tone="amber">Not synced</Tag> : mode && <Tag tone="amber">{mode}</Tag>}
+        <span className="chev" aria-hidden="true" />
+      </button>
+      <Sheet open={open} onClose={close} anchor={button} label="Account" width={320}>
+        <div className="p-3 flex flex-col gap-3">
+          {state && line && (
+            <>
+              <div role="radiogroup" aria-label="Account" className="menu-list">
+                {IDS.map((id) => (
+                  <button key={id} type="button" role="radio" aria-checked={id === account} className="menu-row" onClick={() => setAccount(id)}>
+                    {accountName(state, id)}
+                    <span className="text-text-muted">{usd(accountLine(state, id).balance)}</span>
+                  </button>
+                ))}
+              </div>
+              <dl className="kv lg:hidden">
+                {(
+                  [
+                    ['Left today', line.noStop.length ? '—' : `${usd(line.leftToday)} of ${usd(line.dayLimit)}`],
+                    ['Above the floor', line.noStop.length ? '—' : usd(line.aboveFloor)],
+                    ['At risk now', line.noStop.length ? `No stop: ${line.noStop.join(', ')}` : `${fmt(line.riskPct)}% of ${fmt(state.limits.openRisk)}%`],
+                    ...(line.target != null ? [['To target', `${usd(line.toTarget)} of ${usd(line.targetUsd)}`]] : []),
+                  ] as [string, string][]
+                ).map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                <span role="status" className={trouble ? 'text-amber' : 'text-text-muted'}>
+                  {syncError ?? propr!.text}
+                </span>
+                {state.propr.enabled && (
+                  <Button disabled={syncing} onClick={() => void sync()}>
+                    {syncing ? 'Reading…' : 'Read again'}
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+          <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+            <span className="text-text-muted">Theme</span>
+            <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-text-muted">Brightness</span>
+            <Segmented label="Brightness" options={LOOKS} value={look} onChange={setLook} />
+          </div>
+          <div className="menu-list border-t border-border pt-2 -mb-1">
+            <Link to="/accounts" className="menu-row" onClick={close}>
+              Accounts and limits
+            </Link>
+            {passwordRequired && (
+              <button
+                type="button"
+                className="menu-row"
+                onClick={() => {
+                  close()
+                  void signOut()
+                }}
+              >
+                Sign out
+              </button>
+            )}
+          </div>
+        </div>
+      </Sheet>
+    </>
+  )
+}

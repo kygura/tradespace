@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { byCoin, byWeekday, closedRows, drawdown, equityCurve, maxDrawdownPct, perfStats, rBuckets } from "./perf";
+import { belowPeak, byCoin, byDay, byWeekday, closedRows, drawdown, equityCurve, lastDays, maxDrawdownPct, monthDays, perfStats, rBuckets, rCurve, ticks } from "./perf";
 import type { Row } from "./types";
 
 let n = 0;
@@ -127,5 +127,35 @@ describe("groups", () => {
     const d = byWeekday(SAMPLE);
     expect(d.map((g) => g.key)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
     expect(d.map((g) => g.pnlUsd)).toEqual([100, -50, -50, 150, 0, 0, 0]);
+  });
+});
+
+describe("the Journal's pictures", () => {
+  test("the running R starts at 0 and adds each closed trade", () => {
+    expect(rCurve(SAMPLE).map((p) => p.value)).toEqual([0, 2, 1, 0, 3]);
+    expect(rCurve([])).toEqual([]);
+  });
+  test("below the peak is in the curve's own unit", () => {
+    expect(belowPeak(rCurve(SAMPLE)).map((p) => p.value)).toEqual([0, 0, -1, -2, 0]);
+  });
+  test("a window starts at its edge with the value it had then", () => {
+    const d = 86_400_000;
+    const pts = [{ ts: 0, value: 1 }, { ts: 5 * d, value: 2 }, { ts: 9 * d, value: 3 }];
+    expect(lastDays(pts, 6, 10 * d)).toEqual([{ ts: 4 * d, value: 1 }, { ts: 5 * d, value: 2 }, { ts: 9 * d, value: 3 }]);
+    expect(lastDays(pts, null, 10 * d)).toEqual(pts);
+    expect(lastDays(pts, 1, 20 * d)).toEqual([{ ts: 19 * d, value: 3 }, { ts: 20 * d, value: 3 }]);
+  });
+  test("days add up by the UTC day they closed on", () => {
+    expect([...byDay(SAMPLE, (r) => r.realized_r)]).toEqual([["2026-11-02", 2], ["2026-11-03", -1], ["2026-11-04", -1], ["2026-11-05", 3]]);
+  });
+  test("a month starts under its weekday, Monday first", () => {
+    const nov = monthDays(2026, 10);
+    expect(nov.slice(0, 7)).toEqual([null, null, null, null, null, null, "2026-11-01"]);
+    expect(nov.at(-1)).toBe("2026-11-30");
+  });
+  test("axis steps are round and inside the range", () => {
+    expect(ticks(-2, 13, 6)).toEqual([0, 2.5, 5, 7.5, 10, 12.5]);
+    expect(ticks(9400, 10200, 4)).toEqual([9400, 9600, 9800, 10000, 10200]);
+    expect(ticks(1, 1)).toEqual([1]);
   });
 });

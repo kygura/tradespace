@@ -41,8 +41,10 @@ planned one. Every rule below exists to enforce that.
 ## 4. Quiet palette and motion
 
 - No blinking, flashing or pulsing on price moves.
-- Up and down use muted, low-saturation tones. No saturated red and green.
-- The warm Desk theme is the reference for the mood; the Hyperdash theme follows the same rules.
+- Up and down use one green and one red per theme, and only for direction, profit and loss, and the button that places a
+  plan. Nothing else is green or red. The HyperDash and trade.xyz themes may be bright (the owner's call, December 2026);
+  the Muted theme keeps the first rule: low-saturation tones only.
+- Three themes, each dark and light ([design.md](design.md)). All follow these rules.
 - Transitions are slow (300 ms or more) and eased. No sounds by default.
 - Alerts arrive as a single soft notice. No badges counting up.
 

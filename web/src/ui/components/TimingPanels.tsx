@@ -2,7 +2,7 @@
 // colour alarms (docs/calm-desk-spec.md). Each panel reads once when its page opens and hides on a failure or when
 // there is nothing to show.
 import { useEffect, useState } from 'react'
-import { Badge, DataTable, FoldPanel, HowToRead, Panel, PanelBody, PanelHeader, type Column, type Term } from '.'
+import { Tag, DataTable, FoldPanel, HowToRead, Panel, PanelBody, PanelHeader, type Column, type Term } from '.'
 import { timingApi } from '../../lib/api'
 import { checkText } from '../../lib/thesis'
 import { ago, fmt } from '../../lib/num'
@@ -39,7 +39,7 @@ function PressureList({ f }: { f: ForcedFlow }) {
   const top = topPressure(f)
   if (!top.length) return <span className="text-text-muted">—</span>
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-1">
       {top.map((p, i) => (
         <span key={i} className="tabular">{pressureLine(p)}</span>
       ))}
@@ -49,9 +49,9 @@ function PressureList({ f }: { f: ForcedFlow }) {
 
 function Evidence({ f }: { f: ForcedFlow }) {
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-1">
       <span>
-        <Badge tone="gray">breaking</Badge> <span className="text-text-muted">over {f.window}</span>
+        <Tag tone="gray">breaking</Tag> <span className="text-text-muted">over {f.window}</span>
       </span>
       {f.evidence.map((e, i) => (
         <span key={i} className="text-text-secondary">{e}</span>
@@ -92,7 +92,7 @@ function SetupTiming({ s }: { s: ManualSetup }) {
         <span className="font-medium text-text-primary">
           {s.coin} {s.side}
         </span>
-        <Badge tone="gray">{t?.state ?? 'not read yet'}</Badge>
+        <Tag tone="gray">{t?.state ?? 'not read yet'}</Tag>
         <span className="text-text-muted">
           {s.id} · {s.state}
           {t ? ` · since ${ago(t.since)}` : ''}

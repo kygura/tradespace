@@ -11,7 +11,7 @@ export function SaveButton({ branch }: { branch: Pick<SimBranch, 'name' | 'confi
     <span className="flex items-center gap-2">
       <Button
         className="whitespace-nowrap flex-shrink-0"
-        tier="ghost"
+        tier="plain"
         disabled={state === 'saving'}
         onClick={async () => {
           setState('saving')

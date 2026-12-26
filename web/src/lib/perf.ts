@@ -181,3 +181,61 @@ export function byWeekday(rows: readonly Row[], scope: Scope = 'all'): Group[] {
   const m = groupBy(closedRows(rows, scope), (r) => WEEKDAYS[(new Date(r.closed!).getUTCDay() + 6) % 7]!)
   return WEEKDAYS.map((d) => m.get(d) ?? { key: d, trades: 0, wins: 0, pnlUsd: 0, totalR: 0 })
 }
+
+// ---- the Journal's own pictures: everything in R, by closing time ----
+
+/** The running total in R after each closed trade that had a stop, starting at 0 just before the first. */
+export function rCurve(rows: readonly Row[], scope: Scope = 'all'): Point[] {
+  const closed = closedRows(rows, scope).filter((r) => num(r.realized_r))
+  if (!closed.length) return []
+  let v = 0
+  const out: Point[] = [{ ts: Date.parse(closed[0]!.opened ?? closed[0]!.closed!) || Date.parse(closed[0]!.closed!), value: 0 }]
+  for (const r of closed) out.push({ ts: Math.max(out[out.length - 1]!.ts + 1, Date.parse(r.closed!)), value: (v += r.realized_r!) })
+  return out
+}
+
+/** How far each point sits under the highest before it, in the curve's own unit. */
+export function belowPeak(points: readonly Point[]): Point[] {
+  let peak = -Infinity
+  return points.map((p) => ({ ts: p.ts, value: p.value - (peak = Math.max(peak, p.value)) }))
+}
+
+/** The last `days` of a curve, keeping the point before so the line starts at the window's edge. */
+export function lastDays(points: readonly Point[], days: number | null, now: number): Point[] {
+  if (days == null) return [...points]
+  const from = now - days * 86_400_000
+  const i = points.findIndex((p) => p.ts >= from)
+  if (i < 0) return points.length ? [{ ts: from, value: points[points.length - 1]!.value }, { ts: now, value: points[points.length - 1]!.value }] : []
+  return i > 0 ? [{ ts: from, value: points[i - 1]!.value }, ...points.slice(i)] : points.slice(i)
+}
+
+/** What each day closed, keyed YYYY-MM-DD (UTC, as the firms count days). */
+export function byDay(rows: readonly Row[], pick: (r: Row) => number | null | undefined, scope: Scope = 'all'): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const r of closedRows(rows, scope)) {
+    const v = pick(r)
+    if (!num(v)) continue
+    const day = new Date(r.closed!).toISOString().slice(0, 10)
+    out.set(day, (out.get(day) ?? 0) + v)
+  }
+  return out
+}
+
+/** A month as rows of seven from Monday; null pads the days outside it. */
+export function monthDays(year: number, month: number): (string | null)[] {
+  const first = new Date(Date.UTC(year, month, 1))
+  const pad = (first.getUTCDay() + 6) % 7
+  const n = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  return [...Array<null>(pad).fill(null), ...Array.from({ length: n }, (_, i) => new Date(Date.UTC(year, month, i + 1)).toISOString().slice(0, 10))]
+}
+
+/** Round steps for an axis that covers lo..hi in about `n` lines. */
+export function ticks(lo: number, hi: number, n = 6): number[] {
+  if (!(hi > lo)) return [lo]
+  const raw = (hi - lo) / n
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((s) => s >= raw)!
+  const out: number[] = []
+  for (let i = Math.ceil(lo / step); i * step <= hi + step * 1e-9; i++) out.push(Number((i * step).toPrecision(12)) + 0)
+  return out
+}

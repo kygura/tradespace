@@ -1,0 +1,125 @@
+/* Muted: the quiet one. Grey, a sage and a clay that never pass the calm rule's first limit (docs/calm-desk-spec.md §4). No
+   lines round panels or under tabs, a bar only behind the largest level on each side, up candles hollow, prices without colour. */
+:root[data-theme='muted'] {
+  /* Surfaces and lines. canvas is what the chart, the levels and the dock lie on; a well is a field, a chip or what is pressed. */
+  --color-body: light-dark(#f1f0ed, #111315);
+  --color-panel: light-dark(#fafaf8, #181b1e);
+  --color-canvas: light-dark(#fafaf8, #181b1e);
+  --color-elevated: light-dark(#f3f2ef, #1f2327);
+  --color-well: light-dark(rgba(42, 45, 49, 0.04), rgba(255, 255, 255, 0.04));
+  --color-btn: light-dark(rgba(42, 45, 49, 0.05), rgba(255, 255, 255, 0.05));
+  --color-active: light-dark(rgba(42, 45, 49, 0.08), rgba(255, 255, 255, 0.08));
+  --color-hover: light-dark(rgba(42, 45, 49, 0.03), rgba(255, 255, 255, 0.03));
+  --color-border: light-dark(rgba(42, 45, 49, 0.08), rgba(255, 255, 255, 0.05));
+  --color-border-subtle: light-dark(rgba(42, 45, 49, 0.064), rgba(255, 255, 255, 0.04));
+  --color-border-strong: light-dark(rgba(42, 45, 49, 0.15), rgba(255, 255, 255, 0.1));
+  --color-panel-edge: rgba(0, 0, 0, 0);
+  --color-head-rule: light-dark(rgba(42, 45, 49, 0.08), rgba(255, 255, 255, 0.05));
+  --color-zebra: rgba(0, 0, 0, 0);
+  --color-mid: light-dark(rgba(42, 45, 49, 0.04), rgba(255, 255, 255, 0.04));
+  --color-scrim: rgba(0, 0, 0, 0.6);
+
+  /* Text: figures and names, running text, labels. */
+  --color-text-primary: light-dark(#2a2d31, #d8dbdf);
+  --color-text-muted: light-dark(#565b61, #a3a8af);
+  --color-text-secondary: light-dark(#656a70, #8a9097);
+  --color-text-disabled: light-dark(#656a70, #8a9097);
+
+  /* What can be pressed or moved, what is selected, focus. */
+  --color-accent: light-dark(#4d658a, #9db1cd);
+  --color-on-accent: light-dark(#ffffff, #0a0d11);
+  --color-accent-hover: light-dark(#445979, #a9bad3);
+  --color-selected: light-dark(#eaedee, #24282e);
+  --color-focus: light-dark(#4d658a, #9db1cd);
+
+  /* The menu’s open page, a chosen value, the rule under a tab, the ticket’s tab, the main button. */
+  --color-nav: light-dark(#2a2d31, #d8dbdf);
+  --color-nav-bg: rgba(0, 0, 0, 0);
+  --color-rule: rgba(0, 0, 0, 0);
+  --color-pick: light-dark(#e5e6e4, #2f3234);
+  --color-on-pick: light-dark(#2a2d31, #d8dbdf);
+  --color-kind-bg: rgba(0, 0, 0, 0);
+  --color-kind: rgba(0, 0, 0, 0);
+  --color-on-kind: light-dark(#2a2d31, #d8dbdf);
+  --color-kind-rule: rgba(0, 0, 0, 0);
+  --color-main: light-dark(#2a2d31, #d8dbdf);
+  --color-on-main: light-dark(#f1f0ed, #111315);
+
+  /* Direction, profit and loss (docs/calm-desk-spec.md §4). The plain pair fills candles and bars; the text pair is for
+     figures; the soft pair is a wash behind them. */
+  --color-green: light-dark(#67947b, #7fb196);
+  --color-green-text: light-dark(#3c7155, #93c4a9);
+  --color-green-bg: light-dark(#e5ece7, #242d2c);
+  --color-green-wash: light-dark(rgba(109, 157, 132, 0.15), rgba(127, 177, 150, 0.12));
+  --color-red: light-dark(#b67a72, #b77d75);
+  --color-red-text: light-dark(#96504a, #cf938b);
+  --color-red-bg: light-dark(#f0e7e4, #2b2728);
+  --color-red-wash: light-dark(rgba(182, 122, 114, 0.15), rgba(183, 125, 117, 0.12));
+  --color-level-up: light-dark(#565b61, #a3a8af);
+  --color-level-down: light-dark(#565b61, #a3a8af);
+  --color-tick-up: light-dark(#656a70, #8a9097);
+  --color-tick-down: light-dark(#656a70, #8a9097);
+
+  /* The chosen side in the ticket, the button that places the plan, and the phone’s two buttons that open it. */
+  --color-long: light-dark(#e5ece7, #242d2c);
+  --color-on-long: light-dark(#3c7155, #93c4a9);
+  --color-short: light-dark(#f0e7e4, #2b2728);
+  --color-on-short: light-dark(#96504a, #cf938b);
+  --color-place-long: light-dark(#dee7e1, #2b3634);
+  --color-on-place-long: light-dark(#2c5a42, #a5d3ba);
+  --color-place-short: light-dark(#ece0dd, #352d2e);
+  --color-on-place-short: light-dark(#7d3d37, #e0aaa3);
+  --color-plan-long: light-dark(#dee7e1, #2b3634);
+  --color-on-plan-long: light-dark(#2c5a42, #a5d3ba);
+  --color-plan-short: light-dark(#ece0dd, #352d2e);
+  --color-on-plan-short: light-dark(#7d3d37, #e0aaa3);
+
+  /* Warnings. */
+  --color-amber: light-dark(#76602f, #cdb078);
+  --color-amber-bg: light-dark(#e9e6de, #302e2a);
+
+  /* Chart lines: the account’s own in ink, what it is compared with beside it. entry is a plan’s own line. */
+  --color-entry: light-dark(#4d658a, #9db1cd);
+  --color-equity: light-dark(#2a2d31, #d8dbdf);
+  --color-bench-btc: light-dark(#4d658a, #9db1cd);
+  --color-bench-usdc: light-dark(#656a70, #8a9097);
+  --color-drawdown-line: light-dark(#96504a, #cf938b);
+  --color-drawdown-fill: light-dark(#f0e7e4, #2b2728);
+
+  --text-sm: 13px;
+  --text-base: 14px;
+
+  --radius-panel: 10px;
+  --radius-control: 8px;
+  --radius-badge: 4px;
+  --radius-flat: 10px;
+  --radius-inner: 6px;
+  --radius-go: 8px;
+
+  --gutter: 10px;
+  --edge: 10px;
+  --field: 36px;
+  --row-h: 38px;
+  --th-h: 32px;
+  --topbar-h: 56px;
+  --strip-h: 34px;
+  --stats-h: 60px;
+  --foot-h: 30px;
+  --side-w: 300px;
+  --ticket-w: 340px;
+  --dock-h: clamp(190px, 26dvh, 236px);
+  --bar-left: auto;
+  --bar-right: 0;
+  --bar-rest: 0;
+  --bar-radius: 3px;
+  --candles-up: hollow;
+  --name-size: 15px;
+  --price-size: 20px;
+  --size-size: 18px;
+  --label-font: inherit;
+  --label-case: none;
+  --label-size: 12px;
+  --menu-font: inherit;
+  --menu-case: none;
+  --menu-size: var(--text-sm);
+}

@@ -35,7 +35,7 @@ function MonthTable({ run, month, onPick }: { run: CalendarRun; month: string; o
                     disabled={v === undefined}
                     aria-pressed={picked}
                     onClick={() => onPick(key)}
-                    className={`w-full min-h-[52px] px-1.5 py-1 flex flex-col items-start text-xs ${v === undefined ? 'text-text-disabled' : 'text-text-primary'} ${picked ? 'outline outline-2 outline-text-primary -outline-offset-2' : ''}`}
+                    className={`w-full min-h-[52px] px-2 py-1 flex flex-col items-start text-xs ${v === undefined ? 'text-text-disabled' : 'text-text-primary'} ${picked ? 'outline outline-2 outline-text-primary -outline-offset-2' : ''}`}
                     style={{ background: heat(v, 30) }}
                   >
                     <span className={v === undefined ? '' : 'text-text-muted'}>{MONTHS[i]}</span>
@@ -58,7 +58,7 @@ function DayGrid({ run, month }: { run: CalendarRun; month: string }) {
   return (
     <div className="grid grid-cols-7 gap-px bg-border border border-border text-xs tabular">
       {WEEKDAYS.map((d) => (
-        <div key={d} className="bg-panel px-1.5 py-1 text-text-secondary">
+        <div key={d} className="bg-panel px-2 py-1 text-text-secondary">
           {d}
         </div>
       ))}
@@ -66,17 +66,17 @@ function DayGrid({ run, month }: { run: CalendarRun; month: string }) {
         const c = date ? days.get(date) : undefined
         const move = date ? moves.get(date) : undefined
         return (
-          <div key={date ?? `pad-${i}`} className="bg-panel min-h-[58px] min-w-0 px-0.5 sm:px-1.5 py-1 flex flex-col gap-0.5" style={{ background: c ? heat(c.returnPct, 8) : undefined }} title={move}>
+          <div key={date ?? `pad-${i}`} className="bg-panel min-h-[58px] min-w-0 px-1 sm:px-2 py-1 flex flex-col gap-1" style={{ backgroundImage: c ? `linear-gradient(${heat(c.returnPct, 8)}, ${heat(c.returnPct, 8)})` : undefined }} title={move}>
             {date && (
               <>
                 <div className="flex items-center justify-between">
-                  <span className={c ? 'text-text-secondary' : 'text-text-disabled'}>{+date.slice(8)}</span>
-                  {move && <span className="h-1.5 w-1.5 rounded-full bg-text-primary" />}
+                  <span className={c ? 'text-text-muted' : 'text-text-disabled'}>{+date.slice(8)}</span>
+                  {move && <span className="h-2 w-2 rounded-full bg-text-primary" />}
                 </div>
                 {c && (
                   <>
                     <span className="text-text-primary">{c.returnPct === undefined ? 'start' : pct1(c.returnPct)}</span>
-                    <span className="text-text-secondary hidden sm:block">{usdCompact(c.valueUsd)}</span>
+                    <span className="text-text-muted hidden sm:block">{usdCompact(c.valueUsd)}</span>
                   </>
                 )}
               </>
@@ -153,7 +153,7 @@ export function BranchCalendar() {
           </select>
         )}
       </PanelHeader>
-      <PanelBody className="p-3 flex flex-col gap-3">
+      <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-3">
         {error && <ErrorBlock message={error} onRetry={id ? () => setAttempt((n) => n + 1) : undefined} />}
         {options && options.length === 0 && <EmptyBlock label="No branches to show." />}
         {(loading || (!run && !error && options?.length !== 0)) && <SkeletonRows rows={5} />}
@@ -176,7 +176,7 @@ export function BranchCalendar() {
             </div>
             <MonthTable run={run} month={month} onPick={setMonth} />
             {month && (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between text-sm">
                   <button type="button" className="w-11 h-11 inline-flex items-center justify-center text-lg text-text-secondary hover:text-text-primary disabled:opacity-30" disabled={at <= 0} onClick={() => setMonth(months[at - 1]!)} aria-label="Previous month">
                     ‹
@@ -188,7 +188,7 @@ export function BranchCalendar() {
                 </div>
                 <DayGrid run={run} month={month} />
                 {run.moves.some((m) => m.date.startsWith(month)) && (
-                  <ul className="flex flex-col gap-0.5 text-xs text-text-secondary">
+                  <ul className="flex flex-col gap-1 text-xs text-text-secondary">
                     {run.moves
                       .filter((m) => m.date.startsWith(month))
                       .map((m) => (
@@ -201,7 +201,7 @@ export function BranchCalendar() {
               </div>
             )}
             {run.notes.length > 0 && (
-              <ul className="flex flex-col gap-0.5 text-xs text-text-secondary list-disc pl-4">
+              <ul className="flex flex-col gap-1 text-xs text-text-secondary list-disc pl-4">
                 {run.notes.map((n, i) => (
                   <li key={i}>{n}</li>
                 ))}

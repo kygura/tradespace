@@ -13,6 +13,8 @@ const COINS: Array<[string, number, number]> = [
   ['AAVE', 160, 10],
   ['TAO', 400, 5],
   ['ZEC', 60, 5],
+  ['LIT', 1.9, 5],
+  ['XPL', 0.21, 5],
   ['kPEPE', 0.0091, 10],
 ]
 export const MARK: Record<string, number> = Object.fromEntries(COINS.map(([c, p]) => [c, p]))

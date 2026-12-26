@@ -61,13 +61,13 @@ function ResearchBody({ r, className = '' }: { r: PlanResearch; className?: stri
     <div className={`flex flex-col gap-2 max-w-[110ch] ${className}`}>
       {r.summary && <p className="m-0 text-sm text-text-primary">{r.summary}</p>}
       {r.since_thesis && (
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           <span className="label">Since your thesis</span>
           <p className="m-0 text-sm text-text-muted">{r.since_thesis}</p>
         </div>
       )}
       {r.against?.length > 0 && (
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           <span className="label">What would prove it wrong</span>
           <ul className="m-0 pl-5 list-disc text-sm text-text-muted">
             {r.against.map((x, i) => (
@@ -77,7 +77,7 @@ function ResearchBody({ r, className = '' }: { r: PlanResearch; className?: stri
         </div>
       )}
       {r.positioning && (
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           <span className="label">Positioning</span>
           <p className="m-0 text-sm text-text-muted">{r.positioning}</p>
         </div>

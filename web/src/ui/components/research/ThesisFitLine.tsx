@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { Badge } from '../Badge'
+import { Tag } from '../Tag'
 import { coinOf, PLAN_FIT_LABEL, planThesisFit, thesisFor } from '../../../lib/research'
 import type { DeskState, Side, ThesisCheck } from '../../../lib/types'
 
@@ -15,7 +15,7 @@ export function ThesisFitLine({ state, pair, side, server, now }: { state: DeskS
   const to = `/theses/asset/${encodeURIComponent(coinOf(pair))}`
   return (
     <p className="m-0 text-sm text-text-secondary flex flex-wrap items-baseline gap-x-2 gap-y-1">
-      <Badge tone={check.fit === 'against' || check.fit === 'stale' ? 'info' : 'gray'}>{label}</Badge>
+      <Tag tone={check.fit === 'against' || check.fit === 'stale' ? 'gray' : 'gray'}>{label}</Tag>
       <span className={check.fit === 'against' ? 'text-text-primary' : undefined}>{check.note}</span>
       <Link to={to} className="link-btn text-xs">
         {check.fit === 'none' ? 'Write one' : 'See the thesis'}
