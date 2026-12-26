@@ -98,7 +98,7 @@ export interface ChatTurn {
 }
 
 export const EXAMPLES = [
-  'Start with $2.5M in cash on 2025-01-01. Buy the March–April bottom with reasonable leverage in BTC, ETH and HYPE, scale out over the summer and be fully out by October. Show volatility and max drawdown.',
+  'Start with $2.5M in cash on January 1, 2025. Buy the March–April bottom with reasonable leverage in BTC, ETH and HYPE, scale out over the summer and be fully out by October. Show how much it moves and the deepest drop.',
   'Compare 60/40 BTC/USDC rebalanced monthly against 100% BTC since 2024.',
   'What if I had shorted ETH at 2x from the 2025 August high until the end of the year?',
 ]

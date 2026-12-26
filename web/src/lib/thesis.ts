@@ -4,7 +4,7 @@ import type { CmpOp, EvidencePolarity, LedgerClaim, LedgerEvidence, LedgerThesis
 import { ApiError } from './api'
 import { THESES } from './places'
 import { errText } from './errors'
-import { ago, MINUS, parseNum, px, usdCompact } from './num'
+import { ago, dayText, MINUS, parseNum, px, usdCompact } from './num'
 
 export type { EvidencePolarity, LedgerClaim, LedgerEvidence, LedgerThesis, LedgerThesisStatus, NewClaim, ThesisCheck, ThesisListItem, ThesisMemory, ThesisRevision, ThesisStance, ThesisSubject }
 
@@ -99,16 +99,18 @@ export function orderItems<T extends { thesis: Pick<LedgerThesis, 'status' | 'up
   return [...items].sort((a, b) => rank(a) - rank(b) || Date.parse(b.thesis.updatedAt) - Date.parse(a.thesis.updatedAt))
 }
 
-/** "rev 3 · 2 h ago · agent". */
+const BY: Record<string, string> = { operator: 'you', agent: 'Claude', system: 'the desk' }
+
+/** "Version 3, 2 h ago, by Claude". */
 export function revLine(rev: Pick<ThesisRevision, 'rev' | 'at' | 'author'>, now = Date.now()): string {
-  return [`rev ${rev.rev}`, ago(rev.at, now), rev.author].filter(Boolean).join(' · ')
+  return [`Version ${rev.rev}`, ago(rev.at, now), `by ${BY[rev.author] ?? rev.author}`].filter(Boolean).join(', ')
 }
 
 /** The observed value and its age, or why there is none yet. */
 export function observedText(c: Pick<LedgerClaim, 'lastValue' | 'checkedAt'>, now = Date.now()): string {
   if (c.lastValue == null && !c.checkedAt) return 'not checked yet'
-  const v = c.lastValue == null ? 'no reading' : typeof c.lastValue === 'number' ? px(c.lastValue) : c.lastValue
-  return `observed ${v}${c.checkedAt ? ` · ${ago(c.checkedAt, now)}` : ''}`
+  const v = c.lastValue == null ? 'no reading' : 'now ' + (typeof c.lastValue === 'number' ? px(c.lastValue) : c.lastValue)
+  return `${v}${c.checkedAt ? `, ${ago(c.checkedAt, now)}` : ''}`
 }
 
 export function splitClaims<T extends Pick<LedgerClaim, 'kind'>>(claims: readonly T[]): { claims: T[]; wrongIf: T[] } {
@@ -141,7 +143,7 @@ export interface EvidenceView {
 
 /** One evidence row as text: web (title, link), tape (value from a source), record (a signal or narrative pointer). */
 export function evidenceView(e: LedgerEvidence): EvidenceView {
-  if (e.kind === 'web') return { title: e.source.title || e.source.url, href: safeUrl(e.source.url), meta: e.source.ts ? `page dated ${e.source.ts.slice(0, 10)}` : 'web' }
+  if (e.kind === 'web') return { title: e.source.title || e.source.url, href: safeUrl(e.source.url), meta: e.source.ts ? `page dated ${dayText(e.source.ts)}` : 'web' }
   if (e.kind === 'tape') {
     const v = e.source.value == null ? 'no reading' : typeof e.source.value === 'number' ? px(e.source.value) : e.source.value
     return { title: `${e.source.source.label}: ${v}`, href: safeUrl(e.source.source.url), meta: 'tape' }

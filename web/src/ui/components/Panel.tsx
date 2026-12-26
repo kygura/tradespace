@@ -37,15 +37,22 @@ export function PanelBody({ children, className = '' }: { children: ReactNode; c
 
 /** A panel that folds: the header is the native disclosure's summary. */
 export function FoldPanel({ title, children, defaultOpen = false, aside }: { title: string; children: ReactNode; defaultOpen?: boolean; aside?: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  const help = useMemo(() => ({ slot, setSlot }), [slot])
   return (
-    <details className="panel" open={defaultOpen || undefined}>
-      <summary className="panel-header">
-        <h2 className="panel-title">
-          {title} <span aria-hidden="true" className="fold-mark text-text-secondary" />
-        </h2>
-        {aside && <div className="panel-aside">{aside}</div>}
-      </summary>
-      {children}
-    </details>
+    <HelpSlot.Provider value={help}>
+      <details className="panel" open={defaultOpen || undefined}>
+        <summary className="panel-header">
+          <span className="flex items-center gap-2 min-w-0">
+            <h2 className="panel-title">
+              {title} <span aria-hidden="true" className="fold-mark text-text-secondary" />
+            </h2>
+            <span ref={setSlot} className="inline-flex" />
+          </span>
+          {aside && <div className="panel-aside">{aside}</div>}
+        </summary>
+        {children}
+      </details>
+    </HelpSlot.Provider>
   )
 }

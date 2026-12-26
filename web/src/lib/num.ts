@@ -105,3 +105,15 @@ export function fmtUtcStamp(iso: string): string {
 export const clockSec = (ms: number) => new Date(ms).toLocaleTimeString('en-GB')
 /** A time of day on this device: "14:05". */
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+
+/** "Dec 31" for a day or a time ("2026-12-31"), with the year when it isn't this one; what came in when it isn't a date. */
+export function dayText(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return ''
+  const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const year = d.getUTCFullYear() === new Date(now).getUTCFullYear() ? undefined : 'numeric'
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year, timeZone: 'UTC' })
+}
+
+/** Written levels with their thousands apart: "~66560" is "~66,560". Four digits stay as they are, so a year isn't touched. */
+export const spaced = (text: string) => text.replace(/(?<![\d.,])\d{5,}(?![\d,])/g, (n) => Number(n).toLocaleString('en-US'))

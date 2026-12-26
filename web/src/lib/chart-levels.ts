@@ -2,7 +2,7 @@
 // each carries on the price axis, with its source in the title so no line reads without one. Pure.
 import type { ChartLevel, ChartLevelsView, LevelSetup } from '../../../src/desk/chart-levels.ts'
 import type { SetupEntry } from '../../../src/desk/setups.ts'
-import { px, usdCompact } from './num'
+import { usdCompact } from './num'
 import type { Box } from './ticket'
 
 export type { ChartLevel, ChartLevelsView, LevelSetup }
@@ -59,15 +59,6 @@ export function entryLines(e: Pick<SetupEntry, 'entry' | 'stop' | 'targets'>): P
     ...(ok(e.stop) ? [{ price: e.stop, label: 'Stop · setups log', kind: 'stop' as const }] : []),
     ...e.targets.filter(ok).map((p, i, all) => ({ price: p, label: `TP${all.length > 1 ? ` ${i + 1}` : ''} · setups log`, kind: 'tp' as const })),
   ]
-}
-
-const STATE: Record<string, string> = { logged: 'logged', armed: 'armed', held: 'held', open: 'open', ready: 'ready', dry: 'dry run' }
-
-/** One line naming a setup in the chart's picker: side, first entry, where it lives and its state. */
-export function setupChip(s: LevelSetup, v: ChartLevelsView | null | undefined): string {
-  const entry = (v?.levels ?? []).find((l) => l.setupId === s.id && l.kind === 'entry')
-  const at = entry ? ` ${px(entry.price)}` : ''
-  return `${s.side === 'long' ? 'Long' : 'Short'}${at} · ${s.origin === 'inbox' ? 'inbox' : 'setups log'} ${STATE[s.state] ?? s.state}`
 }
 
 /** The setup the chart opens on: the one picked if it is still listed, else the first (inbox first, then the log). */

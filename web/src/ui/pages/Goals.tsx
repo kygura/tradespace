@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows, type Tone } from '../components'
+import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, type Tone } from '../components'
 import { ApiError, errText, goalsApi, type GoalChatTurn, type GoalIndexRow, type GoalNode, type GoalView, type NodeCheck } from '../../lib/api'
-import { ago, fmt } from '../../lib/num'
+import { ago, dayText, px, spaced } from '../../lib/num'
 import { prefersReducedMotion } from '../../lib/ease'
 import { GOALS, THESES } from '../../lib/places'
 
@@ -11,11 +11,13 @@ import { GOALS, THESES } from '../../lib/places'
 // the tree here directly (choose an option, mark reviewed, met or dropped) or by talking to the goal: Claude answers
 // and revises the tree in the same turn. Nothing here places orders.
 
-const HORIZON_TITLE = { long: 'Long horizon', mid: 'Mid horizon', short: 'Short horizon' } as const
+const HORIZON_TITLE = { long: 'Long term', mid: 'Mid term', short: 'Now' } as const
+const KIND_TEXT: Record<GoalNode['kind'], string> = { objective: 'Goal', milestone: 'Step', thesis: 'Thesis', proposal: 'Trade idea', action: 'To do' }
+const STATUS_TEXT: Record<string, string> = { active: 'Active', met: 'Done', dropped: 'Dropped', blocked: 'Blocked', done: 'Done', paused: 'Paused', archived: 'Archived' }
 const KIND_TONE: Record<GoalNode['kind'], Tone> = { objective: 'gray', milestone: 'gray', thesis: 'amber', proposal: 'green', action: 'gray' }
 const STATE: Record<NodeCheck['state'], { text: string; tone: Tone }> = {
-  true: { text: 'True', tone: 'gray' },
-  false: { text: 'False', tone: 'gray' },
+  true: { text: 'Yes', tone: 'green' },
+  false: { text: 'Not yet', tone: 'gray' },
   unknown: { text: 'Not read', tone: 'gray' },
 }
 
@@ -47,24 +49,28 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
   const parent = node.parent ? goal.nodes.find((x) => x.id === node.parent) : null
   const quiet = node.status === 'met' || node.status === 'dropped'
   return (
-    <li className={`border-t border-border-subtle py-3 flex flex-col gap-2 ${quiet ? 'opacity-60' : ''}`} style={{ paddingLeft: `${depth * 14}px` }}>
+    <li className={`goal-node ${quiet ? 'opacity-60' : ''}`} style={{ paddingLeft: `${depth * 14}px` }}>
       <div className="flex flex-wrap items-center gap-2">
-        <Tag tone={KIND_TONE[node.kind]}>{node.kind}</Tag>
+        <Tag tone={KIND_TONE[node.kind]}>{KIND_TEXT[node.kind]}</Tag>
         <span className="text-sm font-medium text-text-primary">{node.title}</span>
-        {node.status !== 'active' && <Tag tone={node.status === 'met' ? 'green' : node.status === 'blocked' ? 'red' : 'gray'}>{node.status}</Tag>}
-        {due && <Tag tone="amber">review due</Tag>}
+        {node.status !== 'active' && <Tag tone={node.status === 'met' ? 'green' : node.status === 'blocked' ? 'red' : 'gray'}>{STATUS_TEXT[node.status] ?? node.status}</Tag>}
+        {due && <Tag tone="amber">Review due</Tag>}
       </div>
       <div className="text-xs text-text-secondary tabular-nums">
-        {node.id} · {node.cadence === 'tick' ? 'live' : node.cadence}
-        {node.due ? ` · by ${node.due}` : ''}
-        {next && !due ? ` · next review ${next.slice(0, 10)}` : ''}
-        {node.lastReviewedAt ? ` · reviewed ${ago(node.lastReviewedAt)}` : ''}
-        {parent && parent.horizon !== node.horizon ? ` · under "${parent.title}"` : ''}
+        {[
+          node.cadence === 'tick' ? 'Checked live' : `Reviewed ${node.cadence}`,
+          node.due && `due ${dayText(node.due)}`,
+          next && !due && `next review ${dayText(next)}`,
+          node.lastReviewedAt && `last ${ago(node.lastReviewedAt)}`,
+        ]
+          .filter(Boolean)
+          .join(', ')}
+        {parent && parent.horizon !== node.horizon ? `. Part of “${parent.title}”` : ''}
         {node.thesisRef && (
           <>
-            {' · '}
-            <Link className="hover:underline" to={`${THESES}/${node.thesisRef.replace(':', '/')}`}>
-              thesis {node.thesisRef}
+            {'. '}
+            <Link className="link-btn" to={`${THESES}/${node.thesisRef.replace(':', '/')}`}>
+              {node.thesisRef.split(':').pop()} thesis
             </Link>
           </>
         )}
@@ -72,11 +78,16 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
       {node.body && <p className="m-0 text-xs text-text-secondary leading-relaxed whitespace-pre-wrap">{node.body}</p>}
       {node.proposal && (
         <p className="m-0 text-xs text-text-primary tabular-nums">
-          <span className={node.proposal.side === 'long' ? 'text-green-text' : 'text-red-text'}>{node.proposal.side}</span> {node.proposal.asset} · {node.proposal.timeframe} · {node.proposal.entry}
-          {node.proposal.stop ? ` · stop ${fmt(node.proposal.stop, 3)}` : ''}
-          {node.proposal.targets.length ? ` · targets ${node.proposal.targets.map((t) => fmt(t, 3)).join(' / ')}` : ''}
-          {node.proposal.size ? ` · ${node.proposal.size}` : ''}
-          {node.proposal.expires ? ` · until ${node.proposal.expires}` : ''}
+          <span className={node.proposal.side === 'long' ? 'text-green-text' : 'text-red-text'}>{node.proposal.side === 'long' ? 'Long' : 'Short'}</span>{' '}
+          {[
+            `${node.proposal.asset} on the ${node.proposal.timeframe}, entry ${spaced(node.proposal.entry)}`,
+            node.proposal.stop && `stop ${px(node.proposal.stop)}`,
+            node.proposal.targets.length > 0 && `target ${node.proposal.targets.map(px).join(', ')}`,
+            node.proposal.size,
+            node.proposal.expires && `until ${dayText(node.proposal.expires)}`,
+          ]
+            .filter(Boolean)
+            .join(', ')}
         </p>
       )}
       {node.checks.length > 0 && (
@@ -86,8 +97,7 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
               <Tag tone={STATE[c.state].tone}>{STATE[c.state].text}</Tag>
               <span className="text-text-primary">{c.text}</span>
               <span className="text-text-muted tabular-nums">
-                {c.value != null ? `${typeof c.value === 'number' ? fmt(c.value, 3) : c.value}` : ''}
-                {c.checkedAt ? ` · ${ago(c.checkedAt)}` : ''}
+                {[c.value != null && (typeof c.value === 'number' ? px(c.value) : c.value), c.checkedAt && ago(c.checkedAt)].filter(Boolean).join(', ')}
               </span>
             </li>
           ))}
@@ -98,10 +108,10 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
           {node.options.map((o) => (
             <li key={o.id} className="flex items-center gap-2">
               {o.chosen ? (
-                <Tag tone="green">chosen</Tag>
+                <Tag tone="green">Chosen</Tag>
               ) : (
-                <button type="button" className="text-text-secondary hover:text-text-primary underline-offset-2 hover:underline disabled:opacity-50" disabled={busy} onClick={() => act(`Chose "${o.text}"`, [{ op: 'choose_option', node: node.id, option: o.id }])}>
-                  choose
+                <button type="button" className="link-btn" disabled={busy} onClick={() => act(`Chose "${o.text}"`, [{ op: 'choose_option', node: node.id, option: o.id }])}>
+                  Choose
                 </button>
               )}
               <span className={o.chosen ? 'text-text-primary' : 'text-text-secondary'}>{o.text}</span>
@@ -117,7 +127,7 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
             </Button>
           )}
           <Button tier="plain" disabled={busy} onClick={() => act('Marked met on the page', [{ op: 'update_node', node: node.id, status: 'met' }])}>
-            Met
+            Done
           </Button>
           <Button tier="plain" disabled={busy} onClick={() => act('Dropped on the page', [{ op: 'update_node', node: node.id, status: 'dropped' }])}>
             Drop
@@ -174,7 +184,7 @@ function Chat({ id, turns, enabled, onChanged }: { id: string; turns: GoalChatTu
     <Panel>
       <PanelHeader title="Talk to this goal" />
       <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-2">
-        {all.length === 0 && <p className="m-0 text-xs text-text-secondary">Tell it what changed: a level you moved, a thesis, a decision, a step done. Claude answers and revises the tree in the same turn.</p>}
+        {all.length === 0 && <p className="m-0 text-xs text-text-secondary">Tell it what changed: a level you moved, a thesis, a decision, a step done. Claude answers and changes the steps in the same turn.</p>}
         <div className="flex flex-col gap-2 max-h-[28rem] overflow-y-auto">
           {all.slice(-30).map((t, i) =>
             t.role === 'user' ? (
@@ -307,111 +317,82 @@ export function Goals() {
 
   const goal = data && data.goal.goal.id === current ? data.goal : null
   return (
-    <PageContainer title="Goals" className="py-3 flex flex-col gap-[var(--gutter)]">
-      <Panel>
-        <PanelHeader title="Your goals">
-          <Button tier="plain" onClick={() => setAdding((a) => !a)}>
-            {adding ? 'Cancel' : 'New goal'}
-          </Button>
-        </PanelHeader>
-        <PanelBody>
-          {adding && (
-            <NewGoal
-              onCreated={(gid) => {
-                setAdding(false)
-                void loadList()
-                navigate(`${GOALS}/${gid}`)
-              }}
-            />
-          )}
-          {list === null ? (
-            error ? <ErrorBlock message={error} onRetry={loadList} /> : <SkeletonRows rows={2} />
-          ) : list.length === 0 ? (
-            <EmptyBlock label="No goals yet." />
-          ) : (
-            <div className="flex flex-wrap gap-2 p-[var(--panel-pad)]">
-              {list.map((g) => (
-                <Link key={g.id} to={`${GOALS}/${g.id}`} className={`tap border rounded-control px-3 py-1 text-xs ${g.id === current ? 'border-text-primary text-text-primary' : 'border-border text-text-secondary hover:text-text-primary'}`}>
-                  {g.title}
-                  {g.status !== 'active' ? ` (${g.status})` : ''}
-                </Link>
-              ))}
-            </div>
-          )}
-        </PanelBody>
-      </Panel>
-
-      {current && !goal && (error ? <ErrorBlock message={error} onRetry={load} /> : <SkeletonRows rows={6} />)}
-
-      {goal && data && (
-        <>
+    <PageContainer title="Goals" quiet>
+      <div className={goal ? 'cols cols--wide' : undefined}>
+        <div>
           <Panel>
-            <PanelHeader title={goal.goal.title}>
-              {goal.due.length > 0 && <Tag tone="amber">{goal.due.length} due for review</Tag>}
-              {goal.goal.status !== 'active' && <Tag tone="gray">{goal.goal.status}</Tag>}
+            <PanelHeader title={goal?.goal.title ?? 'Goals'}>
+              {goal && goal.due.length > 0 && <Tag tone="amber">{goal.due.length} to review</Tag>}
+              {goal && goal.goal.status !== 'active' && <Tag tone="gray">{STATUS_TEXT[goal.goal.status] ?? goal.goal.status}</Tag>}
+              <Button tier="plain" onClick={() => setAdding((a) => !a)}>
+                {adding ? 'Cancel' : 'New goal'}
+              </Button>
             </PanelHeader>
             <PanelBody>
-              <div className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
-                {goal.goal.statement && <p className="m-0 text-text-primary">{goal.goal.statement}</p>}
-                <p className="m-0 text-xs text-text-secondary">
-                  {goal.nodes.length} nodes · {goal.nodes.reduce((s, n) => s + n.checks.length, 0)} live checks · revision {goal.goal.headRev}, {ago(goal.goal.updatedAt)}
-                </p>
-                {error && <ErrorBlock message={error} />}
-              </div>
-            </PanelBody>
-          </Panel>
-
-          <div className="grid gap-[var(--gutter)] lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
-            <div className="flex flex-col gap-[var(--gutter)]">
-              {(['long', 'mid', 'short'] as const).map((h) => {
-                const nodes = ordered(goal.nodes, h)
-                return (
-                  <Panel key={h}>
-                    <PanelHeader title={HORIZON_TITLE[h]} />
-                    <PanelBody>
-                      {nodes.length ? (
-                        <ul className="m-0 list-none px-[var(--panel-pad)] pb-1">
+              {adding && (
+                <NewGoal
+                  onCreated={(gid) => {
+                    setAdding(false)
+                    void loadList()
+                    navigate(`${GOALS}/${gid}`)
+                  }}
+                />
+              )}
+              {list && list.length > 1 && (
+                <div className="px-[var(--panel-pad)] pt-3">
+                  <Segmented className="seg--wrap" label="Goal" value={current ?? ''} onChange={(gid) => navigate(`${GOALS}/${gid}`)} options={list.map((g) => ({ value: g.id, label: g.title }))} />
+                </div>
+              )}
+              {list === null ? (
+                error ? <ErrorBlock message={error} onRetry={loadList} /> : <SkeletonRows rows={2} />
+              ) : list.length === 0 && !current ? (
+                <EmptyBlock label="No goals yet. Write one and it’s broken down into steps with live checks." />
+              ) : !goal ? (
+                error ? <ErrorBlock message={error} onRetry={load} /> : <SkeletonRows rows={6} />
+              ) : (
+                <>
+                  {goal.goal.statement && <p className="m-0 p-[var(--panel-pad)] pb-0 text-base text-text-primary">{goal.goal.statement}</p>}
+                  {error && <ErrorBlock message={error} />}
+                  {(['long', 'mid', 'short'] as const).map((h) => {
+                    const nodes = ordered(goal.nodes, h)
+                    return nodes.length ? (
+                      <section key={h} aria-label={HORIZON_TITLE[h]} className="goal-part">
+                        <h3>{HORIZON_TITLE[h]}</h3>
+                        <ul>
                           {nodes.map((n) => (
                             <NodeCard key={n.id} node={n} goal={goal} depth={depthOf(goal.nodes, n, h)} busy={busy} act={act} />
                           ))}
                         </ul>
-                      ) : (
-                        <EmptyBlock label="Nothing on this horizon yet." />
-                      )}
-                    </PanelBody>
-                  </Panel>
-                )
-              })}
-            </div>
-            <div className="flex flex-col gap-[var(--gutter)]">
-              <Chat id={goal.goal.id} turns={data.chat} enabled={data.chatEnabled} onChanged={load} />
-              <Panel>
-                <PanelHeader title="Revisions" />
-                <PanelBody>
-                  <ol className="m-0 list-none p-[var(--panel-pad)] flex flex-col gap-2 text-xs">
-                    {goal.revisions.slice(0, 25).map((r) => (
-                      <li key={r.rev}>
-                        <span className="text-text-primary tabular-nums">
-                          {r.rev} · {r.author === 'operator' ? 'you' : r.author === 'agent' ? 'Claude' : 'system'} · {ago(r.at)}
-                        </span>
-                        <span className="text-text-secondary"> · {r.reason}</span>
-                        {r.changes.length > 0 && (
-                          <ul className="m-0 mt-1 pl-4 text-text-secondary">
-                            {r.changes.slice(0, 8).map((c, i) => (
-                              <li key={i}>{c}</li>
-                            ))}
-                            {r.changes.length > 8 && <li>and {r.changes.length - 8} more</li>}
-                          </ul>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                </PanelBody>
-              </Panel>
-            </div>
+                      </section>
+                    ) : null
+                  })}
+                </>
+              )}
+            </PanelBody>
+          </Panel>
+        </div>
+        {goal && data && (
+          <div>
+            <Chat id={goal.goal.id} turns={data.chat} enabled={data.chatEnabled} onChanged={load} />
+            <Panel>
+              <PanelHeader title="What changed" />
+              <PanelBody>
+                <ol className="rows">
+                  {goal.revisions.slice(0, 25).map((r) => (
+                    <li key={r.rev}>
+                      <small>
+                        {r.author === 'operator' ? 'You' : r.author === 'agent' ? 'Claude' : 'The desk'}, {ago(r.at)}
+                      </small>
+                      <span>{r.reason}</span>
+                      {r.changes.length > 0 && <p>{r.changes.slice(0, 8).join('. ')}{r.changes.length > 8 ? `, and ${r.changes.length - 8} more` : ''}</p>}
+                    </li>
+                  ))}
+                </ol>
+              </PanelBody>
+            </Panel>
           </div>
-        </>
-      )}
+        )}
+      </div>
     </PageContainer>
   )
 }

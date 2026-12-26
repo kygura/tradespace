@@ -78,13 +78,13 @@ describe('warnings and rows', () => {
 
   test('observed value and age', () => {
     expect(observedText({ lastValue: null, checkedAt: null }, NOW)).toBe('not checked yet')
-    expect(observedText({ lastValue: 1972.5, checkedAt: '2026-11-29T11:55:00Z' }, NOW)).toBe('observed 1,972.5 · 5 min ago')
-    expect(observedText({ lastValue: null, checkedAt: '2026-11-29T11:55:00Z' }, NOW)).toBe('observed no reading · 5 min ago')
-    expect(observedText({ lastValue: 'positive', checkedAt: null }, NOW)).toBe('observed positive')
+    expect(observedText({ lastValue: 1972.5, checkedAt: '2026-11-29T11:55:00Z' }, NOW)).toBe('now 1,972.5, 5 min ago')
+    expect(observedText({ lastValue: null, checkedAt: '2026-11-29T11:55:00Z' }, NOW)).toBe('no reading, 5 min ago')
+    expect(observedText({ lastValue: 'positive', checkedAt: null }, NOW)).toBe('now positive')
   })
 
   test('rev line: number, age, author', () => {
-    expect(revLine({ rev: 3, at: '2026-11-29T10:00:00Z', author: 'agent' }, NOW)).toBe('rev 3 · 2 h ago · agent')
+    expect(revLine({ rev: 3, at: '2026-11-29T10:00:00Z', author: 'agent' }, NOW)).toBe('Version 3, 2 h ago, by Claude')
   })
 
   test('open first, then the rest, each newest first', () => {
@@ -109,7 +109,7 @@ describe('evidence', () => {
   const base = { id: 'e1', thesisId: 't1', claimId: null, polarity: 'confirms' as const, at: '2026-11-29T10:00:00Z', runId: null, note: '', dedupeKey: 'k' }
   test('web, tape and record rows', () => {
     const web: LedgerEvidence = { ...base, kind: 'web', source: { url: 'https://example.com/etf', title: 'ETF flows', ts: '2026-11-28T08:00:00Z', observed: false } }
-    expect(evidenceView(web)).toEqual({ title: 'ETF flows', href: 'https://example.com/etf', meta: 'page dated 2026-11-28' })
+    expect(evidenceView(web)).toEqual({ title: 'ETF flows', href: 'https://example.com/etf', meta: 'page dated Nov 28' })
     const bad: LedgerEvidence = { ...base, kind: 'web', source: { url: 'javascript:alert(1)', title: '', ts: null, observed: false } }
     expect(evidenceView(bad)).toEqual({ title: 'javascript:alert(1)', href: null, meta: 'web' })
     const tape: LedgerEvidence = { ...base, kind: 'tape', source: { value: 1972.5, source: { label: 'Hyperliquid mark' }, ts: '2026-11-29T10:00:00Z' } }

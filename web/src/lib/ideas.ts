@@ -1,5 +1,5 @@
 // Today's ideas and the accounts plan, as the old desk page worked them out. Pure.
-import type { Account, AcctId, Decision, FeedRegime, Idea, IdeaNarrativeTag, IdeaNarratives, LadderPlan, Preview, Run } from './types'
+import type { Account, AcctId, Decision, Idea, IdeaNarrativeTag, IdeaNarratives, LadderPlan, Preview, Run } from './types'
 
 export interface IdeaRow {
   key: string
@@ -56,10 +56,6 @@ export function narrativeLine(t: IdeaNarrativeTag): string {
 
 export const REGIME_LABEL: Record<string, string> = { range: 'Range', trend_up: 'Uptrend', trend_down: 'Downtrend', stress: 'Breaking to a new extreme', rebuilding: 'Rebuilding after an extreme', unclear: 'No clear structure' }
 
-export function regimeTitle(r: Pick<FeedRegime, 'label' | 'zone'>): string {
-  return (REGIME_LABEL[r.label] ?? r.label) + (r.label === 'range' && r.zone ? `, ${r.zone} part` : '')
-}
-
 // The plan from the accounts doc (14 Nov): each stage adds one account, paid from payouts.
 export const PLAN: { buy: string; fee: number; funded: number; net: number; has: (a: Record<AcctId, Account>) => boolean }[] = [
   { buy: 'Breakout Pro $10K + Propr $10K', fee: 110, funded: 20, net: 256, has: (a) => a.breakout.size >= 10000 },
@@ -78,15 +74,4 @@ export function planStage(a: Record<AcctId, Account>): number {
 /** P&L so far against a stop, in % of the account, from the room the server reports: room = stop + P&L − open risk. */
 export function pnlFromRoom(roomPct: number, stopPct: number, openRiskPct: number): number {
   return Math.round((roomPct - stopPct + openRiskPct) * 100) / 100
-}
-
-/** A P&L as a share of its stop for a bipolar meter: −1 at the stop, +1 at the same distance in profit. */
-export function stopLean(pnlPct: number, stopPct: number): number {
-  if (!(stopPct > 0) || !Number.isFinite(pnlPct)) return 0
-  return Math.max(-1, Math.min(1, pnlPct / stopPct))
-}
-
-/** The scan's one-line volatility read for a coin; null when the newest run has none. */
-export function volatilityLine(runs: readonly Run[], coin: string): string | null {
-  return runs[0]?.report?.dayVol?.[coin] ?? null
 }

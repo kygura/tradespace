@@ -39,10 +39,3 @@ export function signalRows(v: Pick<RadarSignalsView, 'items' | 'folded'> | null 
   open.sort((a, b) => RANK[b.r.severity] - RANK[a.r.severity] || a.i - b.i)
   return [...open.map((o) => o.r), ...reviewed]
 }
-
-/** `5 listed · 3 weaker over cap (ETH, SOL, DOGE)`; null without a fold or with nothing unreviewed. */
-export function foldLine(v: Pick<RadarSignalsView, 'folded'> | null | undefined): string | null {
-  const f = v?.folded
-  if (!f || f.own.length + f.rows.length + f.overCap === 0) return null
-  return f.overCap ? `${f.header} (${f.over.map((r) => r.coin).join(', ')})` : f.header
-}

@@ -61,6 +61,11 @@ const STANCES: readonly SegmentOption<ThesisStance>[] = [
 
 const STATUS_TONE: Record<LedgerThesisStatus, Tone> = { open: 'gray', invalidated: 'red', closed: 'gray' }
 
+const STANCE_TONE: Record<ThesisStance, Tone> = { long: 'green', neutral: 'gray', short: 'red' }
+
+/** Where a claim or a “wrong if” stands, in plain words. */
+const CLAIM_TEXT: Record<LedgerClaim['status'], string> = { unknown: 'Not checked', supported: 'Holds', contradicted: 'Doesn’t hold', clear: 'Not reached', triggered: 'Reached' }
+
 const WARN_TITLE = 'A claim is contradicted or a “wrong if” has triggered'
 
 function Warn() {
@@ -88,16 +93,18 @@ export function Theses() {
 
   const selected: ThesisSubject | null = (kind === 'asset' || kind === 'theme') && key ? { kind, key } : null
   const showDetail = selected != null || composing
+  // With none picked the newest one is open. On a phone the list has the screen until one is.
+  const newest = showDetail ? null : (orderItems(list.data ?? [])[0]?.thesis.subject ?? null)
 
   return (
-    <PageContainer title={selected ? `${subjectLabel(selected)} thesis` : 'Theses'} className="py-3 flex flex-col gap-[var(--gutter)]">
-      <div className="grid gap-[var(--gutter)] md:grid-cols-[minmax(260px,360px)_minmax(0,1fr)] md:items-start">
+    <PageContainer title={selected ? `${subjectLabel(selected)} thesis` : 'Theses'} quiet>
+      <div className={`grid gap-[var(--gutter)] md:items-start ${showDetail || newest ? 'md:grid-cols-[minmax(240px,300px)_minmax(0,1fr)]' : ''}`}>
         <div className={showDetail ? 'hidden md:block' : ''}>
           <ThesisList
             list={list}
             filter={filter}
             onFilter={setFilter}
-            selected={selected}
+            selected={selected ?? newest}
             onNew={() => {
               setComposing(true)
               if (selected) navigate(THESES)
@@ -127,13 +134,9 @@ export function Theses() {
             )}
           </div>
         )}
-        {!showDetail && !list.loading && (
-          <div className="hidden md:block">
-            <Panel>
-              <PanelBody>
-                <EmptyBlock label="Pick a thesis to read it." />
-              </PanelBody>
-            </Panel>
+        {newest && (
+          <div className="hidden md:block min-w-0">
+            <ThesisDetail key={`${newest.kind}/${newest.key}`} subject={newest} onChanged={list.refetch} />
           </div>
         )}
       </div>
@@ -188,13 +191,13 @@ function ListRow({ x, now, active }: { x: ThesisListItem; now: number; active: b
       <Link
         to={subjectPath(thesis.subject)}
         aria-current={active ? 'page' : undefined}
-        className={`flex flex-col gap-1 px-[var(--panel-pad)] py-3 no-underline text-inherit hover:bg-hover ${active ? 'bg-selected' : ''}`}
+        className={`flex flex-col gap-1 px-[var(--panel-pad)] py-3 no-underline text-inherit hover:bg-hover ${active ? 'md:bg-selected' : ''}`}
       >
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-base font-medium text-text-primary break-all">{subjectLabel(thesis.subject)}</span>
           {thesis.subject.kind === 'theme' && <span className="text-xs text-text-secondary">theme</span>}
-          <Tag tone="gray">{STANCE_TEXT[thesis.stance]}</Tag>
-          <Tag tone={STATUS_TONE[thesis.status]}>{STATUS_TEXT[thesis.status]}</Tag>
+          <Tag tone={STANCE_TONE[thesis.stance]}>{STANCE_TEXT[thesis.stance]}</Tag>
+          {thesis.status !== 'open' && <Tag tone={STATUS_TONE[thesis.status]}>{STATUS_TEXT[thesis.status]}</Tag>}
           {hasWarning(claims) && <Warn />}
         </span>
         <span className="text-xs text-text-secondary tabular">{revLine(head, now)}</span>
@@ -235,78 +238,73 @@ function ThesisDetail({ subject, onChanged }: { subject: ThesisSubject; onChange
   const open = thesis.status === 'open'
 
   return (
-    <>
-      {d.error && <ErrorBlock since={d.readAt} message={d.error} onRetry={d.refetch} />}
-      <Panel>
-        <PanelHeader title={subjectLabel(thesis.subject)}>
-          <Tag tone="gray">{STANCE_TEXT[thesis.stance]}</Tag>
-          <Tag tone={STATUS_TONE[thesis.status]}>{STATUS_TEXT[thesis.status]}</Tag>
-        </PanelHeader>
-        <PanelBody>
-          {thesis.status === 'invalidated' && (
-            <div role="status" className="px-[var(--panel-pad)] py-3 bg-red-bg text-red-text text-sm flex flex-col gap-1">
-              <strong className="font-medium">Invalidated: the thesis was wrong by its own test.</strong>
-              {broken.length === 0 && <span>No claim shows as triggered now; see the revision history.</span>}
-              {broken.map((c) => (
-                <span key={c.id}>
-                  {c.text} <span className="tabular">({checkText(c.check)}; {observedText(c, now)})</span>
-                </span>
-              ))}
-            </div>
-          )}
-          {thesis.status === 'closed' && <p className="m-0 px-[var(--panel-pad)] py-3 bg-elevated text-sm text-text-secondary">Closed. Saving a new revision opens a new thesis.</p>}
-          <div className="px-[var(--panel-pad)] py-3 flex flex-col gap-3">
-            <span className="text-xs text-text-secondary tabular">{revLine(head, now)}</span>
-            <p className="m-0 text-sm text-text-primary max-w-[100ch] whitespace-pre-line">{head.summary}</p>
-            {head.reason && (
-              <div className="flex flex-col gap-1">
-                <span className="label">What changed</span>
-                <p className="m-0 text-sm text-text-secondary max-w-[100ch] whitespace-pre-line">{head.reason}</p>
+    <div className="cols">
+      <div>
+        {d.error && <ErrorBlock since={d.readAt} message={d.error} onRetry={d.refetch} />}
+        <Panel>
+          <PanelHeader title={subjectLabel(thesis.subject)}>
+            <Tag tone={STANCE_TONE[thesis.stance]}>{STANCE_TEXT[thesis.stance]}</Tag>
+            <Tag tone={STATUS_TONE[thesis.status]}>{STATUS_TEXT[thesis.status]}</Tag>
+          </PanelHeader>
+          <PanelBody>
+            {thesis.status === 'invalidated' && (
+              <div role="status" className="px-[var(--panel-pad)] py-3 bg-red-bg text-red-text text-sm flex flex-col gap-1">
+                <strong className="font-medium">Invalidated: the thesis was wrong by its own test.</strong>
+                {broken.length === 0 && <span>No claim shows as triggered now; the earlier versions say why.</span>}
+                {broken.map((c) => (
+                  <span key={c.id}>
+                    {c.text} <span className="tabular">({checkText(c.check)}, {observedText(c, now)})</span>
+                  </span>
+                ))}
               </div>
             )}
-          </div>
-        </PanelBody>
-      </Panel>
-
-      <Panel>
-        <PanelHeader title="Claims" />
-        <PanelBody>
-          <ClaimGroup title="Claims" rows={groups.claims} empty="No claims yet." now={now} />
-          <ClaimGroup title="Wrong if" rows={groups.wrongIf} empty="No “wrong if” yet." now={now} tint />
-        </PanelBody>
-      </Panel>
-
-      <Panel>
-        <PanelHeader title="Evidence" />
-        <PanelBody>
-          {m.evidence.length === 0 ? <EmptyBlock label="No evidence filed yet." /> : <EvidenceList rows={m.evidence} claims={live} now={now} />}
-        </PanelBody>
-      </Panel>
-
-      <FoldPanel title={`Revision history (${m.revisions.length})`}>
-        <ul className="m-0 p-0 list-none">
-          {m.revisions.map((r) => (
-            <li key={r.rev} className="border-t border-border-subtle px-[var(--panel-pad)] py-3 flex flex-col gap-1">
-              <span className="text-xs text-text-secondary tabular">
-                {revLine(r, now)} · {STANCE_TEXT[r.stance]}
-              </span>
-              {r.reason && <span className="text-sm text-text-primary">{r.reason}</span>}
-              <span className="text-sm text-text-secondary whitespace-pre-line">{r.summary}</span>
-            </li>
-          ))}
-        </ul>
-      </FoldPanel>
-
-      <RevisePanel subject={thesis.subject} memory={m} onSaved={reload} />
-      {open && <ClosePanel id={thesis.id} onClosed={reload} />}
-    </>
+            {thesis.status === 'closed' && <p className="m-0 px-[var(--panel-pad)] py-3 bg-elevated text-sm text-text-secondary">Closed. Saving a new version opens a new thesis.</p>}
+            <div className="p-[var(--panel-pad)] flex flex-col gap-3">
+              <p className="m-0 text-base text-text-primary max-w-[90ch] whitespace-pre-line">{head.summary}</p>
+              {head.reason && (
+                <p className="m-0 text-sm text-text-secondary max-w-[90ch] whitespace-pre-line">
+                  <span className="font-medium text-text-primary">What changed: </span>
+                  {head.reason}
+                </p>
+              )}
+              <small className="text-xs text-text-secondary tabular">{revLine(head, now)}</small>
+            </div>
+            <ClaimGroup title="Claims" rows={groups.claims} empty="No claims yet." now={now} />
+            <ClaimGroup title="Wrong if" rows={groups.wrongIf} empty="No “wrong if” yet." now={now} />
+          </PanelBody>
+        </Panel>
+        <Panel>
+          <PanelHeader title="Evidence" />
+          <PanelBody>
+            {m.evidence.length === 0 ? <EmptyBlock label="No evidence filed yet." /> : <EvidenceList rows={m.evidence} claims={live} now={now} />}
+          </PanelBody>
+        </Panel>
+      </div>
+      <div>
+        <RevisePanel subject={thesis.subject} memory={m} onSaved={reload} />
+        <FoldPanel title={`Earlier versions (${m.revisions.length})`}>
+          <ul className="rows">
+            {m.revisions.map((r) => (
+              <li key={r.rev}>
+                <small>
+                  {revLine(r, now)}, {STANCE_TEXT[r.stance].toLowerCase()}
+                </small>
+                {r.reason && <span>{r.reason}</span>}
+                <p className="whitespace-pre-line">{r.summary}</p>
+              </li>
+            ))}
+          </ul>
+        </FoldPanel>
+        {open && <ClosePanel id={thesis.id} onClosed={reload} />}
+      </div>
+    </div>
   )
 }
 
-function ClaimGroup({ title, rows, empty, now, tint }: { title: string; rows: LedgerClaim[]; empty: string; now: number; tint?: boolean }) {
+function ClaimGroup({ title, rows, empty, now }: { title: string; rows: LedgerClaim[]; empty: string; now: number }) {
   return (
-    <section className={tint ? 'border-t border-border' : ''} aria-label={title}>
-      {tint && <h3 className="label m-0 px-[var(--panel-pad)] pt-3 pb-1">Wrong if</h3>}
+    <section className="border-t border-border" aria-label={title}>
+      <h3 className="label m-0 px-[var(--panel-pad)] pt-3 pb-1">{title}</h3>
       {rows.length === 0 ? (
         <p className="m-0 px-[var(--panel-pad)] pb-3 text-sm text-text-secondary">{empty}</p>
       ) : (
@@ -317,8 +315,9 @@ function ClaimGroup({ title, rows, empty, now, tint }: { title: string; rows: Le
                 <ClaimStatus c={c} />
                 <span className="text-sm text-text-primary min-w-0 break-words">{c.text}</span>
               </span>
-              <span className="text-xs text-text-secondary">{checkText(c.check)}</span>
-              <span className="text-xs text-text-secondary tabular">{observedText(c, now)}</span>
+              <span className="text-xs text-text-secondary tabular">
+                {checkText(c.check)}, {observedText(c, now)}
+              </span>
             </li>
           ))}
         </ul>
@@ -329,7 +328,7 @@ function ClaimGroup({ title, rows, empty, now, tint }: { title: string; rows: Le
 
 function ClaimStatus({ c }: { c: LedgerClaim }) {
   const tone: Tone = isBroken(c) ? 'red' : c.status === 'supported' || c.status === 'clear' ? 'green' : 'gray'
-  return <Tag tone={tone}>{c.status}</Tag>
+  return <Tag tone={tone}>{CLAIM_TEXT[c.status]}</Tag>
 }
 
 function EvidenceList({ rows, claims, now }: { rows: ThesisMemory['evidence']; claims: LedgerClaim[]; now: number }) {
@@ -351,8 +350,8 @@ function EvidenceList({ rows, claims, now }: { rows: ThesisMemory['evidence']; c
               )}
             </span>
             <span className="text-xs text-text-secondary tabular">
-              {POLARITY_TEXT[e.polarity]} · {v.meta} · {ago(e.at, now)}
-              {about ? ` · on “${about}”` : ''}
+              {POLARITY_TEXT[e.polarity]}, {v.meta}, {ago(e.at, now)}
+              {about ? `, on “${about}”` : ''}
             </span>
             {e.note && <span className="text-sm text-text-secondary">{e.note}</span>}
           </li>
@@ -368,7 +367,7 @@ function RevisePanel({ subject, memory, onSaved }: { subject: ThesisSubject; mem
   const revising = memory?.thesis.status === 'open'
   return (
     <Panel>
-      <PanelHeader title={revising ? 'Revise' : memory ? 'Write a new thesis' : `Write a thesis for ${subject.key}`} />
+      <PanelHeader title={revising ? 'Change it' : memory ? 'Write a new thesis' : `Write a thesis for ${subject.key}`} />
       <PanelBody>
         <ReviseFormView
           key={memory ? `${memory.thesis.id}:${memory.thesis.headRev}` : 'new'}
@@ -448,7 +447,7 @@ function ReviseFormView({ subject, base, onSaved }: { subject: ThesisSubject; ba
     setError(null)
     try {
       const r = await thesisApi.revise(subject, built.body)
-      setDone(r.created ? 'Thesis opened at rev 1.' : `Saved as rev ${r.revision.rev}.`)
+      setDone(r.created ? 'Thesis opened.' : `Saved as version ${r.revision.rev}.`)
       onSaved()
     } catch (e) {
       setError(thesisErrorText(e))
@@ -557,7 +556,7 @@ function ReviseFormView({ subject, base, onSaved }: { subject: ThesisSubject; ba
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Button tier="primary" type="submit" disabled={busy || !built.ok}>
-          {base ? 'Save revision' : 'Save thesis'}
+          {base ? 'Save the change' : 'Save thesis'}
         </Button>
         {!built.ok && <span className="text-xs text-text-secondary">{built.problem}</span>}
       </div>
@@ -583,7 +582,7 @@ function ClosePanel({ id, onClosed }: { id: string; onClosed: () => void }) {
     }
   }
   return (
-    <Panel>
+    <FoldPanel title="Close this thesis">
       <PanelBody>
         <div className="p-[var(--panel-pad)] flex flex-col gap-2">
           {!armed ? (
@@ -620,7 +619,6 @@ function ClosePanel({ id, onClosed }: { id: string; onClosed: () => void }) {
           )}
         </div>
       </PanelBody>
-    </Panel>
+    </FoldPanel>
   )
 }
-

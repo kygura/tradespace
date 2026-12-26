@@ -10,9 +10,3 @@ export function acctName(r: Pick<Row, 'account' | 'propr_account'>, state: Pick<
   const many = (state.propr.accounts?.length ?? 0) > 1
   return r.account === 'propr' && many && r.propr_account ? `Propr ${shortPropr(r.propr_account)}` : FIRM[r.account]
 }
-
-/** What the Propr accounts started with in all: every live one, or the firm card's size before any was read. */
-export function proprSize(state: Pick<DeskState, 'propr' | 'stats'>): number {
-  const sizes = (state.propr.accounts ?? []).flatMap((a) => (a.live ? [a.live.startingBalance] : []))
-  return sizes.length ? sizes.reduce((t, x) => t + x, 0) : state.stats.propr.size
-}

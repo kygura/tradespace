@@ -33,11 +33,14 @@ export function Agents() {
   // Read again after a press, so what was done is in the list.
   const [round, setRound] = useState(0)
 
+  // Nobody connected and nothing waiting: only the steps matter, so the empty lists stay away.
+  const idle = data?.keys.length === 0 && !data.routine && !proposals.error && !proposals.data?.items.length
+
   return (
     <PageContainer title="Agents" quiet>
       <div className="agents">
         <div>
-          <Approvals data={proposals.data} error={proposals.error} onChange={proposals.refetch} />
+          {!idle && <Approvals data={proposals.data} error={proposals.error} onChange={proposals.refetch} />}
           <Connected
             data={data}
             error={error}
@@ -48,7 +51,7 @@ export function Agents() {
               setRound((n) => n + 1)
             }}
           />
-          <Activity round={round} keys={data?.keys ?? []} />
+          {!idle && <Activity round={round} keys={data?.keys ?? []} />}
         </div>
         <div>
           <Connect accounts={accounts} accountsError={accountsError} onMade={load} />

@@ -2,7 +2,7 @@
 // ticket and the bottom line can't show different prices. The coins on screen stream (activeAssetCtx) and everything else
 // comes from the markets table. Figures change on a shared beat, never per message. When the stream has said nothing for
 // ten seconds the table is read more often instead, and `slow` says so.
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { PRICE_CADENCE_MS } from './ease'
 import { errText } from './errors'
 import { hlMarkets, marketOf, type Market, type RawCtx } from './hl'
@@ -168,10 +168,4 @@ export function useMarkets(watch: readonly string[] = []): Markets {
 export function useMarketsOf(names: readonly string[]): Markets {
   const all = useMarkets()
   return useMarkets(names.flatMap((n) => findMarket(all.data, n)?.coin ?? []))
-}
-
-/** One coin's row; it draws again only when that row changes. */
-export function useMarket(coin: string): Market | null {
-  const read = useCallback(() => live.get().rows?.find((m) => m.coin === coin) ?? null, [coin])
-  return useSyncExternalStore(live.listen, read)
 }

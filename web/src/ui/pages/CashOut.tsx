@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Tag, Button, DataTable, EmptyBlock, ErrorBlock, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
+import { Tag, Button, DataTable, ErrorBlock, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
 import { GapChart } from '../components/charts/GapChart'
 import { SaveButton } from './SaveButton'
 import { errText } from '../../lib/api'
 import { reasonText } from '../../lib/errors'
-import { fmt, pct, px, signClass, usd, usdCompact, usdSigned } from '../../lib/num'
+import { dayText, fmt, pct, px, signClass, usd, usdCompact, usdSigned } from '../../lib/num'
 import { cashedPct, EXAMPLE, runLiquidity, toInput, type CashOutForm, type LiquidityResult, type LiquidityRun } from '../../lib/liquidity'
 
 // Cash out: one long perp trade at several sizes and leverages (src/branches/liquidity.ts). Per run the paper gain, the
@@ -36,7 +36,7 @@ const COLUMNS: Column<LiquidityRun>[] = [
     render: (r) => (r.real ? cashed(r.real.pnlUsd, r.ghost) : '—'),
   },
   { key: 'kept', label: 'Kept', priority: 3, align: 'right', render: (r) => plain(cashedPct(r)) },
-  { key: 'dd', label: 'Max DD', priority: 3, align: 'right', render: (r) => down(r.drawdown?.pct) },
+  { key: 'dd', label: 'Deepest drop', priority: 3, align: 'right', render: (r) => down(r.drawdown?.pct) },
   { key: 'in', label: 'Days in', priority: 3, align: 'right', render: (r) => days(r.real?.entry?.days) },
   { key: 'out', label: 'Days out', priority: 3, align: 'right', render: (r) => days(r.real?.exit?.days) },
   { key: 'oi', label: 'Of open interest', priority: 3, align: 'right', render: (r) => plain(r.size?.oiPct) },
@@ -44,12 +44,12 @@ const COLUMNS: Column<LiquidityRun>[] = [
 
 type Level = LiquidityResult['levels'][number]['runs'][number]
 const LEVEL_COLUMNS: Column<Level>[] = [
-  { key: 'lev', label: 'Lev', priority: 1, render: (r) => `${r.leverage}x` },
+  { key: 'lev', label: 'Leverage', priority: 1, render: (r) => `${r.leverage}x` },
   { key: 'venue', label: 'Venue', priority: 3, render: (r) => r.venue ?? 'none' },
   { key: 'paper', label: 'On paper', priority: 3, align: 'right', render: (r) => (r.paperUsd === undefined ? '—' : signed(r.paperUsd)) },
   { key: 'real', label: 'Cashed out', priority: 1, align: 'right', render: (r) => (r.realUsd === undefined ? '—' : cashed(r.realUsd, r.ghost)) },
-  { key: 'dd', label: 'Max DD', priority: 1, align: 'right', render: (r) => down(r.drawdown?.pct) },
-  { key: 'liq', label: 'Closed by a fall of', priority: 3, align: 'right', render: (r) => (r.liquidationDropPct === undefined ? '—' : r.liquidationDropPct >= 100 ? 'never' : `${plain(r.liquidationDropPct)}${r.liquidatedOn ? `, on ${r.liquidatedOn}` : ''}`) },
+  { key: 'dd', label: 'Deepest drop', priority: 1, align: 'right', render: (r) => down(r.drawdown?.pct) },
+  { key: 'liq', label: 'Closed by a fall of', priority: 3, align: 'right', render: (r) => (r.liquidationDropPct === undefined ? '—' : r.liquidationDropPct >= 100 ? 'never' : `${plain(r.liquidationDropPct)}${r.liquidatedOn ? `, on ${dayText(r.liquidatedOn)}` : ''}`) },
   { key: 'ok', label: 'Survives', priority: 1, align: 'right', render: (r) => plain(r.survivalPct) },
 ]
 
@@ -112,7 +112,7 @@ function RunDetail({ run, account }: { run: LiquidityRun; account: number }) {
           <tbody>
             {(
               [
-                ['Dates', real.entry && `${real.entry.from.slice(2)} → ${real.entry.to.slice(5)}`, real.exit && `${real.exit.from.slice(2)} → ${real.exit.to.slice(5)}`],
+                ['Dates', real.entry && `${dayText(real.entry.from)} to ${dayText(real.entry.to)}`, real.exit && `${dayText(real.exit.from)} to ${dayText(real.exit.to)}`],
                 ['Days', days(real.entry?.days), days(real.exit?.days)],
                 ['Average price', real.entry && `$${px(real.entry.avgPx)}`, real.exit && `$${px(real.exit.avgPx)}`],
                 ['Slippage', plain(real.entry?.slipPct, 1), plain(real.exit?.slipPct, 1)],
@@ -143,7 +143,7 @@ function RunDetail({ run, account }: { run: LiquidityRun; account: number }) {
             {run.falls!.map((f) => (
               <tr key={f.from} className="border-t border-border">
                 <td className="py-1 text-text-secondary">
-                  {f.from.slice(2)} → {f.to.slice(5)}
+                  {dayText(f.from)} to {dayText(f.to)}
                 </td>
                 <td className="py-1 text-right">{down(f.pricePct)}</td>
                 <td className="py-1 text-right">{signed(-f.lostUsd)}</td>
@@ -170,7 +170,7 @@ function Results({ res }: { res: LiquidityResult }) {
   const levels = res.levels.find((l) => l.positionUsd === run.positionUsd)
   return (
     <Panel>
-      <PanelHeader title={`${res.coin} from ${res.input.startDate} to ${res.input.endDate ?? 'today'}`}>
+      <PanelHeader title={`${res.coin} from ${dayText(res.input.startDate)} to ${res.input.endDate ? dayText(res.input.endDate) : 'today'}`}>
         <Tag tone="gray">Historical simulation</Tag>
       </PanelHeader>
       <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-3">
@@ -196,14 +196,14 @@ function Results({ res }: { res: LiquidityResult }) {
             </div>
             <DataTable columns={LEVEL_COLUMNS} rows={levels.runs} rowKey={(r) => r.name} isSelected={(r) => r.leverage === run.leverage} />
             <div className="text-xs text-text-secondary">
-              Survives: of all the days in this window, the share you could have bought on and held to the end without being liquidated. Max DD is the whole account's.
+              Survives: of all the days in this window, the share you could have bought on and held to the end without being liquidated. Deepest drop is the whole account's.
             </div>
           </div>
         )}
         <ul className="flex flex-col gap-1 text-xs text-text-secondary list-disc pl-4">
           {low && low.date !== res.input.startDate && (
             <li>
-              The lowest close of that month was ${px(low.px)} on {low.date}, not on the start date.
+              The lowest close of that month was ${px(low.px)} on {dayText(low.date)}, not on the start date.
             </li>
           )}
           {res.notes.map((n) => (
@@ -308,7 +308,6 @@ export function CashOut() {
         </Panel>
       )}
       {!busy && res && <Results key={res.computed_at} res={res} />}
-      {!busy && !res && !error && <EmptyBlock label="Nothing run yet. The form holds the VVV trade." />}
     </>
   )
 }
