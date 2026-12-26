@@ -315,11 +315,15 @@ export interface AgentKeyView {
   created_at: string
   revoked_at: string | null
   last_used_at?: string | null
+  /** The one desk account the key acts on; absent: every account. */
+  account?: string
 }
 
 export const agentKeys = {
   list: () => api<{ keys: AgentKeyView[]; scopes: AgentScope[] }>('/api/agent-keys'),
   /** The plain key comes back here once and is never readable again. */
-  create: (b: { name: string; scopes: AgentScope[]; confirm_execute?: boolean }) => api<{ key: string; record: AgentKeyView }>('/api/agent-keys', { body: b }),
+  create: (b: { name: string; scopes: AgentScope[]; account?: string; confirm_execute?: boolean }) => api<{ key: string; record: AgentKeyView }>('/api/agent-keys', { body: b }),
+  /** Ties a key that has no account to one, for good. */
+  setAccount: (id: string, account: string) => api<{ keys: AgentKeyView[] }>(`/api/agent-keys/${encodeURIComponent(id)}/account`, { body: { account } }),
   revoke: (id: string) => api<{ keys: AgentKeyView[] }>(`/api/agent-keys/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: {} }),
 }

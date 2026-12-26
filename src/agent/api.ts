@@ -16,6 +16,7 @@ import type { Candles } from "../verdicts/read.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { handleMcp } from "./mcp.ts";
 import { once, overRate } from "./limits.ts";
+import { reach, type Reached } from "./reach.ts";
 import { ROUTINE_KEY_ID } from "./setup-tools.ts";
 import { TOOLS, toolByName, type Tool } from "./tools.ts";
 
@@ -230,7 +231,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       let status = 200;
       let out: unknown;
       try {
-        out = await tool.run(input, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades, stale: deps.stale, sectors: deps.sectors });
+        out = await tool.run(input, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system", ...(key?.account ? { account: key.account } : {}) }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades, stale: deps.stale, sectors: deps.sectors });
         const st = (out as { status?: unknown } | null)?.status;
         if (st === "refused") status = 422;
         else if (tool.statusOf) status = tool.statusOf(out);
@@ -257,7 +258,16 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     } else if (over) {
       status = 429;
       out = over;
-    } else ({ status, out } = await once(kv, key ?? { id: "system" }, tool, args, run));
+    } else {
+      const to: Reached & { status?: number } = key ? await reach(kv, key, tool, args).catch((e) => ({ error: e instanceof Error ? e.message : String(e), status: e instanceof InputError ? 400 : 502 })) : { args };
+      if ("error" in to) {
+        status = to.status ?? 403;
+        out = { error: to.error };
+      } else {
+        args = to.args;
+        ({ status, out } = await once(kv, key ?? { id: "system" }, tool, args, run));
+      }
+    }
     await audit(kv, { at: new Date(deps.now?.() ?? Date.now()).toISOString(), key_id: key?.id ?? null, key_name: key?.name ?? null, via, tool: tool.name, args, ok: status < 400, status, result: out, ms: Date.now() - t0 });
     return { ok: status < 400, status, body: out };
   }
@@ -304,7 +314,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     // Closing a thesis is the operator's alone: the desk's session (POST /api/thesis/:id/close), never a key.
     if (/^\/api\/v1\/thesis\/[^/]+\/close\/?$/.test(path)) return json({ error: "Closing a thesis is operator-only: close it on the desk (POST /api/thesis/:id/close with the desk's session).", code: "operator_only" }, 403);
     if (req.method === "GET" && (path === "/api/v1" || path === "/api/v1/" || path === "/api/v1/tools")) {
-      return json({ key: { id: key.id, name: key.name, scopes: key.scopes }, tools: TOOLS.map((t) => ({ name: t.name, scope: t.scope, allowed: key.scopes.includes(t.scope), description: t.description, input: t.inputSchema })) });
+      return json({ key: { id: key.id, name: key.name, scopes: key.scopes, account: key.account ?? null }, tools: TOOLS.map((t) => ({ name: t.name, scope: t.scope, allowed: key.scopes.includes(t.scope), description: t.description, input: t.inputSchema })) });
     }
     let parsed: { tool: string; args: Record<string, unknown> } | null;
     try {
