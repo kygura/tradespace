@@ -8,6 +8,7 @@ import type { SetupEntry } from '../../../src/desk/setups.ts'
 import type { CasesView, CaseView } from '../../../src/desk/cases.ts'
 import type { ChartLevelsView } from '../../../src/desk/chart-levels.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
+import { plainReasons } from '../../../src/engine/words.ts'
 import { serverText } from './errors'
 import { OLD_STATUS, setupRows, type SetupRow, type SetupState } from './setups'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
@@ -44,15 +45,17 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   if (r.status === 204) return undefined as T
   // The function answers in plain text when it can't start.
   const raw = await r.text().catch(() => '')
-  let body: { error?: string; code?: string } = {}
+  let body: { error?: string; code?: string; reasons?: unknown } = {}
   try {
-    body = raw ? (JSON.parse(raw) as { error?: string; code?: string }) : {}
+    body = raw ? (JSON.parse(raw) as typeof body) : {}
   } catch {
     if (!r.ok && raw.length < 300 && !raw.trimStart().startsWith('<')) body = { error: raw.trim() }
   }
   if (r.status === 401 && path !== '/api/login') onSignedOut?.()
   if (!r.ok) {
-    const own = typeof body.error === 'string' ? body.error : ''
+    // A refused order answers with its reasons instead.
+    const why = Array.isArray(body.reasons) ? plainReasons(body.reasons.filter((x) => typeof x === 'string')).join(' ') : ''
+    const own = typeof body.error === 'string' ? body.error : why
     const text = serverText(own, r.status, isWrite(path, opts))
     // The words that don't fit on a page are still worth having when looking for the cause.
     if (own && own !== text) console.error(`${path} (${r.status}): ${own}`)

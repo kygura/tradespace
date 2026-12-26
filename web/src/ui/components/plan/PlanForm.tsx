@@ -18,7 +18,11 @@ import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asR
 import type { Hands } from '../charts/PlanLines'
 import type { AcctId, DeskState, GateResponse, PlanChecks, PlanMath, Side } from '../../../lib/types'
 import { crossing } from '../../../lib/slippage'
-import { AlsoOn, RightAway, type Other } from './TicketParts'
+import { ordersApi, placedText } from '../../../lib/orders'
+import { useVisiblePoll } from '../../../lib/hooks'
+import { useProposals } from '../../../lib/proposals'
+import { TYPE_INFO, orderBody, sendAccounts, startAlgo, whyNotSend } from '../../../lib/send'
+import { Advanced, AlsoOn, RightAway, type Other } from './TicketParts'
 import { ThesisFitLine } from '../research/ThesisFitLine'
 import { PlanResearchView } from '../research/PlanResearchView'
 import { planMath, stopValid } from '../../../../../src/journal/plan-math.ts'
@@ -226,6 +230,8 @@ export function PlanForm({
   // A check is scheduled or in flight: the verdict on screen may be for what he typed a moment ago.
   const [checking, setChecking] = useState(false)
   const press = usePress()
+  const proposals = useProposals()
+  const listed = useVisiblePoll(() => ordersApi.types().then((r) => r.types), 300_000)
   // Which button is waiting, so only that one says so.
   const [doing, setDoing] = useState<'draft' | 'place' | 'filled' | 'record'>('draft')
   const busy = press.locked
@@ -513,6 +519,16 @@ export function PlanForm({
   const past = !checking && checks?.limit?.beyond ? checks.limit : null
   const wrong = wrongWay(f)
   const [tooMuch, setTooMuch] = useState(false)
+  // Where it goes: an account that may send gets an order for his OK, any other keeps the plan as before.
+  const types = account === 'propr' ? (listed.data ?? []) : []
+  const more = types.filter((t) => t.id !== 'limit' && t.id !== 'ladder')
+  const advanced = f.type && more.length ? f.type : null
+  const type = advanced ?? (f.ladder.length > 1 ? 'ladder' : 'limit')
+  const homes = types.length ? sendAccounts(state, proposals.data?.modes) : []
+  const home = homes.find((a) => a.id === f.on) ?? homes[0] ?? null
+  const cant = home ? whyNotSend(f, body, type) : null
+  const off = advanced ? more.find((t) => t.id === advanced && !t.available) : null
+  const sends = !!home && (advanced != null || (home.mode !== 'dry' && !cant))
   // Another account the plan goes to as well: ready once its own check passed.
   const others = useMemo<AcctId[]>(() => (['propr', 'breakout'] as const).filter((a) => a !== account), [account])
   const [ready, setReady] = useState<Partial<Record<AcctId, Other | null>>>({})
@@ -520,7 +536,7 @@ export function PlanForm({
   const also = others.filter((a) => f.also?.includes(a))
   const alsoReady = also.flatMap((a) => (ready[a]?.ok ? [ready[a]!.body] : []))
   const placeable = canSave && hasStop && !wrong && !tooMuch && !checking
-  const canPlace = placeable && !!checks?.ok && !checkErr && !lock
+  const canPlace = placeable && !!checks?.ok && !checkErr && !lock && !(advanced && (cant || off))
   /** One account refused doesn't stop the other. */
   const canPlaceAny = canPlace || (placeable && alsoReady.length > 0)
   const setLev = checks?.gate?.per[body.account]?.setLev
@@ -540,6 +556,22 @@ export function PlanForm({
     setArmed(false)
   }
 
+  const order = () => orderBody(f, body, { type, account: home!.id, riskUsd: m?.lossUsd ?? 0, leverage: setLev ?? null })
+  /** Asks for the order. The server makes it a proposal, or writes it down on a test account. */
+  const send = () => {
+    if (press.locked) return
+    setDoing('place')
+    void press.run(
+      async (request) => {
+        const r = await ordersApi.place(order(), request)
+        proposals.refetch()
+        reset()
+        return placedText(r)
+      },
+      { recheck: proposals.refetch, failed: 'Not asked for' },
+    )
+  }
+
   /** The plan on every ticked account whose check passed, each answered by itself. */
   const placeAll = () => {
     if (press.locked) return
@@ -547,11 +579,16 @@ export function PlanForm({
     const list = [...(canPlace ? [body] : []), ...alsoReady]
     const group = crypto.randomUUID()
     void press.run(
-      async () => {
+      async (request) => {
         const said: string[] = []
         for (const b of list) {
           const name = accountName(state, b.account)
           try {
+            if (sends && b === body) {
+              said.push(`${home.label}: ${placedText(await ordersApi.place(order(), request))}`)
+              proposals.refetch()
+              continue
+            }
             const r = await plans.save({ ...b, group, note: f.note.trim() || undefined, place: true })
             setState(r.state)
             if (r.plan?.id && !said.length) researchPlan(r.plan.id)
@@ -639,14 +676,20 @@ export function PlanForm({
   }, [open, onClose])
 
   const ladder = f.ladder.length > 1
+  /** Another type from the list, one price and its own boxes. */
+  const toType = (id: string) => {
+    // One that starts now is worked out from the price now.
+    const one = (TYPE_INFO[id]?.entry !== 'At about' && f.ladder[0]!.price) || (mark != null ? String(mark) : '')
+    change({ ...f, type: id, algo: { ...startAlgo(id), ...(f.algo?.limit ? { limit: f.algo.limit } : {}) }, range: null, ladder: [{ price: one, size: f.risk === null ? sizeStr(m?.totalSize ?? 0) : '' }] })
+  }
   const toLimit = () => {
-    if (!ladder) return
+    if (!ladder) return f.type && update({ type: undefined })
     away.current = f.range ?? null
-    update({ range: null, ladder: [{ price: f.ladder[0]!.price, size: f.risk === null ? sizeStr(m?.totalSize ?? 0) : '' }] })
+    update({ type: undefined, range: null, ladder: [{ price: f.ladder[0]!.price, size: f.risk === null ? sizeStr(m?.totalSize ?? 0) : '' }] })
   }
   const toLadder = () => {
     if (ladder) return
-    const next = asRange(f)
+    const next = asRange({ ...f, type: undefined })
     change({ ...next, range: { ...next.range!, ...(away.current ? { last: away.current.last, count: away.current.count, weight: away.current.weight } : {}) } })
   }
   const entry = entryOf(f)
@@ -669,7 +712,7 @@ export function PlanForm({
       setMissing(`Set a stop ${word === 'long' ? 'below' : 'above'} the entry. No plan goes in without one.`)
       stopRef.current?.focus()
     } else if (!hasRung) setMissing('Set a size, or a risk to work it out from.')
-    else if (also.length ? canPlaceAny : canPlace) also.length ? placeAll() : save('place')
+    else if (also.length ? canPlaceAny : canPlace) also.length ? placeAll() : sends ? send() : save('place')
   }
   const results: [string, string, string?][] =
     loss == null
@@ -688,12 +731,17 @@ export function PlanForm({
   return (
     <Panel className="trade-ticket" open={open} label="Ticket">
       <div className="tabs">
-        <button type="button" aria-pressed={!ladder} onClick={toLimit}>
+        <button type="button" aria-pressed={!ladder && !advanced} onClick={toLimit}>
           Limit
         </button>
         <button type="button" aria-pressed={ladder} onClick={toLadder}>
           Ladder
         </button>
+        {more.length > 0 && (
+          <button type="button" aria-pressed={!!advanced} onClick={() => !advanced && toType(more.find((t) => t.available)?.id ?? more[0]!.id)}>
+            Advanced
+          </button>
+        )}
         <span className="tabs-end">
           <button ref={closeRef} type="button" className="btn btn--quiet ticket-close" onClick={onClose}>
             Close, keep draft
@@ -711,13 +759,14 @@ export function PlanForm({
           </button>
         </div>
 
+        {advanced && <Advanced types={more} type={advanced} algo={f.algo ?? {}} pick={toType} set={(algo) => setF({ ...f, algo })} />}
         {f.range ? (
           <RangeFields range={f.range} set={setRange} boxed={boxed} first={entryRef} mark={mark} text={rangeText(f.ladder, coin)} />
         ) : (
           f.ladder.map((r, i) => {
             const price = (
               <label key={i} className="field-in">
-                <span>Entry{ladder ? ` ${i + 1}` : ''}</span>
+                <span>{advanced ? TYPE_INFO[advanced]?.entry ?? 'Entry' : `Entry${ladder ? ` ${i + 1}` : ''}`}</span>
                 <input ref={i === 0 ? entryRef : undefined} value={r.price} {...boxed(`entry${i}`)} onChange={(e) => setPrice(`entry${i}`, e.target.value)} placeholder={mark ? px(mark) : ''} />
                 {!ladder && mark != null && (
                   <button type="button" className="field-btn" onClick={() => setPrice('entry0', String(mark))} title="Use the price now">
@@ -828,7 +877,7 @@ export function PlanForm({
           <small>{m?.notional ? `${usd(m.notional)}, ${risk != null ? 'worked out from the stop' : 'typed by you'}` : 'Worked out from the stop'}</small>
         </label>
 
-        {!wrong && crossing(f.side, body.ladder, mark).length > 0 && <RightAway coin={market} form={f} ladder={body.ladder} set={(maxSlip) => setF({ ...fRef.current, maxSlip })} onTooMuch={setTooMuch} />}
+        {!wrong && (advanced ? advanced === 'market' && hasRung : crossing(f.side, body.ladder, mark).length > 0) && <RightAway market={advanced === 'market'} coin={market} form={f} ladder={advanced ? body.ladder.map((r) => ({ ...r, price: f.side === 'long' ? Number.MAX_SAFE_INTEGER : Number.MIN_VALUE })) : body.ladder} set={(maxSlip) => setF({ ...fRef.current, maxSlip })} onTooMuch={setTooMuch} />}
         {others.map((id) => (
           <div key={id} className="also-on">
             <label>
@@ -838,12 +887,26 @@ export function PlanForm({
             {also.includes(id) && !wrong && <AlsoOn state={state} id={id} form={f} pair={body.pair} startRisk={startRisk} now={now} onReady={onReady} />}
           </div>
         ))}
+        {homes.length > 1 && (
+          <label className="field-in">
+            <span>Send to</span>
+            <select value={home!.id} onChange={(e) => setF({ ...f, on: e.target.value })}>
+              {homes.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                  {a.mode === 'dry' ? ', test account' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} disabled={busy || !!wrong || (hasRung && hasStop && !(also.length ? canPlaceAny : canPlace))} onClick={go}>
-          {busy && doing === 'place' ? 'Placing…' : checking && hasRung && hasStop ? 'Checking…' : also.length ? `Place ${word} plan on ${Number(canPlace) + alsoReady.length || also.length + 1} ${Number(canPlace) + alsoReady.length === 1 ? 'account' : 'accounts'}` : `Place ${word} plan`}
+          {busy && doing === 'place' ? (sends ? 'Asking…' : 'Saving…') : checking && hasRung && hasStop ? 'Checking…' : also.length ? (sends ? `Send ${word} here, save it on ${also.length === 1 ? accountName(state, also[0]!) : `${also.length} more`}` : `Save ${word} plan on ${Number(canPlace) + alsoReady.length || also.length + 1} ${Number(canPlace) + alsoReady.length === 1 ? 'account' : 'accounts'}`) : !sends ? `Save ${word} plan` : home.mode === 'dry' ? `Write down ${word} ${more.find((t) => t.id === advanced)?.label ?? 'order'}` : `Send ${word} for approval`}
         </button>
         <div role="status" aria-live="polite" className="contents">
           {wrong && <p className="note note--warn">{wrong}</p>}
           {!wrong && past && <p className="note note--warn">The stop is past the limit price: {LIMIT[past.by]} ends at {px(past.price)}, before it.</p>}
+          {cant && (advanced || home?.mode !== 'dry') && hasRung && hasStop && <p className="note note--warn">{cant}{advanced ? '' : ' Until then it’s kept as a plan.'}</p>}
           {oneTarget && <p className="note note--warn">This server keeps only the first target until it’s updated.</p>}
           {missing && <p className="note note--warn">{missing}</p>}
           {lock && (
@@ -955,7 +1018,7 @@ export function PlanForm({
           </div>
         </div>
         <Gauge floor={line0.size - line0.floorRoom} start={line0.size} target={line0.target != null ? line0.size + line0.targetUsd : null} now={line0.balance} />
-        <p className="m-0 text-xs text-text-secondary">Placing writes the plan in your journal. It sends no order.</p>
+        <p className="m-0 text-xs text-text-secondary">{sends && home.mode !== 'dry' ? 'It waits for your OK in Running. Nothing is sent before you approve it.' : 'This writes the plan down. It sends no order.'}</p>
         </div>
       </PanelBody>
     </Panel>

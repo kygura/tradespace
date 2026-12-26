@@ -1,6 +1,7 @@
 // Orders proposed while an account asks first. Approve asks once with what it does, then sends through the server's own checks.
 import { useState, type ReactNode } from 'react'
 import { proprApi, type AccountMode, type ProprChangeProposal, type ProprProposal } from '../../lib/api'
+import { plainReasons } from '../../../../src/engine/words.ts'
 import { approveAsk } from '../../lib/approve'
 import { reasonText } from '../../lib/errors'
 import { useVisiblePoll } from '../../lib/hooks'
@@ -44,7 +45,7 @@ export function Approvals({ data, error, onChange }: { data: { modes: Record<str
                 <b className="font-semibold">{p.source === 'change' ? p.text : `${p.coin} ${p.side}`}</b>
                 <Tag tone={PROPOSAL_STATUS[p.status].tone}>{PROPOSAL_STATUS[p.status].label}</Tag>
                 <span className="text-text-secondary">{ago(p.decidedAt)}</span>
-                {p.reasons.length > 0 && <span className="basis-full text-text-muted">{p.reasons.map((r) => reasonText(r, 'a check couldn’t be read')).join(' ')}</span>}
+                {p.reasons.length > 0 && <span className="basis-full text-text-muted">{plainReasons(p.reasons).map((r) => reasonText(r, 'a check couldn’t be read')).join(' ')}</span>}
               </li>
             ))}
           </ul>

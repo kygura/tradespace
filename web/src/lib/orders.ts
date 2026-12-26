@@ -2,6 +2,7 @@
 // becomes a proposal that goes out through Approve, or it is only written down. Everything with a preview reads first.
 import { api, type AccountMode } from './api'
 import { clock } from './num'
+import type { OrderType } from './send'
 import type { DeskState, Row, Side } from './types'
 
 export interface ResultAt {
@@ -89,13 +90,15 @@ const at = (path: string, id: string, what: string, preview = false) => `/api/${
 
 /** `request` names one press, so a repeat of it never counts twice. */
 export const ordersApi = {
+  types: () => api<{ types: OrderType[] }>('/api/orders/types'),
+  place: (order: Record<string, unknown>, request: string) => api<Partial<Omit<Asked, 'status'>> & { status: string }>('/api/orders', { body: { ...order, request_id: request } }),
   running: () => api<RunningView>('/api/orders/running'),
   closePreview: (id: string, account: string, share: number) => api<ClosePreview>(at('positions', id, 'close', true), { body: { account, share } }),
   close: (id: string, account: string, share: number, request: string) => api<Asked>(at('positions', id, 'close'), { body: { account, share, request_id: request } }),
   exitsPreview: (id: string, account: string, x: Exits) => api<ExitsPreview>(at('positions', id, 'exits', true), { body: { account, ...x } }),
   exits: (id: string, account: string, x: Exits, request: string) => api<Asked>(at('positions', id, 'exits'), { body: { account, ...x, request_id: request } }),
   cancel: (id: string, account: string, request: string) => api<Asked>(at('orders', id, 'cancel'), { body: { account, request_id: request } }),
-  steer: (id: string, act: 'pause' | 'resume' | 'stop', request: string) => api<{ status: string } & Partial<Asked>>(at('orders/running', id, act), { body: { request_id: request } }),
+  steer: (id: string, act: 'pause' | 'resume' | 'stop', request: string) => api<{ status: string } & Partial<Omit<Asked, 'status'>>>(at('orders/running', id, act), { body: { request_id: request } }),
 }
 export interface Exits {
   stop?: number
@@ -104,6 +107,9 @@ export interface Exits {
 
 /** What a press led to, in one sentence. */
 export const askedText = (r: Asked) => (r.status === 'proposed' ? `Waiting for your OK${r.expiresAt ? ` until ${clock(Date.parse(r.expiresAt))}` : ''}. Nothing is sent before you approve it.` : (r.note ?? 'Written down, nothing sent.'))
+
+/** The same for an order from the ticket, which a test account answers with what it would have been. */
+export const placedText = (r: Partial<Omit<Asked, 'status'>> & { status: string }) => (r.status === 'proposed' ? askedText({ status: 'proposed', text: '', expiresAt: r.expiresAt }) : r.status === 'dry_run' || r.status === 'recorded' ? 'Test account: written down, nothing sent.' : `The desk answered “${r.status}”. Look at Running before you try again.`)
 
 /** Where a journal row's position is on the exchange; null for one the server can't reach (Breakout, a hand-made row). */
 export function heldAt(r: Row, state: Pick<DeskState, 'propr'>): { id: string; account: string } | null {
