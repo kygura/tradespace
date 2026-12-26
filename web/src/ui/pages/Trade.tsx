@@ -8,11 +8,14 @@ import type { Hands } from '../components/charts/PlanLines'
 import type { Fill } from '../components/charts/tradeLayer'
 import { PerpHeader } from '../components/charts/PerpHeader'
 import { PlanForm } from '../components/plan/PlanForm'
-import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, rowLines } from '../components/plan/TradeTables'
+import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, positionOf, rowLines } from '../components/plan/TradeTables'
+import { MovePanel, type Moved } from '../components/trade/Manage'
+import { RestingList, RunningList, useRunning } from '../components/trade/Running'
 import { useEdges } from '../components/trade/Edges'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { LevelsBook, OrderBook, TradesList } from '../components/trade/LevelsBook'
 import { CoinPicker } from '../components/trade/Markets'
+import { oldRead } from '../../lib/accountLine'
 import { type ChartLevelsView } from '../../lib/api'
 import { contextLines, entryLines, pickSetup, setupLines, type PriceLevel } from '../../lib/chart-levels'
 import { noteCoin, useCoins } from '../../lib/coins'
@@ -25,17 +28,20 @@ import { findMarket, nameOf, notOn, pairOf } from '../../lib/markets'
 import { marketText } from '../../lib/marketText'
 import { px } from '../../lib/num'
 import { oneOf, readSaved, save, useSaved } from '../../lib/saved'
-import type { Box } from '../../lib/ticket'
+import { widens } from '../../lib/orders'
+import { useProposals } from '../../lib/proposals'
+import { nudge, num, type Box } from '../../lib/ticket'
 import { tradePath, type Pick, type TradeLink } from '../../lib/trade'
 import type { Row, Side } from '../../lib/types'
 
 // Trade: the page the desk opens on. The chart takes what room there is, with the liquidation levels and the order book
 // beside it, the ticket on the right and everything that is on docked below. On a wide screen it all fits one window and
 // each tile scrolls by itself; on a phone the chart and the levels share the first screen and the ticket slides up under
-// the chart. Nothing here sends an order: the ticket writes plans to the journal.
+// the chart. Nothing here sends an order: the ticket writes plans to the journal, and a change to a position or an order
+// waits for his OK or is only written down.
 
 const isCoin = (v: unknown): v is string => typeof v === 'string' && /^[\w:.-]{1,24}$/.test(v)
-const DOCK = ['open', 'plans', 'setups', 'closed'] as const
+const DOCK = ['open', 'running', 'setups', 'resting', 'plans', 'closed'] as const
 const isDock = oneOf(DOCK)
 const isTf = oneOf(INTERVALS)
 const SIDE = ['levels', 'trades', 'setups'] as const
@@ -137,7 +143,43 @@ export function Trade() {
             const id = pickSetup(view, null)
             return id ? { key: id, title: '', lines: setupLines(view, id) } : null
           })()
-  const lines = typed.length ? typed : (pick?.lines ?? NONE)
+  const run = useRunning()
+  const waiting = (useProposals().data?.items ?? []).filter((p) => p.status === 'pending').length
+  const manage = !!run.data
+  // The position on show: its stop and target can be taken hold of, and letting go says what that would mean.
+  const row = !typed.length && manage ? state?.rows.find((r) => r.id === pick?.key && r.status === 'open' && isHere(r.pair)) : undefined
+  const held = row && state && !oldRead(state, row.account, now, row.propr_account) ? positionOf(row, state, coin) : null
+  const [moved, setMoved] = useState<Moved & { id: string; dropped?: boolean }>({ id: '' })
+  const mine = held && moved.id === held.id ? moved : null
+  const at = { stop: num(mine?.stop ?? '') ?? held?.stop ?? null, target: num(mine?.target ?? '') ?? held?.target ?? null }
+  const posHands = useRef<Hands | null>(null)
+  const before = useRef(moved)
+  const moveLine = (box: Box, to: string) => {
+    const n = num(to)
+    if (!held || n == null) return
+    // A stop only gets tighter, so it doesn't go past where it is.
+    const price = box === 'stop' && widens(held.side, held.stop, n) ? String(held.stop) : to
+    setMoved((m) => ({ ...(m.id === held.id ? m : null), id: held.id, [box === 'stop' ? 'stop' : 'target']: price }))
+  }
+  posHands.current = held && {
+    grab: () => void (before.current = moved),
+    move: moveLine,
+    step: (box, steps) => {
+      const from = box === 'stop' ? at.stop : at.target
+      if (from != null) moveLine(box, nudge(from, steps))
+    },
+    back: () => setMoved(before.current),
+    drop: () => setMoved((m) => ({ ...m, dropped: true })),
+  }
+  const heldLines = useMemo<PriceLevel[] | null>(
+    () =>
+      held &&
+      rowLines({ entry: row!.entry, stop: at.stop, target: at.target }).map((l) => (l.kind === 'entry' ? l : { ...l, box: l.kind === 'stop' ? 'stop' : 'target0', name: l.label, label: `${l.label} of the open ${held.coin} ${held.side}` })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [held?.id, row?.entry, at.stop, at.target],
+  )
+  const changed = !!held && !!mine?.dropped && (at.stop !== held.stop || at.target !== held.target)
+  const lines = typed.length ? typed : (heldLines ?? pick?.lines ?? NONE)
   const context = useMemo(() => contextLines(view), [view])
 
   const pickCoin = (c: string) => {
@@ -214,7 +256,12 @@ export function Trade() {
               </span>
             )}
           </div>
-          <ChartPanel full={full} onFull={setFull} coin={coin} price={market?.px ?? null} slow={markets.slow} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} hands={hands} asking={asking?.name ?? null} onFill={(p) => asking && hands.current?.move(asking.box, p)} onPlus={(price) => ask({ price, box: 'entry0' })} />
+          <ChartPanel full={full} onFull={setFull} coin={coin} price={market?.px ?? null} slow={markets.slow} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} hands={held ? posHands : hands} asking={asking?.name ?? null} onFill={(p) => asking && hands.current?.move(asking.box, p)} onPlus={(price) => ask({ price, box: 'entry0' })} />
+          {changed && (
+            <div className="chart-move">
+              <MovePanel p={held} value={mine!} onChange={(v) => setMoved({ ...v, id: held.id, dropped: true })} onClose={() => setMoved({ id: '' })} />
+            </div>
+          )}
         </Panel>
 
         <Panel className="trade-side" label="Levels and setups">
@@ -255,9 +302,11 @@ export function Trade() {
             value={dock}
             onChange={setDock}
             tabs={[
-              { id: 'open', label: 'Positions', count: state ? liveRows(state).length : undefined, body: () => (state ? <OpenTable state={state} onChart={chartRow} /> : missing) },
-              { id: 'plans', label: 'Plans', count: state?.plans?.filter((p) => p.status !== 'placed').length, body: () => (state ? <PlansTable state={state} now={now} /> : missing) },
+              { id: 'open', label: 'Positions', count: state ? liveRows(state).length : undefined, body: () => (state ? <OpenTable state={state} onChart={chartRow} manage={manage} /> : missing) },
+              { id: 'running', label: 'Running', count: (run.data?.algos.length ?? 0) + waiting, body: () => <RunningList running={run} /> },
               { id: 'setups', label: 'Setups', body: () => <SetupsLog bare chartedId={pick?.key ?? null} onChart={(x) => draw(x.coin, { key: x.id, title: '', lines: entryLines(x) })} /> },
+              { id: 'resting', label: 'Resting', count: run.data?.orders?.length, body: () => <RestingList running={run} /> },
+              { id: 'plans', label: 'Plans', count: state?.plans?.filter((p) => p.status !== 'placed').length, body: () => (state ? <PlansTable state={state} now={now} /> : missing) },
               { id: 'closed', label: 'History', count: state ? closedRows(state).length : undefined, body: () => (state ? <ClosedTable state={state} /> : missing) },
             ]}
           />

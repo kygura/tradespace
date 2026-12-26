@@ -1,6 +1,6 @@
 // Orders proposed while an account asks first. Approve asks once with what it does, then sends through the server's own checks.
 import { useState, type ReactNode } from 'react'
-import { proprApi, type AccountMode, type ProprProposal } from '../../lib/api'
+import { proprApi, type AccountMode, type ProprChangeProposal, type ProprProposal } from '../../lib/api'
 import { approveAsk } from '../../lib/approve'
 import { reasonText } from '../../lib/errors'
 import { useVisiblePoll } from '../../lib/hooks'
@@ -18,6 +18,8 @@ const PROPOSAL_STATUS: Record<ProprProposal['status'], { label: string; tone: 'g
   refused: { label: 'Refused', tone: 'gray' },
   rejected: { label: 'Rejected', tone: 'gray' },
   expired: { label: 'Expired', tone: 'gray' },
+  superseded: { label: 'Replaced', tone: 'gray' },
+  unknown: { label: 'Not known', tone: 'red' },
 }
 
 /** The orders waiting for his answer, and the last few answered. */
@@ -39,9 +41,7 @@ export function Approvals({ data, error, onChange }: { data: { modes: Record<str
           <ul className="m-0 p-0 list-none grid gap-2 pb-2">
             {recent.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <b className="font-semibold">
-                  {p.coin} {p.side}
-                </b>
+                <b className="font-semibold">{p.source === 'change' ? p.text : `${p.coin} ${p.side}`}</b>
                 <Tag tone={PROPOSAL_STATUS[p.status].tone}>{PROPOSAL_STATUS[p.status].label}</Tag>
                 <span className="text-text-secondary">{ago(p.decidedAt)}</span>
                 {p.reasons.length > 0 && <span className="basis-full text-text-muted">{p.reasons.map((r) => reasonText(r, 'a check couldn’t be read')).join(' ')}</span>}
@@ -55,7 +55,7 @@ export function Approvals({ data, error, onChange }: { data: { modes: Record<str
 }
 
 /** The order as its sender wrote it, whichever of the three sent it. */
-function orderOf(p: ProprProposal) {
+function orderOf(p: Exclude<ProprProposal, ProprChangeProposal>) {
   if (p.source === 'agent') {
     const l = p.ladder
     return { from: p.caller.name, legs: l.rungs.map((r) => ({ px: r.px, qty: r.qty })), avg: l.avgEntry, stop: l.stop, targets: l.targets, riskUsd: l.riskUsd, riskPct: l.riskPct, rr: null, lev: l.leverage, why: p.input.reason ?? null }
@@ -68,7 +68,7 @@ function orderOf(p: ProprProposal) {
   return { from: 'The scan', legs: (l.rungs ?? []).map((r) => ({ px: r.px, qty: r.qty })), avg: l.avgEntry, stop: l.stop, targets: [l.target], riskUsd: l.riskUsd, riskPct: l.riskPct, rr: l.rrAvg || l.rr, lev: l.proprLeverage, why: p.setup.replace(/_/g, ' ') }
 }
 
-function ProposalRow({ p, first, account, onChange }: { p: ProprProposal; first: boolean; account: string | null; onChange: () => void }) {
+export function ProposalRow({ p, first, account, onChange }: { p: ProprProposal; first: boolean; account: string | null; onChange: () => void }) {
   // One answer per order: while one button waits, the other is locked too.
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
   const act = async (what: 'approve' | 'reject') => {
@@ -80,10 +80,37 @@ function ProposalRow({ p, first, account, onChange }: { p: ProprProposal; first:
       onChange()
     }
   }
+  // Asked once more with what it does, and only the second press sends.
+  const buttons = (ask: string) => (
+    <>
+      <div className="answers">
+        <PressButton tier={first ? 'primary' : 'plain'} waiting="Checking and sending…" failed="Not sent" recheck={onChange} disabled={busy === 'reject'} confirm={{ ask, go: 'Send it', keep: 'Not yet' }} onPress={() => act('approve')}>
+          Approve
+        </PressButton>
+        <PressButton waiting="Refusing…" failed="Not refused" recheck={onChange} disabled={busy === 'approve'} onPress={() => act('reject')}>
+          Refuse
+        </PressButton>
+      </div>
+      <p className="m-0 text-xs text-text-secondary">It’s checked again when you send it. If a check fails, nothing goes out.</p>
+    </>
+  )
+  const meta = (from: string) => (
+    <p className="m-0 text-text-secondary">
+      {from}{account ? `, for ${account}` : ''}, until {when(p.expires)}
+    </p>
+  )
+  if (p.source === 'change')
+    return (
+      <div className="p-[var(--panel-pad)] grid gap-2.5 border-b border-border last:border-b-0">
+        <div>
+          <p className="m-0 text-lg font-semibold">{p.text}</p>
+          {meta('Asked for by you')}
+        </div>
+        {buttons(`${p.text}${account ? ` on ${account}` : ''}?`)}
+      </div>
+    )
   const o = orderOf(p)
   const qty = o.legs.reduce((t, l) => t + (Number(l.qty) || 0), 0)
-  // Asked once more with what it does, and only the second press sends.
-  const ask = approveAsk({ coin: p.coin, side: p.side, qty, account, riskUsd: o.riskUsd })
   const facts: [string, ReactNode][] = [
     ['Size', qty ? `${fmt(qty, 6)} ${p.coin}` : '—'],
     ['Stop', <span className="text-red-text">{px(o.stop)}</span>],
@@ -98,9 +125,7 @@ function ProposalRow({ p, first, account, onChange }: { p: ProprProposal; first:
         <p className="m-0 text-lg font-semibold">
           {p.coin} {p.side}, {o.legs.length > 1 ? `${o.legs.length} limits from ${px(o.legs[0]?.px)} to ${px(o.legs[o.legs.length - 1]?.px)}` : `limit ${px(o.legs[0]?.px ?? o.avg)}`}
         </p>
-        <p className="m-0 text-text-secondary">
-          {o.from}{account ? `, for ${account}` : ''}, until {when(p.expires)}
-        </p>
+        {meta(o.from)}
       </div>
       <dl className="kv kv--two">
         {facts.map(([k, v]) => (
@@ -111,15 +136,7 @@ function ProposalRow({ p, first, account, onChange }: { p: ProprProposal; first:
         ))}
       </dl>
       {o.why && <p className="m-0 text-text-muted">{o.why}</p>}
-      <div className="answers">
-        <PressButton tier={first ? 'primary' : 'plain'} waiting="Checking and sending…" failed="Not sent" recheck={onChange} disabled={busy === 'reject'} confirm={{ ask, go: 'Send it', keep: 'Not yet' }} onPress={() => act('approve')}>
-          Approve
-        </PressButton>
-        <PressButton waiting="Refusing…" failed="Not refused" recheck={onChange} disabled={busy === 'approve'} onPress={() => act('reject')}>
-          Refuse
-        </PressButton>
-      </div>
-      <p className="m-0 text-xs text-text-secondary">It’s checked again when you send it. If a check fails, nothing goes out.</p>
+      {buttons(approveAsk({ coin: p.coin, side: p.side, qty, account, riskUsd: o.riskUsd }))}
     </div>
   )
 }

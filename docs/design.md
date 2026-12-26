@@ -77,6 +77,10 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   full screen. Funding is a view of its own beside Price.
 - **Journal** is six figures, the result in R, the month by day, then the trades. **Accounts** is one account at a time:
   its balance between floor and target, the curve, and how much of each limit is used.
+- **Changing what is there.** Close, Move stop and Move target open in the position's row, show the result first and never send:
+  the press asks for approval or, on an account that can't yet, is written down (`lib/orders.ts`). The open position's stop
+  and target are lines on the chart too; a stop only gets tighter. Running lists what the server works over time and what
+  waits for his OK, Resting what rests at the exchange. An older server has none of it and the buttons stay away.
 - A row opens in place to its reasons and buttons. A setup, idea or trade opens on Trade with its levels on the chart.
 
 `lib/calm.test.ts` checks the contrast of every text colour on every surface in every theme, dark and light, that up and down

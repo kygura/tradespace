@@ -12,12 +12,14 @@ import { useMarketsOf } from '../../../lib/live'
 import { ago, fmt, pct, px, rMult, signClass, usd, usdSigned, when } from '../../../lib/num'
 import { lockFor, openPnlUsd, rSoFar, timeLeft } from '../../../lib/position'
 import { needsResearch } from '../../../lib/research'
+import { heldAt } from '../../../lib/orders'
 import { say } from '../../../lib/said'
 import type { DeskState, Plan, PlanStatus, Row } from '../../../lib/types'
 import { planMath } from '../../../../../src/journal/plan-math.ts'
 import { PlanResearchView } from '../research/PlanResearchView'
 import { FIRM, PlanNumbers, mathCtx, withShares } from './PlanForm'
 import { PositionBar } from './PositionBar'
+import { ClosePanel, MovePanel, type HeldPosition, type Moved } from '../trade/Manage'
 import { RevealPnl } from './RevealPnl'
 
 export const SideTag = ({ side }: { side: 'long' | 'short' }) => <Tag tone={side === 'long' ? 'green' : 'red'}>{side === 'long' ? 'Long' : 'Short'}</Tag>
@@ -46,7 +48,7 @@ function RSoFar({ r, mid }: { r: Row; mid: number | null }) {
 
 export const liveRows = (state: DeskState) => state.rows.filter((r) => r.status === 'open' || r.status === 'planned')
 
-export function OpenTable({ state, onChart }: { state: DeskState; onChart: (r: Row) => void }) {
+export function OpenTable({ state, onChart, manage = false }: { state: DeskState; onChart: (r: Row) => void; /** The server can close positions and move their stops. */ manage?: boolean }) {
   const list = useMemo(() => liveRows(state), [state])
   const markets = useMarketsOf(useMemo(() => [...new Set(list.map((r) => r.pair))], [list]))
   if (!list.length) return <EmptyBlock label="No open trades and no plan placed." />
@@ -71,15 +73,23 @@ export function OpenTable({ state, onChart }: { state: DeskState; onChart: (r: R
         </>
       ), list: 'hide' },
   ]
-  return <DataTable columns={cols} rows={list} rowKey={(r) => r.id} sortable openLabel={(r) => `${r.pair} ${r.side}`} renderOpen={(r) => <TradeDetail r={r} old={!!unseen(state, r)} mid={mid(r)} onChart={() => onChart(r)} />} />
+  return <DataTable columns={cols} rows={list} rowKey={(r) => r.id} sortable openLabel={(r) => `${r.pair} ${r.side}`} renderOpen={(r) => <TradeDetail r={r} old={!!unseen(state, r)} mid={mid(r)} held={manage && !unseen(state, r) ? positionOf(r, state, findMarket(markets.data, r.pair)?.coin) : null} onChart={() => onChart(r)} />} />
 }
 
-function TradeDetail({ r, old, mid, onChart }: { r: Row; old: boolean; mid: number | null; onChart: () => void }) {
+/** A row as a position the server can reach, or null. */
+export function positionOf(r: Row, state: DeskState, market = r.pair): HeldPosition | null {
+  const on = heldAt(r, state)
+  return on && { ...on, coin: r.pair, market, side: r.side, stop: r.stop, target: r.target }
+}
+
+function TradeDetail({ r, old, mid, held: p, onChart }: { r: Row; old: boolean; mid: number | null; held: HeldPosition | null; onChart: () => void }) {
   const { setState } = useDesk()
   const [exit, setExit] = useState('')
   const [resultUsd, setResultUsd] = useState('')
   const [note, setNote] = useState(r.note)
   const [noting, setNoting] = useState(false)
+  const [doing, setDoing] = useState<'close' | 'stop' | 'target' | null>(null)
+  const [moved, setMoved] = useState<Moved>({})
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null)
 
@@ -112,6 +122,12 @@ function TradeDetail({ r, old, mid, onChart }: { r: Row; old: boolean; mid: numb
       {r.note && !noting && <p className="m-0 text-text-primary max-w-[90ch]">{r.note}</p>}
       {r.flags.length > 0 && <p className="m-0 text-red-text">Rules broken: {r.flags.join(' · ')}</p>}
       <div className="flex flex-wrap items-end gap-2">
+        {p &&
+          (['close', 'stop', 'target'] as const).map((k) => (
+            <Button key={k} aria-expanded={doing === k} onClick={() => (setMoved({}), setDoing(doing === k ? null : k))}>
+              {k === 'close' ? 'Close' : `Move ${k}`}
+            </Button>
+          ))}
         <Button onClick={onChart}>Show on chart</Button>
         {r.status === 'planned' ? (
           <>
@@ -144,6 +160,8 @@ function TradeDetail({ r, old, mid, onChart }: { r: Row; old: boolean; mid: numb
           {noting ? 'Close note' : r.note ? 'Edit note' : 'Add note'}
         </Button>
       </div>
+      {p && doing === 'close' && <ClosePanel p={p} onClose={() => setDoing(null)} />}
+      {p && doing && doing !== 'close' && <MovePanel key={doing} p={p} value={moved} onChange={setMoved} only={doing} onClose={() => setDoing(null)} />}
       {r.status === 'open' && r.source === 'propr' && <p className="m-0 text-text-secondary">It closes here by itself when the position is gone on Propr.</p>}
       {noting && (
         <div className="flex flex-wrap items-end gap-2">

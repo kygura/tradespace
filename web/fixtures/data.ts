@@ -1,5 +1,6 @@
 // The made-up desk. Every name, price, balance and trade here is invented. Typed against the server's own shapes, so a
 // change there fails the typecheck here; the journal's figures come from its real engine.
+import type { ClosePreview, ExitsPreview, RunningView } from '../src/lib/orders'
 import { calibrationReport } from '../../src/verdicts/calibration.ts'
 import { computeRows, computeStats, type Trade } from '../../src/journal/engine.ts'
 import type { BriefingFeed } from '../src/lib/coming'
@@ -62,7 +63,7 @@ function trades(): Trade[] {
     })
   })
   out.push(
-    trade(30, { pair: 'BTC', side: 'long', entry: at('BTC', -1), stop: at('BTC', -2.4), target: at('BTC', 3), status: 'open', risk_pct: 0.4, opened: ago(9 * H), note: 'Range low held twice.' }),
+    trade(30, { pair: 'BTC', side: 'long', entry: at('BTC', -1), stop: at('BTC', -2.4), target: at('BTC', 3), status: 'open', risk_pct: 0.4, opened: ago(9 * H), note: 'Range low held twice.', source: 'propr', propr_key: id('position-btc'), propr_account: id('propr') }),
     trade(31, { pair: 'ETH', side: 'short', entry: at('ETH', 1.5), stop: at('ETH', 3), target: at('ETH', -3), status: 'open', risk_pct: 0.3, opened: ago(28 * H), account: 'breakout' }),
     trade(32, { pair: 'SOL', side: 'long', entry: at('SOL', -3), stop: at('SOL', -5), target: at('SOL', 4), status: 'planned', risk_pct: 0.35, opened: ago(3 * H) }),
     trade(33, { pair: 'HYPE', side: 'long', entry: at('HYPE', 0), stop: at('HYPE', -1), target: at('HYPE', 1), status: 'blocked', opened: ago(30 * H), gate: { verdict: 'block', reasons: ['Its stop would take your day past −1.5%.'], override: false, by: 'app', checked_at: ago(30 * H), regime: null } }),
@@ -261,7 +262,31 @@ const calibration = () =>
     NOW,
   )
 
+/** The BTC long, as the exchange has it. */
+const HELD = { size: 0.04, entry: at('BTC', -1), stop: at('BTC', -2.4), target: at('BTC', 3) }
+const atPrice = (price: number, size: number) => ({ price, fee: price * size * 0.0005, result: (price - HELD.entry) * size - (price + HELD.entry) * size * 0.0005 })
+const closePreview = (x: { share?: number }): ClosePreview & { status: string } => {
+  const share = x.share ?? 100
+  const size = (HELD.size * share) / 100
+  return { status: 'preview', coin: 'BTC', side: 'long', share, size, ...atPrice(MARK.BTC!, size), stays_open: HELD.size - size, stop: HELD.stop, mode: 'auto' }
+}
+const exitsPreview = (x: { stop?: number; take_profit?: number }): ExitsPreview & { status: string } => ({
+  status: 'preview', coin: 'BTC', side: 'long', size: HELD.size, mode: 'auto',
+  ...(x.stop ? { stop: { was: HELD.stop, ...atPrice(x.stop, HELD.size) } } : {}), ...(x.take_profit ? { take_profit: { was: HELD.target, ...atPrice(x.take_profit, HELD.size) } } : {}),
+})
+const running = (empty: boolean): RunningView => ({
+  on: true, unread: [], positions: [],
+  algos: empty ? [] : [{ id: id('algo-1'), account: id('One'), symbol: 'ETH', side: 'long', type: 'twap', reduce_only: false, status: 'running', note: null, quantity: 1.2, filled: 0.45, filled_pct: 37.5, average_price: at('ETH', -0.2), limit: at('ETH', 0.5), stop: at('ETH', -3), targets: [at('ETH', 4)], words: 'equal parts over 2 hours, never over the worst price', next_at: ahead(7 * 60_000), ends_at: ahead(75 * 60_000) }],
+  ended: empty ? [] : [{ id: id('algo-0'), account: id('One'), symbol: 'SOL', side: 'short', type: 'iceberg', reduce_only: false, status: 'filled', note: null, quantity: 14, filled: 14, filled_pct: 100, average_price: at('SOL', 1), ended_at: ago(5 * H) }],
+  orders: empty ? [] : [
+    { account: id('One'), order_id: id('rest-1'), group_id: id('group-1'), symbol: 'SOL', type: 'limit', position_side: 'long', qty: 6, filled: 0, price: at('SOL', -3), trigger: null, reduce_only: false, created: ago(3 * H) },
+    { account: id('One'), order_id: id('rest-2'), group_id: id('group-1'), symbol: 'SOL', type: 'stop_market', position_side: 'long', qty: 6, filled: 0, price: null, trigger: at('SOL', -5), reduce_only: true, created: ago(3 * H) },
+    { account: id('One'), order_id: id('rest-3'), group_id: null, symbol: 'BTC', type: 'stop_market', position_side: 'long', qty: 0.04, filled: 0, price: null, trigger: HELD.stop, reduce_only: true, created: ago(9 * H) },
+  ],
+})
+
 const proposals = (): ProprProposal[] => [
+  { id: id('order-3'), created: ago(3 * 60_000), expires: ahead(57 * 60_000), accountId: id('One'), coin: 'BTC', side: 'long', setup: 'close', status: 'pending', decidedAt: null, reasons: [], source: 'change', text: 'Close 50% of the BTC long' },
   {
     id: id('order-1'), created: ago(14 * 60_000), expires: ahead(46 * 60_000), accountId: id('One'), coin: 'BTC', side: 'long', setup: 'agent', status: 'pending', decidedAt: null, reasons: [], source: 'agent', caller: { keyId: id('key-1'), name: 'Demo agent' },
     input: { symbol: 'BTC', side: 'long', range_low: at('BTC', -1.2), range_high: at('BTC', -0.6), orders: 3, stop: at('BTC', -2.2), targets: [at('BTC', 1.6), at('BTC', 3.2)], leverage: 3, reason: 'The low has held three times and funding is flat.' },
@@ -471,6 +496,9 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/verdicts': return empty ? { since: ago(30 * D), days: 30, counts: { verdicts: 0, signals: 0 }, verdicts: [] } : verdicts()
     case '/api/calibration': return empty ? calibrationReport([], { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW) : calibration()
     case '/api/propr/proposals': return { modes: { [id('One')]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
+    case '/api/orders/running': return running(empty)
+    case `/api/positions/${encodeURIComponent(id('position-btc'))}/close`: return closePreview(body as { share?: number })
+    case `/api/positions/${encodeURIComponent(id('position-btc'))}/exits`: return exitsPreview(body as { stop?: number; take_profit?: number })
     case '/api/public/briefing': return publicNews(empty)
     case '/api/public/accounts': return { accounts: empty ? [] : [{ id: id('One'), label: 'Demo One', platform: 'propr' }, { id: id('Two'), label: 'Demo Two', platform: 'breakout' }] }
     case '/api/routine': return { enabled: true }
