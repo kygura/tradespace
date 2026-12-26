@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
-  LineSeries,
   LineStyle,
   PriceScaleMode,
   createChart,
@@ -15,13 +14,16 @@ import {
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts'
-import { fundingAprPct, INTERVALS, type Interval } from '../../../lib/hl'
-import { endAt, useCandles, type ChartBar } from '../../../lib/hooks'
+import { INTERVAL_MS, INTERVALS, type Bar, type Interval } from '../../../lib/hl'
+import { endAt, useCandles } from '../../../lib/hooks'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
-import { bp, compact, pct, px as fmtPrice } from '../../../lib/num'
+import { closedRuns } from '../../../lib/hours'
+import { nameOf } from '../../../lib/markets'
+import { compact, pct, px as fmtPrice } from '../../../lib/num'
 import { usePainted } from '../../../lib/look'
+import { useSaved } from '../../../lib/saved'
 import { Segmented } from '../Segmented'
 import { Sheet } from '../Sheet'
 import { AsyncBody, SkeletonRows } from '../state'
@@ -30,34 +32,33 @@ import { TradeLayer, type Fill } from './tradeLayer'
 
 // MarketChart: the chart on Trade, on TradingView's lightweight-charts (canvas): it holds thousands of bars, pans and
 // zooms, and stacks panes on one time axis. Scrolling left pages in older history; the newest bar follows Hyperliquid's
-// websocket, batched to one update every couple of seconds (calm desk: no movement per tick). Candles, funding and premium
-// come straight from Hyperliquid's public API (lib/hl.ts). `lines` is the plan or trade on show and `context` the
+// websocket, batched to one update every couple of seconds (calm desk: no movement per tick). Candles
+// come straight from Hyperliquid's public API (lib/hl.ts); funding has a view of its own (FundingView.tsx). `lines` is the plan or trade on show and `context` the
 // liquidation and stop clusters (GET /api/levels); tradeLayer.ts draws what sits over the candles.
 
 type Timeframe = Interval
 const TIMEFRAMES = INTERVALS
 // Minutes stay lowercase so 1m and 1M (month) never read alike.
-const TF_LABEL: Record<Timeframe, string> = { '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H', '1d': '1D', '1w': '1W' }
-const TF_TITLE: Record<Timeframe, string> = { '5m': '5-minute candles', '15m': '15-minute candles', '1h': 'Hourly candles', '4h': '4-hour candles', '1d': 'Daily candles', '1w': 'Weekly candles' }
-const TF_OPTIONS = TIMEFRAMES.map((v) => ({ value: v, title: TF_TITLE[v], label: TF_LABEL[v] }))
+const TF_LABEL: Record<Timeframe, string> = { '1m': '1m', '3m': '3m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '2h': '2H', '4h': '4H', '12h': '12H', '1d': '1D', '1w': '1W' }
+const TF_TITLE: Record<Timeframe, string> = { '1m': '1-minute candles', '3m': '3-minute candles', '5m': '5-minute candles', '15m': '15-minute candles', '30m': '30-minute candles', '1h': 'Hourly candles', '2h': '2-hour candles', '4h': '4-hour candles', '12h': '12-hour candles', '1d': 'Daily candles', '1w': 'Weekly candles' }
+/** The six in the row; the rest are behind More. */
+const ROW: readonly Timeframe[] = ['5m', '15m', '1h', '4h', '1d', '1w']
+const options = (row: boolean) => TIMEFRAMES.filter((v) => ROW.includes(v) === row).map((v) => ({ value: v, title: TF_TITLE[v], label: TF_LABEL[v] }))
+const TF_ROW = options(true)
+const TF_MORE = options(false)
 
-type Overlay = 'vol' | 'levels' | 'fills' | 'funding' | 'premium'
+type Overlay = 'vol' | 'levels' | 'fills'
 const OVERLAYS: { id: Overlay; label: string; title: string }[] = [
   { id: 'vol', label: 'Volume', title: 'Amount traded in each candle, in coins' },
   { id: 'levels', label: 'Liquidations', title: 'Dollars liquidated at each price: shorts above in green, longs below in red. Grey is resting stops.' },
   { id: 'fills', label: 'Your fills', title: 'Where your own trades opened and closed' },
-  { id: 'funding', label: 'Funding', title: 'Hourly funding over each candle, as a yearly rate' },
-  { id: 'premium', label: 'Premium', title: 'The perp against the spot price it follows, in basis points' },
 ]
-const FRONT = OVERLAYS.slice(0, 3)
-const BEHIND = OVERLAYS.slice(3)
-/** What needs a pane or series of its own, so a rebuild. */
-const SERIES: readonly Overlay[] = ['vol', 'funding', 'premium']
 
 export type { PriceLevel }
 
-const DEFAULT_OVERLAYS: Record<Overlay, boolean> = { vol: true, levels: true, fills: true, funding: false, premium: false }
+const DEFAULT_OVERLAYS: Record<Overlay, boolean> = { vol: true, levels: true, fills: true }
 const PREFS_KEY = 'tradespace.chart.shown'
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean'
 
 /** Start loading the previous page when fewer than this many bars remain off the left edge. */
 const PREFETCH_BARS = 150
@@ -98,7 +99,7 @@ function fmtBarTime(ms: number, tf: Timeframe): string {
 }
 
 /** Index of the bar opening at `ms` (bars ascending), or -1. */
-function findBar(bars: ChartBar[], ms: number): number {
+function findBar(bars: Bar[], ms: number): number {
   let lo = 0
   let hi = bars.length - 1
   while (lo <= hi) {
@@ -114,8 +115,6 @@ function findBar(bars: ChartBar[], ms: number): number {
 interface Series {
   candle: ISeriesApi<'Candlestick'>
   vol?: ISeriesApi<'Histogram'>
-  funding?: ISeriesApi<'Histogram'>
-  premium?: ISeriesApi<'Line'>
   layer: TradeLayer
   colors: { up: string; down: string; upText: string; downText: string; act: string; muted: string }
 }
@@ -132,6 +131,10 @@ export function MarketChart({
   lines,
   context,
   fills,
+  full,
+  onFull,
+  start,
+  menu,
 }: {
   coin: string
   /** The price every other part of the page shows: the running candle ends at it. */
@@ -145,14 +148,19 @@ export function MarketChart({
   /** Liquidation and stop clusters. */
   context?: readonly PriceLevel[]
   fills?: readonly Fill[]
+  /** The chart covers the window. */
+  full: boolean
+  onFull: (on: boolean) => void
+  /** At the start of the row, and at the top of what More opens on a phone. */
+  start: ReactNode
+  menu: ReactNode
 }) {
-  const [prefs, setOverlays] = useState(loadPrefs)
-  const overlays = prefs
-  const candles = useCandles(coin, tf, overlays.funding || overlays.premium)
+  const [overlays, setOverlays] = useState(loadPrefs)
+  const candles = useCandles(coin, tf)
   const bars = useMemo(() => endAt(candles.bars, price, tf), [candles.bars, price, tf])
   const data = { ...candles, bars }
   const painted = usePainted()
-  const [logScale, setLogScale] = useState(false)
+  const [logScale, setLogScale] = useSaved('chart.log', false, isBool)
   const [viewOpen, setViewOpen] = useState(false)
   const viewRef = useRef<HTMLButtonElement>(null)
   const [hover, setHover] = useState<number | null>(null)
@@ -161,8 +169,8 @@ export function MarketChart({
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<Series | null>(null)
   const [chartVersion, setChartVersion] = useState(0)
-  const pushed = useRef<{ version: number; generation: number; first: number; last: number; len: number; funded: boolean } | null>(null)
-  /** Last visible time range, so a rebuild (dark or light, pane toggle) keeps the view. */
+  const pushed = useRef<{ version: number; generation: number; first: number; last: number; len: number } | null>(null)
+  /** Last visible time range, so a rebuild (dark or light, volume on or off) keeps the view. */
   const view = useRef<{ generation: number; range: { from: Time; to: Time } } | null>(null)
 
   // Latest values for imperative callbacks.
@@ -174,8 +182,6 @@ export function MarketChart({
   hasMoreRef.current = data.hasMore
 
   const hasBars = data.bars.length > 0
-  // The chart is rebuilt when a pane comes or goes; the level lines are redrawn without a rebuild.
-  const overlayKey = SERIES.filter((id) => overlays[id]).join(',')
   const lastPrice = data.bars[data.bars.length - 1]?.c ?? 0
   const precision = precisionFor(lastPrice)
 
@@ -248,38 +254,6 @@ export function MarketChart({
       chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.09, bottom: 0.16 } })
     }
 
-    let pane = 1 // the funding strip, when on
-    const paneFactors: number[] = [5]
-    if (overlays.funding) {
-      series.funding = chart.addSeries(
-        HistogramSeries,
-        {
-          title: 'Funding APR',
-          priceLineVisible: false,
-          priceFormat: { type: 'custom', formatter: (v: number) => pct(v, 1), minMove: 0.01 },
-        },
-        pane++,
-      )
-      series.funding.createPriceLine({ price: 0, color: border, lineWidth: 1, lineStyle: 0, axisLabelVisible: false, title: '' })
-      paneFactors.push(1)
-    }
-    if (overlays.premium) {
-      series.premium = chart.addSeries(
-        LineSeries,
-        {
-          title: 'Premium bp',
-          color: text,
-          lineWidth: 1,
-          priceLineVisible: false,
-          priceFormat: { type: 'custom', formatter: (v: number) => bp(v / 1e4), minMove: 0.01 },
-        },
-        pane++,
-      )
-      series.premium.createPriceLine({ price: 0, color: border, lineWidth: 1, lineStyle: 0, axisLabelVisible: false, title: '' })
-      paneFactors.push(1)
-    }
-    chart.panes().forEach((p, i) => p.setStretchFactor(paneFactors[i] ?? 1))
-
     chartRef.current = chart
     seriesRef.current = series
     pushed.current = null
@@ -311,7 +285,7 @@ export function MarketChart({
       seriesRef.current = null
     }
     // tf is read for axis formatting; a tf change also swaps the data generation.
-  }, [painted, overlayKey, hasBars, tf]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [painted, overlays.vol, hasBars, tf]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal })
@@ -320,6 +294,14 @@ export function MarketChart({
   useEffect(() => {
     seriesRef.current?.candle.applyOptions({ priceFormat: { type: 'custom', formatter: (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision }), minMove: 1 / 10 ** precision } })
   }, [precision, chartVersion])
+
+  // The hours its own market is closed, for one that follows a stock, an index or a commodity.
+  const [firstBar, lastBar] = [data.bars[0]?.t, data.bars[data.bars.length - 1]?.t]
+  const shut = useMemo(
+    () => closedRuns(coin, barsRef.current.map((b) => b.t), INTERVAL_MS[tf]),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [coin, tf, firstBar, lastBar, data.bars.length],
+  )
 
   // ── the plan's lines: dashed, with the price on the scale and its word at the left ──
   const plan = useMemo(() => (lines ?? []).filter((l) => Number.isFinite(l.price) && l.price > 0), [lines])
@@ -367,8 +349,8 @@ export function MarketChart({
   }, [lastPrice, lastUp, chartVersion])
 
   useEffect(() => {
-    seriesRef.current?.layer.set({ clusters, plan, fills: overlays.fills ? (fills ?? []) : [], times: data.bars.map((b) => b.t) })
-  }, [clusters, plan, fills, overlays.fills, data.bars, chartVersion])
+    seriesRef.current?.layer.set({ clusters, plan, fills: overlays.fills ? (fills ?? []) : [], shut, times: data.bars.map((b) => b.t) })
+  }, [clusters, plan, fills, overlays.fills, data.bars, shut, chartVersion])
 
   // ── data: full set on replace/prepend, incremental update for the live bar ──
   useEffect(() => {
@@ -379,12 +361,10 @@ export function MarketChart({
     const prev = pushed.current
     const first = bars[0]!.t
     const last = bars[bars.length - 1]!.t
-    const volColor = (b: ChartBar) => alpha(b.c >= b.o ? s.colors.up : s.colors.down, 0.35)
-    const fundColor = (v: number) => alpha(v >= 0 ? s.colors.up : s.colors.down, 0.6)
+    const volColor = (b: Bar) => alpha(b.c >= b.o ? s.colors.up : s.colors.down, 0.35)
 
     const liveOnly =
       prev != null &&
-      prev.funded === (data.fundingFrom != null) &&
       prev.version === chartVersion &&
       prev.generation === data.generation &&
       prev.first === first &&
@@ -407,11 +387,6 @@ export function MarketChart({
             : null
       s.candle.setData(bars.map((b) => ({ time: sec(b.t), open: b.o, high: b.h, low: b.l, close: b.c })))
       s.vol?.setData(bars.map((b) => ({ time: sec(b.t), value: b.v, color: volColor(b) })))
-      s.funding?.setData(
-        bars.map((b) => (b.f == null ? { time: sec(b.t) } : { time: sec(b.t), value: fundingAprPct(b.f), color: fundColor(b.f) })),
-      )
-      s.premium?.setData(bars.map((b) => (b.p == null ? { time: sec(b.t) } : { time: sec(b.t), value: b.p * 1e4 })))
-
       if (keep) {
         ts.setVisibleRange(keep)
       } else {
@@ -422,8 +397,8 @@ export function MarketChart({
       const range = ts.getVisibleLogicalRange()
       if (range && range.from < PREFETCH_BARS && data.hasMore) queueMicrotask(() => loadOlderRef.current())
     }
-    pushed.current = { version: chartVersion, generation: data.generation, first, last, len: bars.length, funded: data.fundingFrom != null }
-  }, [data.bars, data.generation, data.hasMore, data.fundingFrom, chartVersion])
+    pushed.current = { version: chartVersion, generation: data.generation, first, last, len: bars.length }
+  }, [data.bars, data.generation, data.hasMore, chartVersion])
 
   // ── live: newest bar over the websocket, one batch per PRICE_CADENCE_MS (the latest value of each bar, so a bar
   // that closes inside a window keeps its close); refetch the head after a drop ──
@@ -451,7 +426,7 @@ export function MarketChart({
   }, [data.bars, hover])
 
   const toggle = (id: Overlay) => {
-    const next = { ...prefs, [id]: !prefs[id] }
+    const next = { ...overlays, [id]: !overlays[id] }
     setOverlays(next)
     savePrefs(next)
   }
@@ -461,27 +436,39 @@ export function MarketChart({
       {label}
     </button>
   )
-  const some = (list: typeof OVERLAYS) => list.map((o) => check(overlays[o.id], o.label, o.title, () => toggle(o.id)))
+  const toggles = OVERLAYS.map((o) => check(overlays[o.id], o.label, o.title, () => toggle(o.id)))
 
   return (
     <>
       <div className="chart-toolbar">
-        <Segmented label="Time frame" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
+        {start}
+        <Segmented label="Time frame" options={TF_ROW} value={tf} onChange={onTfChange} />
         <span className="bar-gap max-lg:hidden" aria-hidden="true" />
         <div className="max-lg:hidden">
           <div role="group" aria-label="Show on the chart" className="toggles">
-            {some(FRONT)}
+            {toggles}
           </div>
         </div>
         <button ref={viewRef} type="button" className="app-nav-link ml-auto" aria-haspopup="dialog" aria-expanded={viewOpen} onClick={() => setViewOpen(true)}>
-          <span className="lg:hidden">Show</span>
-          <span className="max-lg:hidden">More</span> <span className="chev" aria-hidden="true" />
+          {ROW.includes(tf) ? 'More' : <b>{TF_LABEL[tf]}</b>} <span className="chev" aria-hidden="true" />
         </button>
-        <Sheet open={viewOpen} onClose={() => setViewOpen(false)} anchor={viewRef} label="Show on the chart" width={260}>
-          <div role="group" aria-label="Show on the chart" className="toggles p-3">
-            <span className="contents lg:hidden">{some(FRONT)}</span>
-            {some(BEHIND)}
-            {check(logScale, 'Log scale', 'Equal distances are equal percent moves', () => setLogScale((v) => !v))}
+        <Sheet open={viewOpen} onClose={() => setViewOpen(false)} anchor={viewRef} label="Chart" width={300}>
+          <div className="chart-menu">
+            {menu}
+            <h3>Time frame</h3>
+            <Segmented label="More time frames" options={TF_MORE} value={tf} onChange={onTfChange} />
+            <h3>On the chart</h3>
+            <div className="lg:hidden">
+              <div role="group" aria-label="Show on the chart" className="toggles">
+                {toggles}
+              </div>
+            </div>
+            <div role="group" aria-label="More on the chart" className="toggles">
+              {check(logScale, 'Log scale', 'Equal distances are equal percent moves', () => setLogScale(!logScale))}
+            </div>
+            <button type="button" className="btn" onClick={() => (setViewOpen(false), onFull(!full))}>
+              {full ? 'Leave full screen' : 'Full screen'}
+            </button>
           </div>
         </Sheet>
       </div>
@@ -499,13 +486,13 @@ export function MarketChart({
               <span className="text-xs text-text-secondary text-center busy-label">Loading candles…</span>
             </div>
           }
-          empty={{ label: `Hyperliquid has no ${TF_LABEL[tf]} candles for ${coin}. Check the ticker: it must be a perp listed there.` }}
+          empty={{ label: `Hyperliquid has no ${TF_LABEL[tf]} candles for ${nameOf(coin)}.` }}
           onRetry={data.reload}
         >
           {() => (
             <div className="relative flex-1 min-h-0">
               {legendBar && <BarLine {...legendBar} />}
-              <div ref={containerRef} className="absolute inset-0" role="img" aria-label={`${coin} ${tf} price chart with ${OVERLAYS.filter((o) => overlays[o.id]).map((o) => o.label).join(', ')}`} />
+              <div ref={containerRef} className="absolute inset-0" role="img" aria-label={`${nameOf(coin)} ${tf} price chart with ${OVERLAYS.filter((o) => overlays[o.id]).map((o) => o.label).join(', ')}`} />
               {data.loadingOlder && <span className="absolute left-2 bottom-8 text-xs text-text-secondary busy-label">Loading history…</span>}
             </div>
           )}
@@ -516,7 +503,7 @@ export function MarketChart({
 }
 
 /** The bar under the cursor in one line over the candles. The chart keeps its top free for it. */
-function BarLine({ bar, prev }: { bar: ChartBar; prev: ChartBar | null }) {
+function BarLine({ bar, prev }: { bar: Bar; prev: Bar | null }) {
   const change = prev && prev.c > 0 ? (bar.c / prev.c - 1) * 100 : 0
   const tone = change > 0 ? 'text-green-text' : change < 0 ? 'text-red-text' : 'text-text-secondary'
   const cell = (label: string, title: string, value: string) => (

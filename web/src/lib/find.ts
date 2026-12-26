@@ -1,5 +1,6 @@
 // Find (Ctrl K): what it lists for what is typed. It only ever opens something; nothing here reaches the server. Pure.
 import type { ChartLevelsView } from './api'
+import { alsoOf, nameOf, tickerOf } from './markets'
 
 export interface FindItem {
   id: string
@@ -8,6 +9,8 @@ export interface FindItem {
   note?: string
   /** Set on a coin: the preview reads it. */
   coin?: string
+  /** A second short name shown beside the first: SP500 for the S&P 500. */
+  ticker?: string
   /** Other words it answers to. */
   also?: string
 }
@@ -28,13 +31,16 @@ export interface FindSources {
 }
 
 const COINS = 8
-const coinItem = (coin: string, note?: string): FindItem => ({ id: `coin:${coin}`, label: coin, coin, note })
+const coinItem = (coin: string, note?: string): FindItem => ({ id: `coin:${coin}`, label: nameOf(coin), coin, note, ...(nameOf(coin) === coin ? {} : { ticker: tickerOf(coin) }), also: alsoOf(coin) })
+/** How well a market answers to what is typed, 0 the best; null when it doesn't. */
+export const rankCoin = (coin: string, want: string) => rank(coinItem(coin), want.trim().toLowerCase())
 
 /** 0 is the whole name, 1 its start, 2 the start of a later word, 3 anywhere; null is no match. */
 function rank(item: FindItem, want: string): number | null {
+  const names = [item.label, item.ticker ?? ''].map((n) => n.toLowerCase())
+  if (names.includes(want)) return 0
+  if (names.some((n) => n.startsWith(want))) return 1
   const name = item.label.toLowerCase()
-  if (name === want) return 0
-  if (name.startsWith(want)) return 1
   const all = `${name} ${item.note ?? ''} ${item.also ?? ''}`.toLowerCase()
   if (all.split(/[\s:]+/).some((w) => w.startsWith(want))) return 2
   return all.includes(want) ? 3 : null

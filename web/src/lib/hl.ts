@@ -9,9 +9,9 @@
 export const HL_INFO = 'https://api.hyperliquid.xyz/info'
 export const HL_WS = 'wss://api.hyperliquid.xyz/ws'
 
-export const INTERVALS = ['5m', '15m', '1h', '4h', '1d', '1w'] as const
+export const INTERVALS = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '12h', '1d', '1w'] as const
 export type Interval = (typeof INTERVALS)[number]
-export const INTERVAL_MS: Record<Interval, number> = { '5m': 300_000, '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000, '1w': 604_800_000 }
+export const INTERVAL_MS: Record<Interval, number> = { '1m': 60_000, '3m': 180_000, '5m': 300_000, '15m': 900_000, '30m': 1_800_000, '1h': 3_600_000, '2h': 7_200_000, '4h': 14_400_000, '12h': 43_200_000, '1d': 86_400_000, '1w': 604_800_000 }
 
 export interface Bar {
   /** Open time, ms. */
@@ -69,14 +69,14 @@ export interface Book {
 }
 
 type InfoBody =
-  | { type: 'metaAndAssetCtxs' }
+  | { type: 'metaAndAssetCtxs'; dex?: string }
   | { type: 'allMids' }
   | { type: 'candleSnapshot'; req: { coin: string; interval: Interval; startTime: number; endTime: number } }
   | { type: 'fundingHistory'; coin: string; startTime: number; endTime?: number }
   | { type: 'l2Book'; coin: string; nSigFigs?: number }
   | { type: 'recentTrades'; coin: string }
   | { type: 'predictedFundings' }
-  | { type: 'perpsAtOpenInterestCap' }
+  | { type: 'perpsAtOpenInterestCap'; dex?: string }
 
 const TTL_MS: Record<InfoBody['type'], number> = { metaAndAssetCtxs: 4_000, allMids: 10_000, candleSnapshot: 30_000, fundingHistory: 5 * 60_000, l2Book: 2_000, recentTrades: 4_000, predictedFundings: 60_000, perpsAtOpenInterestCap: 60_000 }
 const TIMEOUT_MS = 20_000
@@ -179,8 +179,14 @@ export function parseMarkets(raw: RawMeta): Market[] {
 /** Hourly funding as a yearly percent: rate × 24 × 365 × 100. */
 export const fundingAprPct = (hourly: number) => hourly * 24 * 365 * 100
 
+/** trade.xyz's rows as last read: they stay through a read of theirs that fails. */
+let xyzRows: Market[] = []
+/** Hyperliquid's own perps and trade.xyz's, whose names start with "xyz:". */
 export async function hlMarkets(opts?: { fetchFn?: FetchFn; fresh?: boolean }): Promise<Market[]> {
-  return parseMarkets(await hlInfo<RawMeta>({ type: 'metaAndAssetCtxs' }, opts))
+  const read = async (dex?: string) => parseMarkets(await hlInfo<RawMeta>({ type: 'metaAndAssetCtxs', ...(dex ? { dex } : {}) }, opts))
+  const [own, xyz] = await Promise.all([read(), read('xyz').catch(() => xyzRows)])
+  xyzRows = xyz
+  return [...own, ...xyz]
 }
 
 export async function hlMids(opts?: { fetchFn?: FetchFn; fresh?: boolean }): Promise<Record<string, number>> {
@@ -226,39 +232,6 @@ export async function hlFunding(coin: string, startTime: number, maxPages = 3, o
     from = pts[pts.length - 1]!.t + 1
   }
   return out
-}
-
-/** Mean hourly funding rate inside each bar; null where the history has no hour for it. Pure. */
-export function fundingPerBar(bars: readonly Bar[], funding: readonly FundingPoint[], interval: Interval): (number | null)[] {
-  return meanPerBar(bars, funding, interval, (p) => p.rate)
-}
-
-/** Mean hourly premium (mark against oracle, a fraction) inside each bar, from the same funding rows. Pure. */
-export function premiumPerBar(bars: readonly Bar[], funding: readonly FundingPoint[], interval: Interval): (number | null)[] {
-  return meanPerBar(bars, funding, interval, (p) => p.premium)
-}
-
-function meanPerBar(bars: readonly Bar[], funding: readonly FundingPoint[], interval: Interval, pick: (p: FundingPoint) => number | null): (number | null)[] {
-  const step = INTERVAL_MS[interval]
-  const hour = 3_600_000
-  // Funding settles on the hour for the hour just ended; file each rate under the hour it covers.
-  const byHour = new Map<number, number>()
-  for (const p of funding) {
-    const v = pick(p)
-    if (v != null) byHour.set(Math.round(p.t / hour) * hour - hour, v)
-  }
-  return bars.map((b) => {
-    let sum = 0
-    let n = 0
-    for (let h = Math.floor(b.t / hour) * hour; h < b.t + step; h += hour) {
-      const r = byHour.get(h)
-      if (r != null) {
-        sum += r
-        n++
-      }
-    }
-    return n ? sum / n : null
-  })
 }
 
 export interface RawBook {
@@ -323,7 +296,7 @@ export async function hlPredicted(coin: string, opts?: { fetchFn?: FetchFn }): P
 }
 
 /** Perps at their open-interest cap (new positions can only reduce). */
-export async function hlOiCapped(opts?: { fetchFn?: FetchFn }): Promise<string[]> {
-  const raw = await hlInfo<string[] | null>({ type: 'perpsAtOpenInterestCap' }, opts)
+export async function hlOiCapped(dex?: string, opts?: { fetchFn?: FetchFn }): Promise<string[]> {
+  const raw = await hlInfo<string[] | null>({ type: 'perpsAtOpenInterestCap', ...(dex ? { dex } : {}) }, opts)
   return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
 }

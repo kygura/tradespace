@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Button, EmptyBlock, ErrorBlock, Panel, SetupsLog, SkeletonRows } from '../components'
+import { Button, EmptyBlock, ErrorBlock, Panel, SetupsLog, SkeletonRows, Tag } from '../components'
 import { usePageTitle } from '../components/PageContainer'
 import { Tabs } from '../components/Tabs'
-import { MarketChart } from '../components/charts/MarketChart'
+import { ChartPanel } from '../components/charts/ChartPanel'
 import type { Fill } from '../components/charts/tradeLayer'
 import { PerpHeader } from '../components/charts/PerpHeader'
 import { PlanForm } from '../components/plan/PlanForm'
@@ -11,13 +11,15 @@ import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, rowL
 import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { LevelsBook, OrderBook, TradesList } from '../components/trade/LevelsBook'
 import { CoinPicker } from '../components/trade/Markets'
-import { levelsApi, type ChartLevelsView } from '../../lib/api'
+import { type ChartLevelsView } from '../../lib/api'
 import { contextLines, entryLines, pickSetup, setupLines, type PriceLevel } from '../../lib/chart-levels'
 import { noteCoin, useCoins } from '../../lib/coins'
 import { INTERVALS } from '../../lib/hl'
 import { useDesk } from '../../lib/desk'
 import { useStoredTf, useVisiblePoll } from '../../lib/hooks'
+import { readLevels } from '../../lib/levels'
 import { live, useMarkets } from '../../lib/live'
+import { findMarket, nameOf, notOn, pairOf } from '../../lib/markets'
 import { marketText } from '../../lib/marketText'
 import { px } from '../../lib/num'
 import { oneOf, readSaved, save, useSaved } from '../../lib/saved'
@@ -44,7 +46,7 @@ export function Trade() {
   const here = useLocation()
   const link = here.state as TradeLink | null
   const [params] = useSearchParams()
-  const { state, stateAt, stateError, stateRetrying, refresh } = useDesk()
+  const { account, state, stateAt, stateError, stateRetrying, refresh } = useDesk()
   const now = useMinuteNow()
   const coins = useCoins()
   const [keptTf, keepTf] = useStoredTf()
@@ -58,20 +60,27 @@ export function Trade() {
   const [unit, setUnit] = useSaved<(typeof UNIT)[number]>('book.unit', 'coin', oneOf(UNIT))
   const [ticket, setTicket] = useState(!!link?.ticket)
   const [typed, setTyped] = useState<PriceLevel[]>(NONE)
+  const [full, setFull] = useState(false)
   const [pane, setPane] = useState<'chart' | 'levels'>('chart')
   const [want, setWant] = useState<{ n: number; side?: Side; price?: number; focus?: boolean } | null>(null)
   const [picked, setPicked] = useState<(Pick & { coin: string }) | null>(null)
 
   const asked = isCoin(param) ? param : (readSaved('trade.coin', isCoin) ?? 'BTC')
-  const known = live.get().rows?.find((m) => m.coin.toLowerCase() === asked.toLowerCase())?.coin ?? null
+  const known = findMarket(live.get().rows, asked)?.coin ?? null
   const markets = useMarkets(known ? [known] : [])
-  const market = useMemo(() => markets.data?.find((m) => m.coin.toLowerCase() === asked.toLowerCase()) ?? null, [markets.data, asked])
+  const market = useMemo(() => findMarket(markets.data, asked), [markets.data, asked])
   const coin = market?.coin ?? asked
-  usePageTitle(coin)
+  /** As the journal and the ticket write it. */
+  const pair = pairOf(coin, markets.data)
+  const isHere = (name: string) => (findMarket(markets.data, name)?.coin ?? name) === coin
+  usePageTitle(nameOf(coin))
+  const settled = !!markets.data || !!markets.error
   useEffect(() => {
+    // "SP500" in the address is xyz:SP500 once the markets are read; one market isn't two in the list of recent ones.
+    if (!settled) return
     save('trade.coin', coin)
     noteCoin(coin)
-  }, [coin])
+  }, [coin, settled])
 
   // The address always names the coin, the timeframe and the tab, so a copied one opens the same view. Coins are steps
   // that Back returns through; a timeframe or a tab isn't.
@@ -98,10 +107,13 @@ export function Trade() {
   }
 
   // Every 5 minutes: the stop map changes every 15, and each read costs the store.
-  const levels = useVisiblePoll(() => levelsApi.get(coin), 300_000, [coin])
+  const levels = useVisiblePoll(() => readLevels(coin, pair), 300_000, [coin, pair])
   const view = levels.data?.coin === coin.toUpperCase() ? levels.data : null
 
-  const go = (c: string) => c !== coin && navigate(address(c))
+  const go = (name: string) => {
+    const c = findMarket(markets.data, name)?.coin ?? name
+    if (c !== coin) navigate(address(c))
+  }
   const draw = (c: string, p: Pick) => {
     setPicked({ ...p, coin: c })
     go(c)
@@ -110,12 +122,12 @@ export function Trade() {
   // One trade's levels at a time: what was picked, else the trade that is on, else the first live setup. What is typed in
   // the ticket goes on top.
   const pick: Pick | null =
-    picked?.coin.toUpperCase() === coin.toUpperCase()
+    picked && isHere(picked.coin)
       ? picked
       : link?.pick
         ? link.pick
         : (() => {
-            const on = state && liveRows(state).find((r) => r.pair === coin)
+            const on = state && liveRows(state).find((r) => isHere(r.pair))
             if (on) return { key: on.id, title: '', lines: rowLines(on) }
             const id = pickSetup(view, null)
             return id ? { key: id, title: '', lines: setupLines(view, id) } : null
@@ -132,11 +144,12 @@ export function Trade() {
   const fills = useMemo<Fill[]>(
     () =>
       (state?.rows ?? []).flatMap((r) => {
-        if (r.pair !== coin || r.status === 'planned' || r.status === 'blocked') return []
+        if (!isHere(r.pair) || r.status === 'planned' || r.status === 'blocked') return []
         const at = (iso: string | null, price: number | null, buy: boolean) => (price != null && ms(iso) > 0 ? [{ t: ms(iso), price, buy }] : [])
         return [...at(r.opened, r.entry, r.side === 'long'), ...at(r.closed, r.exit, r.side === 'short')]
       }),
-    [state?.rows, coin],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state?.rows, coin, settled],
   )
   // Under 1024 px the ticket is a sheet, so a side or a price pressed on the page brings it up.
   const ask = (w: { side?: Side; price?: number; focus?: boolean }) => {
@@ -152,6 +165,16 @@ export function Trade() {
     answered.current = asks
     ask({ focus: true })
   }, [asks])
+  useEffect(() => {
+    if (!full) return
+    const close = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('dialog[open]') && setFull(false)
+    document.addEventListener('keydown', close)
+    document.documentElement.classList.add('has-full')
+    return () => {
+      document.removeEventListener('keydown', close)
+      document.documentElement.classList.remove('has-full')
+    }
+  }, [full])
   const planButton = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const closeTicket = useCallback(() => {
@@ -164,13 +187,13 @@ export function Trade() {
 
   return (
     <>
-      <h1 className="sr-only">Trade {coin}</h1>
+      <h1 className="sr-only">Trade {nameOf(coin)}</h1>
       {state && problem && <ErrorBlock since={stateAt} message={problem} onRetry={() => void refresh()} />}
       {!problem && markets.data && markets.error && <ErrorBlock since={markets.readAt} message={markets.error} onRetry={markets.refetch} />}
-      <div className="trade" data-pane={pane} data-ticket={ticket || undefined}>
+      <div className="trade" data-pane={pane} data-ticket={ticket || undefined} data-full={full || undefined}>
         <Panel className="trade-chart" label="Chart">
-          <PerpHeader coin={coin} market={market} now={now}>
-            <CoinPicker markets={markets} coins={coins} coin={coin} onPick={pickCoin} />
+          <PerpHeader coin={coin} market={market} account={account} now={now}>
+            <CoinPicker markets={markets} coins={coins} coin={coin} account={account} now={now} onPick={pickCoin} />
           </PerpHeader>
           <div className="tabs pane-tabs">
             <button type="button" aria-pressed={pane === 'chart'} onClick={() => setPane('chart')}>
@@ -179,8 +202,13 @@ export function Trade() {
             <button type="button" aria-pressed={pane === 'levels'} onClick={() => setPane('levels')}>
               Levels
             </button>
+            {notOn(coin, account) && (
+              <span className="tabs-end">
+                <Tag tone="gray">Not on {notOn(coin, account)}</Tag>
+              </span>
+            )}
           </div>
-          <MarketChart coin={coin} price={market?.px ?? null} slow={markets.slow} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} />
+          <ChartPanel full={full} onFull={setFull} coin={coin} price={market?.px ?? null} slow={markets.slow} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} />
         </Panel>
 
         <Panel className="trade-side" label="Levels and setups">
@@ -207,7 +235,7 @@ export function Trade() {
         </Panel>
 
         {state ? (
-          <PlanForm state={state} now={now} coin={coin} mark={market?.px ?? null} onCoin={pickCoin} onLines={setTyped} want={want} open={ticket} onClose={closeTicket} />
+          <PlanForm state={state} now={now} coin={pair} mark={market?.px ?? null} onCoin={pickCoin} onLines={setTyped} want={want} open={ticket} onClose={closeTicket} />
         ) : (
           <Panel className="trade-ticket" label="Ticket">
             {missing}
@@ -257,7 +285,7 @@ function CopyButton({ text }: { text: () => string }) {
 
 /** The live setups on this coin, each with its prices; pressing one draws it on the chart. */
 function CoinSetups({ coin, view, shown, onShow }: { coin: string; view: ChartLevelsView | null; shown: string | null; onShow: (id: string) => void }) {
-  if (!view?.setups.length) return <EmptyBlock label={`No live setup on ${coin}.`} />
+  if (!view?.setups.length) return <EmptyBlock label={`No live setup on ${nameOf(coin)}.`} />
   return (
     <ul className="row-list">
       {view.setups.map((s) => {

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { accountName, openAccounts } from '../../lib/accountLine'
-import { framesApi, levelsApi, type ChartLevelsView } from '../../lib/api'
+import { framesApi, type ChartLevelsView } from '../../lib/api'
 import { recentCoins, useCoins } from '../../lib/coins'
 import { useDesk } from '../../lib/desk'
 import { bigLevels, findGroups, type FindItem } from '../../lib/find'
@@ -9,6 +9,8 @@ import { frameGlance } from '../../lib/frames'
 import type { Market } from '../../lib/hl'
 import { useVisiblePoll } from '../../lib/hooks'
 import { useMarkets } from '../../lib/live'
+import { readLevels } from '../../lib/levels'
+import { findMarket, nameOf } from '../../lib/markets'
 import { LOOKS, useLook } from '../../lib/look'
 import { pct, px, signClass, usdCompact } from '../../lib/num'
 import { ALL_PAGES } from '../../lib/places'
@@ -48,7 +50,7 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
   const by = useMemo(() => new Map((markets.data ?? []).map((m) => [m.coin, m])), [markets.data])
   const everyCoin = useMemo(() => [...mine, ...[...(markets.data ?? [])].sort((a, b) => b.volumeUsd - a.volumeUsd).map((m) => m.coin)], [mine, markets.data])
   const groups = findGroups(query, {
-    open: state ? liveRows(state).map((r) => r.pair) : [],
+    open: state ? liveRows(state).map((r) => findMarket(markets.data, r.pair)?.coin ?? r.pair) : [],
     recent,
     coins: everyCoin,
     pages: ALL_PAGES.map((p) => ({ id: `page:${p.to}`, label: p.label, note: p.section })),
@@ -112,7 +114,9 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
                 <h3 aria-hidden="true">{g.title}</h3>
                 {g.items.map((item) => (
                   <div key={item.id} id={`${id}-${item.id}`} role="option" aria-selected={item === on} className="find-row" onPointerMove={() => item !== on && setAt(items.indexOf(item))} onClick={() => pick(item)}>
-                    <span>{item.label}</span>
+                    <span>
+                      {item.label} {item.ticker && item.ticker !== item.label && <small>{item.ticker}</small>}
+                    </span>
                     {item.coin ? <Price market={by.get(item.coin)} note={item.note} /> : item.note && <small>{item.note}</small>}
                   </div>
                 ))}
@@ -153,7 +157,7 @@ function Preview({ coin, market }: { coin: string | null; market: Market | undef
     if (!coin || known) return
     let gone = false
     const t = setTimeout(() => {
-      levelsApi.get(coin).then(
+      readLevels(coin).then(
         (v) => !gone && setViews((all) => ({ ...all, [coin]: v })),
         () => !gone && setViews((all) => ({ ...all, [coin]: 'failed' })),
       )
@@ -175,7 +179,7 @@ function Preview({ coin, market }: { coin: string | null; market: Market | undef
     <aside className="find-side" aria-label="Preview">
       {coin && (
         <section>
-          <h3>{coin}</h3>
+          <h3>{nameOf(coin)}</h3>
           {market && (
             <p className="m-0 tabular">
               <b>{px(market.px)}</b> <span className={signClass(market.changePct)}>{pct(market.changePct)}</span>

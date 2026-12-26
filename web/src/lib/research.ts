@@ -6,9 +6,6 @@ import { reasonText } from './errors'
 import { px } from './num'
 import type { NoteFit, Plan, PlanResearchStatus, PlanThesisFit, ResearchStance, Side, Source, Thesis, ThesisCheck } from './types'
 
-/** The coins the desk always shows (Today's markets). */
-export const UNIVERSE = ['BTC', 'ETH', 'HYPE', 'SOL', 'LIT', 'ZEC', 'XPL']
-
 /** "eth", "ETH-PERP", "ETH/USDC" → "ETH". Upper-case letters and digits only, as the server keys theses (kPEPE → KPEPE). */
 export function coinOf(pair: string): string {
   const base = pair.trim().split(/[-/:\s]/)[0] ?? ''

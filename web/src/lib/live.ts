@@ -9,6 +9,7 @@ import { hlMarkets, marketOf, type Market, type RawCtx } from './hl'
 import type { HlSub } from './hl-ws'
 import { hlSocket } from './hlWs'
 import type { Loaded } from './hooks'
+import { findMarket } from './markets'
 
 /** No message for this long and the stream counts as silent. */
 export const SILENT_MS = 10_000
@@ -161,6 +162,12 @@ export function useMarkets(watch: readonly string[] = []): Markets {
     return () => offs.forEach((off) => off())
   }, [key])
   return { data: v.rows, loading: v.loading, error: v.error, status: v.status, readAt: v.readAt, refetch: live.refetch, slow: v.slow }
+}
+
+/** The same, streaming the markets that `names` mean, as the journal or the desk writes them. */
+export function useMarketsOf(names: readonly string[]): Markets {
+  const all = useMarkets()
+  return useMarkets(names.flatMap((n) => findMarket(all.data, n)?.coin ?? []))
 }
 
 /** One coin's row; it draws again only when that row changes. */

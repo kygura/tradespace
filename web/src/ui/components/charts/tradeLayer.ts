@@ -26,6 +26,8 @@ export interface LayerData {
   clusters: readonly PriceLevel[]
   plan: readonly PriceLevel[]
   fills: readonly Fill[]
+  /** The candles in closed hours, first and last of each run. */
+  shut: readonly (readonly [number, number])[]
   /** Opening times of the candles, to place a fill on its own. */
   times: readonly number[]
 }
@@ -68,7 +70,7 @@ export function spread(ys: readonly number[], gap: number): number[] {
 
 export class TradeLayer implements ISeriesPrimitive<Time> {
   private on: SeriesAttachedParameter<Time> | null = null
-  private data: LayerData = { clusters: [], plan: [], fills: [], times: [] }
+  private data: LayerData = { clusters: [], plan: [], fills: [], shut: [], times: [] }
   constructor(private readonly c: LayerColors) {}
 
   attached(p: SeriesAttachedParameter<Time>) {
@@ -104,6 +106,13 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
 
   private under(x: CanvasRenderingContext2D, w: number, h: number) {
     const { c, data } = this
+    const scale = this.on?.chart.timeScale()
+    const half = (scale?.options().barSpacing ?? 0) / 2
+    x.fillStyle = alpha(c.muted, 0.1)
+    for (const [a, b] of data.shut) {
+      const [l, r] = [a, b].map((t) => scale?.timeToCoordinate((t / 1000) as UTCTimestamp) ?? null)
+      if (l != null && r != null && r + half > 0 && l - half < w) x.fillRect(l - half, 0, r - l + 2 * half, h)
+    }
     // The plan: what it risks and what it aims for, in the free space right of the last candle.
     const of = (...k: PriceLevel['kind'][]) => data.plan.filter((l) => k.includes(l.kind)).map((l) => l.price)
     const entries = of('entry')

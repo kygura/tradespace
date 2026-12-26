@@ -2,9 +2,11 @@ import { useId, type ReactNode } from 'react'
 import { fundingIn } from '../../../lib/depth'
 import { fundingAprPct, hlOiCapped, hlPredicted, predictedAprPct, type Market } from '../../../lib/hl'
 import { useVisiblePoll } from '../../../lib/hooks'
+import { isXyz, nameOf, notOn } from '../../../lib/markets'
 import { bp, pct, px, usdCompact } from '../../../lib/num'
 import { useSaved } from '../../../lib/saved'
 import { EasedNumber } from '../EasedNumber'
+import type { AcctId } from '../../../lib/types'
 import { Tag } from '../Tag'
 import { HowToRead, type Term } from '../HowToRead'
 
@@ -22,6 +24,7 @@ const TERMS: readonly Term[] = [
   ['Funding', 'The current hourly rate held for a year (× 8,760). Positive means longs pay shorts. It is paid every full hour; the minutes say how long until the next one.'],
   ['Premium', 'How far the perp trades from Hyperliquid’s reference spot price, in basis points (1 bp = 0.01%). Above zero the perp is rich to spot.'],
   ['Binance, Bybit', 'The next funding Hyperliquid predicts there, scaled to a year by that venue’s settlement interval so they compare.'],
+  ['Opens', 'When the stock exchange or the futures market behind this perp opens again, on your clock. The perp trades on until then, with nothing outside to follow. Those hours are shaded on the chart.'],
   ['At OI cap', 'Hyperliquid reports the perp at its open-interest cap: new positions can only reduce.'],
 ]
 
@@ -36,11 +39,12 @@ function Stat({ label, tone, children, wide = false, phone = false }: { label: R
 
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean'
 
-export function PerpHeader({ coin, market, now, children }: { coin: string; market: Market | null; now: number; children?: ReactNode }) {
+export function PerpHeader({ coin, market, account, now, children }: { coin: string; market: Market | null; account: AcctId; now: number; children?: ReactNode }) {
   const predicted = useVisiblePoll(() => hlPredicted(coin), 60_000, [coin])
-  const capped = useVisiblePoll(() => hlOiCapped(), 60_000)
+  const capped = useVisiblePoll(() => hlOiCapped(isXyz(coin) ? 'xyz' : undefined), 60_000, [isXyz(coin)])
   const [more, setMore] = useSaved('trade.more', false, isBool)
   const id = useId()
+  const off = notOn(coin, account)
   const sign = (x: number) => (x < 0 ? 'text-red-text' : 'text-green-text')
   const change = market ? pct(market.changePct) : '—'
   const oi = market ? usdCompact(market.oiUsd) : '—'
@@ -53,6 +57,11 @@ export function PerpHeader({ coin, market, now, children }: { coin: string; mark
           {market && <small className={sign(market.changePct)}>{change}</small>}
         </span>
         {capped.data?.includes(coin) && <Tag tone="amber">At OI cap</Tag>}
+        {off && (
+          <span className="max-lg:hidden">
+            <Tag tone="gray">Not on {off}</Tag>
+          </span>
+        )}
         <dl className="stats-row">
           <Stat label="24 hours" wide tone={market ? sign(market.changePct) : undefined}>
             {change}
@@ -62,7 +71,8 @@ export function PerpHeader({ coin, market, now, children }: { coin: string; mark
             {oi}
           </Stat>
           <Stat label={<>Funding<span className="max-lg:hidden"> in {fundingIn(now)} min</span></>} tone={market ? sign(market.funding) : undefined}>
-            {market ? `${pct(fundingAprPct(market.funding), 1)} a year` : '—'}
+            {market ? pct(fundingAprPct(market.funding), 1) : '—'}
+            <span className="max-lg:hidden"> a year</span>
           </Stat>
         </dl>
         <span className="stats-help">
@@ -71,7 +81,7 @@ export function PerpHeader({ coin, market, now, children }: { coin: string; mark
           </button>
           <span className="max-lg:hidden">
             <HowToRead inline icon terms={TERMS}>
-              {market ? px(market.oracle) : '—'} is {coin}’s reference spot price right now.
+              {market ? px(market.oracle) : '—'} is {nameOf(coin)}’s reference spot price right now.
             </HowToRead>
           </span>
         </span>

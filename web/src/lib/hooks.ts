@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errText } from './errors'
 import { oneOf, useSaved } from './saved'
-import { fundingPerBar, premiumPerBar, hlCandles, hlFunding, INTERVAL_MS, INTERVALS, type Bar, type Interval } from './hl'
+import { hlCandles, INTERVAL_MS, INTERVALS, type Bar, type Interval } from './hl'
 
 const statusOf = (e: unknown) => (typeof (e as { status?: unknown } | null)?.status === 'number' ? (e as { status: number }).status : null)
 
@@ -71,38 +71,29 @@ export function useVisiblePoll<T>(load: () => Promise<T>, intervalMs: number | n
   return { ...state, readAt: state.data == null ? null : lastOk.current, refetch: run }
 }
 
-export interface ChartBar extends Bar {
-  /** Mean hourly funding rate during the bar; null when not loaded. */
-  f: number | null
-  /** Mean hourly premium (mark against oracle, a fraction) during the bar, from the same funding rows; null when not loaded. */
-  p: number | null
-}
-
 export interface Candles {
-  bars: ChartBar[]
+  bars: Bar[]
   /** Bumped on every replace (not on append/prepend) so the chart can refit. */
   generation: number
   loading: boolean
   loadingOlder: boolean
   hasMore: boolean
   error: string | null
-  /** Open time of the oldest bar that has funding; null when none. */
-  fundingFrom: number | null
 }
 
 const PAGE = 500
 const HEAD_REFRESH = 60
-const EMPTY: Candles = { bars: [], generation: 0, loading: true, loadingOlder: false, hasMore: false, error: null, fundingFrom: null }
+const EMPTY: Candles = { bars: [], generation: 0, loading: true, loadingOlder: false, hasMore: false, error: null }
 
-function merge(bars: ChartBar[], incoming: ChartBar[]): ChartBar[] {
+function merge(bars: Bar[], incoming: Bar[]): Bar[] {
   if (incoming.length === 0) return bars
   const byT = new Map(bars.map((b) => [b.t, b]))
-  for (const b of incoming) byT.set(b.t, { ...b, f: b.f ?? byT.get(b.t)?.f ?? null, p: b.p ?? byT.get(b.t)?.p ?? null })
+  for (const b of incoming) byT.set(b.t, b)
   return [...byT.values()].sort((a, b) => a.t - b.t)
 }
 
 /** The bars with the running one ending at the live price, so the last candle and the price on the scale are one figure. Pure. */
-export function endAt(bars: ChartBar[], price: number | null, interval: Interval, now = Date.now()): ChartBar[] {
+export function endAt(bars: Bar[], price: number | null, interval: Interval, now = Date.now()): Bar[] {
   const last = bars[bars.length - 1]
   if (!last || !price || price === last.c || now >= last.t + INTERVAL_MS[interval]) return bars
   return [...bars.slice(0, -1), { ...last, c: price, h: Math.max(last.h, price), l: Math.min(last.l, price) }]
@@ -111,11 +102,11 @@ export function endAt(bars: ChartBar[], price: number | null, interval: Interval
 /**
  * Paged candles for one coin and interval, from candleSnapshot. The first page is the latest 500 bars; `loadOlder`
  * fetches the page before the oldest bar held, `refreshHead` re-reads the newest bars, `applyLive` folds a streamed
- * candle into the last bar. With `withFunding`, hourly funding (up to 1500 hours back) is folded into the bars.
+ * candle into the last bar.
  */
-export function useCandles(coin: string, interval: Interval, withFunding: boolean) {
+export function useCandles(coin: string, interval: Interval) {
   const [state, setState] = useState<Candles>(EMPTY)
-  const key = `${coin}|${interval}|${withFunding}`
+  const key = `${coin}|${interval}`
   const keyRef = useRef(key)
   keyRef.current = key
   const olderInFlight = useRef(false)
@@ -124,26 +115,15 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
     const k = key
     setState((s) => ({ ...EMPTY, generation: s.generation }))
     hlCandles(coin, interval, PAGE)
-      .then(async (raw) => {
+      .then((raw) => {
         if (keyRef.current !== k) return
-        const bars: ChartBar[] = raw.map((b) => ({ ...b, f: null, p: null }))
-        setState((s) => ({ ...EMPTY, bars, generation: s.generation + 1, loading: false, hasMore: raw.length >= PAGE - 2 }))
-        if (!withFunding || raw.length === 0) return
-        const from = Math.max(raw[0]!.t, Date.now() - 1500 * 3_600_000)
-        const funding = await hlFunding(coin, from).catch(() => [])
-        if (keyRef.current !== k || funding.length === 0) return
-        setState((s) => {
-          const fs = fundingPerBar(s.bars, funding, interval)
-          const ps = premiumPerBar(s.bars, funding, interval)
-          const next = s.bars.map((b, i) => (fs[i] == null && ps[i] == null ? b : { ...b, f: fs[i] ?? b.f, p: ps[i] ?? b.p }))
-          return { ...s, bars: next, fundingFrom: next.find((b) => b.f != null)?.t ?? null }
-        })
+        setState((s) => ({ ...EMPTY, bars: raw, generation: s.generation + 1, loading: false, hasMore: raw.length >= PAGE - 2 }))
       })
       .catch((e: unknown) => {
         if (keyRef.current !== k) return
         setState((s) => ({ ...s, loading: false, error: errText(e) }))
       })
-  }, [coin, interval, withFunding, key])
+  }, [coin, interval, key])
 
   useEffect(() => {
     loadLatest()
@@ -158,7 +138,7 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
     hlCandles(coin, interval, PAGE, oldest.t)
       .then((raw) => {
         if (keyRef.current !== k) return
-        setState((s) => ({ ...s, bars: merge(raw.map((b) => ({ ...b, f: null, p: null })), s.bars), loadingOlder: false, hasMore: raw.length >= PAGE - 2 }))
+        setState((s) => ({ ...s, bars: merge(raw, s.bars), loadingOlder: false, hasMore: raw.length >= PAGE - 2 }))
       })
       .catch(() => {
         if (keyRef.current !== k) return
@@ -174,7 +154,7 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
     hlCandles(coin, interval, HEAD_REFRESH, null, { fresh: true })
       .then((raw) => {
         if (keyRef.current !== k) return
-        setState((s) => ({ ...s, bars: merge(s.bars, raw.map((b) => ({ ...b, f: null, p: null }))) }))
+        setState((s) => ({ ...s, bars: merge(s.bars, raw) }))
       })
       .catch(() => {})
   }, [coin, interval, key])

@@ -1268,6 +1268,46 @@ input[aria-invalid='true'] {
   background: var(--color-nav-bg);
   color: var(--color-nav);
 }
+/* A market in the picker: its star, its name, its ticker in grey. */
+.market {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.market small {
+  margin-left: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.star {
+  display: grid;
+  place-items: center;
+  width: max(22px, var(--tap-min));
+  height: max(22px, var(--tap-min));
+  margin: -8px -4px -8px -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+}
+.star path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.star[aria-pressed='true'] {
+  color: var(--color-text-primary);
+}
+.star[aria-pressed='true'] path {
+  fill: currentColor;
+}
+.market-tabs {
+  flex: none;
+  padding: 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+
 /* The coins' prices: in the menu bar or along the bottom, as the theme says. They stand still. */
 .prices {
   display: var(--foot-prices);
@@ -2122,7 +2162,7 @@ kbd {
 @media (max-width: 1023px) {
   .stats {
     height: 76px;
-    gap: 12px;
+    gap: 8px;
   }
   .coin-pick {
     min-height: 44px;
@@ -2185,6 +2225,63 @@ kbd {
   background: var(--color-well);
   color: var(--color-text-primary);
   font-weight: 600;
+}
+.chart-menu {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+}
+.chart-menu h3 {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+/* Funding's lanes: each one's figures over its half. */
+.lanes {
+  position: absolute;
+  inset: 0 0 26px;
+  display: grid;
+  grid-auto-rows: 1fr;
+  pointer-events: none;
+}
+.lane {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 2px 16px;
+  margin: 0;
+  padding: 8px 56px 0 12px;
+}
+@media (max-width: 1023px) {
+  .lane {
+    gap: 2px 8px;
+  }
+}
+.lane > div {
+  display: flex;
+  gap: 6px;
+}
+.lane dt {
+  color: var(--color-text-secondary);
+}
+.lane dd {
+  margin: 0;
+  font-weight: 600;
+}
+/* The chart over the whole window. */
+.trade[data-full] .trade-chart {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  border-radius: 0;
+}
+.trade[data-full] .trade-canvas {
+  flex: 1;
+  height: auto;
+}
+.has-full {
+  overflow: hidden;
 }
 .chart-toolbar .bar-gap {
   width: 1px;
