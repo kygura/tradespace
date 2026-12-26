@@ -33,7 +33,7 @@ async function one(msg: Rpc, key: KeyView, invoke: Invoke): Promise<object | nul
   switch (msg.method) {
     case "initialize": {
       const asked = typeof p.protocolVersion === "string" ? p.protocolVersion : "";
-      return rpcResult(msg.id, { protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: SERVER, instructions: key.account ? `${INSTRUCTIONS} This key is tied to the account ${key.account}: every call acts there, a call that names no account uses it, and any other account is refused (paper is open).` : INSTRUCTIONS });
+      return rpcResult(msg.id, { protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: SERVER, instructions: (key.account ? `${INSTRUCTIONS} This key is tied to the account ${key.account}: every call acts there, a call that names no account uses it, and any other account is refused (paper is open).` : INSTRUCTIONS) + (key.limits ? ` The owner set limits on this key: ${JSON.stringify(key.limits)}. A call past them is refused.` : "") });
     }
     case "ping":
       return rpcResult(msg.id, {});
