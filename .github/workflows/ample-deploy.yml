@@ -1,29 +1,17 @@
 name: ample deploy
 
-# Puts main on the live server (Ample app `tradespace`, ample.toml) when code it runs changes, after the typecheck and
-# the tests pass and the owner approves the run (the `production` environment's required reviewer). By hand: Actions > ample deploy > Run workflow, on main.
+# Puts main on the live server (Ample app `tradespace`, ample.toml). By hand only: Actions > ample deploy > Run workflow,
+# on main. A merge starts nothing. The typecheck and the tests run first, then the owner approves the run (the `production`
+# environment's required reviewer).
 #
-# Not listed below because the server or the routine reads them from main at runtime: narratives/, radar/events.json,
-# glassnode-reports/, prompts/. The web page is Vercel's. A commit to those must not restart the desk.
+# narratives/, radar/events.json, glassnode-reports/ and prompts/ need no deploy: the server or the routine reads them from
+# main at runtime. The web page is Vercel's.
 #
-# ample.toml holds the trading switches (TRADING_ENABLED, PROPR_GUARD): a merge that changes one is live once approved.
+# ample.toml holds the trading switches (TRADING_ENABLED, PROPR_GUARD): a merged change to one goes live with the next deploy.
 #
 # Secrets of the `production` environment, not of the repo (docs/server.md, "Ample runbook"): AMPLE_CLIENT_ID and AMPLE_CLIENT_SECRET (an Ample agent credential),
 # and the three ample.toml declares: APP_PASSWORD, CLAUDE_ROUTINE_TOKEN, AGENT_KEY.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "package.json"
-      - "bun.lock"
-      - "tsconfig.json"
-      - "ample.toml"
-      - "radar/desk-accounts.json"
-      - "radar/assets.json"
-      - "radar/sectors.json"
-      - "deploy/ample-deploy.sh"
-      - ".github/workflows/ample-deploy.yml"
   workflow_dispatch:
 
 permissions:
