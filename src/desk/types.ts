@@ -2,7 +2,7 @@
 // imports these; the rules, risk, alerts and ledger modules (rules.ts, risk.ts, alerts.ts, ledger.ts, path.ts)
 // implement them. Change a shape here only with both sides updated.
 
-export type Platform = "breakout" | "propr";
+export type Platform = "breakout" | "propr" | "hyperliquid";
 export type Side = "long" | "short";
 /** How orders reach the firm: "manual" = alert only, the owner places it by hand (Breakout has no API); "propr" = API. */
 export type BrokerKind = "manual" | "propr";
@@ -70,6 +70,8 @@ export interface DeskAccount {
   };
   /** This account's own values for limits that otherwise hold for every account (radar/desk-accounts.json, propr.accounts). */
   own?: OwnLimits;
+  /** Why nothing new may open on it (a Hyperliquid account under its floor). Closing is not affected. */
+  blocked?: string;
   /** As declared in the account list (Propr's API accounts: active). */
   status: AccountStatus;
   /** True while the desk may size for it: status active, and not dropped since (a Propr account the API stopped listing). */

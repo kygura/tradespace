@@ -21,7 +21,7 @@ export function paperCtx(ctx: TradeCtx): TradeCtx & { venue: PaperVenue } {
   const kv = paperKv(ctx.kv, PAPER_ID);
   const now = ctx.now ?? Date.now;
   const venue = paperVenue({ kv, fetch: ctx.fetch ?? fetch, now });
-  const env = { ...ctx.env, PROPR_API_KEY: "paper", PROPR_API_URL: undefined, PROPR_PLAN: undefined, TRADING_ENABLED: "true" };
+  const env = { ...ctx.env, PROPR_API_KEY: "paper", HYPERLIQUID_AGENT_KEY: undefined, PROPR_API_URL: undefined, PROPR_PLAN: undefined, TRADING_ENABLED: "true" };
   return {
     ...ctx,
     env,

@@ -4,6 +4,7 @@
 import { parseRungs } from "./confidence.ts";
 import { readFileSync } from "node:fs";
 import { BLEV, CAPS, DAILY_PCT, DD, RESET_OFFSET, TGT, firmCaps, type Plan } from "../journal/firms.ts";
+import { FLOOR_PCT } from "../hyperliquid/ids.ts";
 import type { AccountStatus, BrokerKind, DeskAccount, EvalRules, OwnLimits, Platform, Stage } from "./types.ts";
 
 export const ACCOUNTS_PATH = "radar/desk-accounts.json";
@@ -49,7 +50,10 @@ export function proprRules(plan: string = "classic", stage: Stage = "eval"): Eva
 }
 
 export function rulesFor(platform: Platform, plan: string, stage: Stage): EvalRules {
-  return platform === "breakout" ? breakoutProRules(stage) : proprRules(plan, stage);
+  if (platform === "breakout") return breakoutProRules(stage);
+  if (platform === "propr") return proprRules(plan, stage);
+  // Your own account: no target and no firm limit. Its floor is yours (src/hyperliquid/floor.ts) and replaces these figures.
+  return { ...proprRules(plan, stage), targetPct: null, maxDdPct: FLOOR_PCT.default, dailyLossPct: FLOOR_PCT.default, source: "The owner's floor (Exchange keys page). Leverage and position caps are the ones set for Propr." };
 }
 
 export interface DeskConfig {

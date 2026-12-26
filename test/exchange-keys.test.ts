@@ -10,9 +10,11 @@ import { readModes, setMode } from "../src/engine/modes.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 import type { ProviderKeysDeps } from "../src/providers/keys.ts";
+import { readFloor } from "../src/hyperliquid/floor.ts";
 import { propr } from "../src/providers/propr.ts";
 import { CheckError } from "../src/providers/types.ts";
 import { applySecrets, readSecrets, SECRET_NAMES, secretsFile, storeSecret, storeSecrets } from "../src/server/secrets.ts";
+import { fakeHl, HL_ID } from "./hyperliquid.fixture.ts";
 
 const PW = randomUUID();
 const proprKey = () => `pk_live_${randomBytes(16).toString("hex")}`;
@@ -182,4 +184,49 @@ test("only the owner's session: no agent key, no stranger, no other site", async
     for (const [m, p] of [["GET", ""], ["POST", ""], ["POST", "/check"], ["POST", "/propr/remove"]] as const) expect([401, 403]).toContain((await x.call(m, p, m === "POST" ? { key: k } : undefined, headers)).status);
   expect((await x.call("POST", "", { key: k }, { authorization: basic, origin: "https://evil.example" })).status).toBe(403);
   expect([x.calls, x.changes()]).toEqual([[], 0]);
+});
+
+describe("a Hyperliquid key", () => {
+  const start = async () => {
+    const x = fakeHl({ now: Date.now(), cash: 10_000 });
+    const env: Record<string, string | undefined> = { APP_PASSWORD: PW, SERVER_SECRETS_FILE: join(mkdtempSync(join(tmpdir(), "xk-")), "secrets.enc"), TRADING_ENABLED: "true" };
+    const kv = new MemoryKv();
+    const app = createApp({ env, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), deskAccounts: async () => ({ accounts: [], error: null }), server: { exchangeKeys: { hostSet: new Set(), fetch: x.f, onChange: () => true } } });
+    const call = async (path: string, body?: unknown, auth = basic) => {
+      const r = await app(new Request(`https://desk.example/api/exchange-keys${path}`, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", authorization: auth }, ...(body ? { body: JSON.stringify(body) } : {}) }));
+      return { status: r.status, body: (await r.json()) as Record<string, any> };
+    };
+    const mine = (r: { body: Record<string, any> }) => r.body.providers.find((p: any) => p.id === "hyperliquid");
+    return { ...x, kv, call, mine, key: randomBytes(32).toString("hex") };
+  };
+
+  test("saved: dry whatever TRADING_ENABLED says, with a 10% floor counted from now", async () => {
+    const x = await start();
+    expect((await x.call("/check", { key: x.key })).body).toMatchObject({ provider: { id: "hyperliquid" }, accounts: [{ id: HL_ID, balance: 10_000, mode: "dry" }] });
+    expect(await readFloor(x.kv, HL_ID)).toBeNull();
+    await setMode(x.kv, 0, HL_ID, "auto");
+    const r = await x.call("", { key: x.key });
+    expect([r.status, (await readModes(x.kv))[HL_ID] ?? "dry"]).toEqual([201, "dry"]);
+    expect(x.mine(r)).toMatchObject({ set: true, floor: { account: HL_ID, pct: 10, equity: 10_000, change_pct: 0, floor_usd: 9_000, locked_at: null } });
+    expect(x.st.actions).toEqual([]);
+  });
+  test("the floor is the owner's to change and reset, 1 to 50, and each change is in the audit log", async () => {
+    const x = await start();
+    expect((await x.call("/hyperliquid/floor", { reset: true })).status).toBe(404);
+    await x.call("", { key: x.key });
+    expect(x.mine(await x.call("/hyperliquid/floor", { pct: 15 })).floor).toMatchObject({ pct: 15, floor_usd: 8_500 });
+    for (const b of [{ pct: 0 }, { pct: 51 }, { pct: "x" }, { other: 1 }]) expect([b, (await x.call("/hyperliquid/floor", b)).status]).toEqual([b, 400]);
+    expect((await x.call("/propr/floor", { pct: 5 })).status).toBe(404);
+    const agent = await new KeyStore(x.kv).create("t", ["trade:read", "trade:execute"], HL_ID);
+    expect((await x.call("/hyperliquid/floor", { pct: 50 }, `Bearer ${agent.key}`)).status).toBe(401);
+    expect((await readFloor(x.kv, HL_ID))!.pct).toBe(15);
+    expect((await readAudit(x.kv, 20)).filter((a) => (a as { tool?: string }).tool === "exchange_floor_set")).toHaveLength(1);
+  });
+  test("an account in portfolio margin is not saved", async () => {
+    const x = await start();
+    x.st.mode = "portfolioMargin";
+    const r = await x.call("", { key: x.key });
+    expect([r.status, r.body.error]).toEqual([400, expect.stringContaining("not supported")]);
+    expect(x.mine(await x.call("")).set).toBe(false);
+  });
 });

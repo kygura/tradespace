@@ -24,9 +24,9 @@ const usd = (x: number) => `$${x.toLocaleString("en-US", { minimumFractionDigits
 const signed = (x: number) => `${x < 0 ? "-" : "+"}${usd(Math.abs(x))}`;
 const same = (a: number | null | undefined, b: number | null | undefined) => a === b || (a != null && b != null && Math.abs(a - b) <= 1e-6 * Math.max(Math.abs(a), Math.abs(b)));
 
-/** What the account holds, one row per coin and side; null when it is a Propr account not read yet (unknown, not flat). */
+/** What the account holds, one row per coin and side; null when it is a Propr or Hyperliquid account not read yet (unknown, not flat). */
 export function holdings(s: AccountState, a?: DeskAccount): Map<string, Holding> | null {
-  if (a?.platform === "propr" && !s.firm) return null;
+  if (a && a.platform !== "breakout" && !s.firm) return null;
   const out = new Map<string, Holding>();
   for (const p of s.firm?.positions ?? s.positions) {
     const row: Holding = { coin: p.coin, side: p.side, qty: p.qty ?? null, entry: p.entry ?? null, stop: p.stop };

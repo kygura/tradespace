@@ -343,6 +343,8 @@ export interface ExchangeProvider {
   by_host: boolean
   /** Saved or removed, and waiting for the server to restart. */
   pending: boolean
+  /** The loss at which nothing new opens there. Only for an account of your own. */
+  floor?: { account: string; pct: number; equity: number; change_pct: number; floor_usd: number; since: string; locked_at: string | null }
 }
 
 export interface ExchangeKeyFound {
@@ -361,6 +363,7 @@ export const exchangeKeys = {
   check: (key: string, provider?: string) => api<ExchangeKeyFound | { choose: { id: string; name: string }[] }>('/api/exchange-keys/check', { body: { key, provider } }),
   save: (key: string, provider: string) => api<ExchangeKeyFound & { providers: ExchangeProvider[]; restarting: boolean }>('/api/exchange-keys', { body: { key, provider } }),
   remove: (id: string) => api<{ providers: ExchangeProvider[]; restarting: boolean }>(`/api/exchange-keys/${encodeURIComponent(id)}/remove`, { method: 'POST', body: {} }),
+  floor: (id: string, b: { pct?: number; reset?: boolean }) => api<{ providers: ExchangeProvider[] }>(`/api/exchange-keys/${encodeURIComponent(id)}/floor`, { body: b }),
 }
 
 export const agentKeys = {

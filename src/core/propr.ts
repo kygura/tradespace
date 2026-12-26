@@ -27,6 +27,8 @@ import { fetchDeskSettings, mergeSettings } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { limitTradesSince, submitReduce } from "../orders/gateway.ts";
+import { tradeClient } from "../exec/client.ts";
+import { isHlAccount } from "../hyperliquid/ids.ts";
 import { statusOf } from "../orders/send.ts";
 import { reduceStateReasons, stateOf, switchesFromEnv } from "../orders/state.ts";
 import type { AgentJournal } from "./journal.ts";
@@ -99,15 +101,14 @@ async function withDesk(ctx: TradeCtx): Promise<TradeCtx> {
   return { ...ctx, env: mergeSettings(ctx.env, desk.env) };
 }
 
-function connect(env: Env, f: Fetch): Conn {
+function connect(env: Env, f: Fetch, kv: Kv): Conn {
   let base: string;
   try {
     base = proprBaseUrl(env.PROPR_API_URL);
   } catch (e) {
     throw new Refused((e as Error).message);
   }
-  const key = env.PROPR_API_KEY?.trim();
-  return { base, client: key ? new ProprClient(key, base, f) : null };
+  return { base, client: tradeClient(env, f, kv) };
 }
 
 // ---------- which account ----------
@@ -116,9 +117,9 @@ function connect(env: Env, f: Fetch): Conn {
  * account whose starting balance Propr does not give is listed too (`exitOnly`): reads, cancels, closes and the session
  * sweep work on it, the engine never sizes an entry on it. */
 async function activeProprAccounts(ctx: TradeCtx): Promise<{ list: DeskAccount[]; read: AccountsRead }> {
-  const source = ctx.accounts ?? accountsSource(ctx.env, { reader: proprReader(ctx.env, ctx.fetch ?? fetch), ttlMs: 0, now: ctx.now, kv: ctx.kv });
+  const source = ctx.accounts ?? accountsSource(ctx.env, { reader: proprReader(ctx.env, ctx.fetch ?? fetch, ctx.kv), ttlMs: 0, now: ctx.now, kv: ctx.kv });
   const read = await source();
-  const list = [...read.accounts.filter((a) => a.enabled), ...(read.exitOnly ?? [])].filter((a) => a.platform === "propr" && a.proprAccountId && a.status === "active");
+  const list = [...read.accounts.filter((a) => a.enabled), ...(read.exitOnly ?? [])].filter((a) => a.platform !== "breakout" && a.proprAccountId && a.status === "active");
   // A list that is empty because Propr could not be read is an error, not "no account".
   if (!list.length && read.error) throw new Error(scrub(`Propr accounts not readable: ${read.error}`));
   return { list, read };
@@ -151,9 +152,9 @@ const accountArg = (v: unknown): string | undefined => {
 /** A read for one account, for the one active account (top level as before, plus `accounts`), or for every active one. */
 type Many<T> = Partial<T> & { source?: string; desk_account?: string; accounts?: unknown[]; note?: string };
 async function readAccounts<T extends Record<string, unknown>>(ctx: TradeCtx, account: string | undefined, simulated: () => Promise<Partial<T>>, one: (c: TradeCtx, a: DeskAccount) => Promise<T>): Promise<Many<T>> {
-  const conn = connect(ctx.env, ctx.fetch ?? fetch);
+  const conn = connect(ctx.env, ctx.fetch ?? fetch, ctx.kv);
   if (!conn.client) {
-    if (account) throw new Refused("PROPR_API_KEY is not set on the server");
+    if (account) throw new Refused("PROPR_API_KEY is not set on the server (nor HYPERLIQUID_AGENT_KEY)");
     return simulated();
   }
   const { list, read } = await activeProprAccounts(ctx);
@@ -252,7 +253,7 @@ async function accountView(ctx: TradeCtx, deskOk: boolean, desk?: DeskAccount) {
   // The account's own limits, or a tighter one the env names, as the engine sizes it (src/engine/readers/live.ts).
   const own = (key: string, set: number, rule: number) => (ctx.env[key]?.trim() ? Math.min(set, rule) : rule);
   const cfg = desk ? { ...env, dailyLossPct: own("PROPR_DAILY_LOSS_PCT", env.dailyLossPct, desk.rules.dailyLossPct), maxDrawdownPct: own("PROPR_MAX_DRAWDOWN_PCT", env.maxDrawdownPct, desk.rules.maxDdPct) } : env;
-  const conn = connect(ctx.env, ctx.fetch ?? fetch);
+  const conn = connect(ctx.env, ctx.fetch ?? fetch, ctx.kv);
   const s = await snapshot(ctx, conn, now, desk?.proprAccountId ?? "");
   const a = riskAccount(s);
   const dFloor = dailyFloor(a, cfg);
@@ -298,7 +299,7 @@ export async function proprPositions(ctx: TradeCtx, account?: string) {
 }
 
 async function positionsView(ctx: TradeCtx, a: DeskAccount) {
-  const conn = connect(ctx.env, ctx.fetch ?? fetch);
+  const conn = connect(ctx.env, ctx.fetch ?? fetch, ctx.kv);
   if (!conn.client) return { source: "simulated", positions: [] };
   const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now(), a.proprAccountId!);
   const raw = await conn.client.positions(s.accountId!);
@@ -348,7 +349,7 @@ const orderView = (o: Record<string, unknown>) => ({
 export async function proprOrders(ctx: TradeCtx, symbol?: string | null, account?: string) {
   const coin = symbol?.trim().toUpperCase() || null;
   return readAccounts(ctx, accountArg(account), async () => ({ source: "simulated", orders: [] }), async (c, a) => {
-    const s = await snapshot(c, connect(c.env, c.fetch ?? fetch), c.now?.() ?? Date.now(), a.proprAccountId!);
+    const s = await snapshot(c, connect(c.env, c.fetch ?? fetch, c.kv), c.now?.() ?? Date.now(), a.proprAccountId!);
     return { source: "propr", orders: s.orders.filter((o) => isOpen(o) && (!coin || coinOf(o) === coin)).map(orderView) };
   });
 }
@@ -385,15 +386,18 @@ export type LadderResult = {
 export const liveGate = (ctx: TradeCtx, dry: boolean) => {
   const r = reduceStateReasons(switchesFromEnv(ctx.env), !dry);
   if (r.length) throw new Refused(r.join("; "));
-  const conn = connect(ctx.env, ctx.fetch ?? fetch);
-  if (!conn.client) throw new Refused("PROPR_API_KEY is not set on the server");
+  const conn = connect(ctx.env, ctx.fetch ?? fetch, ctx.kv);
+  if (!conn.client) throw new Refused("PROPR_API_KEY is not set on the server (nor HYPERLIQUID_AGENT_KEY)");
   return conn;
 };
 
 /** The account a cancel or close acts on. */
-export async function resolveReduce(ctx: TradeCtx, account: unknown, what: string): Promise<{ a: DeskAccount; c: TradeCtx }> {
-  const { list, read } = await activeProprAccounts(ctx);
-  return { a: pickAccount(list, read, accountArg(account), what), c: ctx };
+export async function resolveReduce(ctx: TradeCtx, account: unknown, what: string): Promise<{ a: DeskAccount; c: TradeCtx; conn: Conn }> {
+  const named = accountArg(account);
+  // A Hyperliquid account is found without Propr's list, so a Propr outage never keeps a position open there.
+  const alone = named && ctx.env.HYPERLIQUID_AGENT_KEY?.trim() && (/^hl-/i.test(named) || isHlAccount(named)) ? { ...ctx, env: { ...ctx.env, PROPR_API_KEY: undefined }, accounts: undefined } : ctx;
+  const { list, read } = await activeProprAccounts(alone);
+  return { a: pickAccount(list, read, named, what), c: alone, conn: connect(alone.env, alone.fetch ?? fetch, alone.kv) };
 }
 
 /** A live cancel or close also needs the account's own mode (src/engine/modes.ts; none stored, or a store that cannot be
@@ -422,8 +426,8 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const orderId = typeof b.order_id === "string" && b.order_id.trim() ? b.order_id.trim() : null;
   const dry = parseDryRun(b.dry_run);
-  const conn = liveGate(ctx, dry);
-  const { a, c } = await resolveReduce(ctx, b.account, "cancel");
+  liveGate(ctx, dry);
+  const { a, c, conn } = await resolveReduce(ctx, b.account, "cancel");
   const ownOnly = dry ? false : (await modeGate(c, a, "cancel")).ownOnly;
   // Running algos keep their orders unless the call says to stop them too.
   const running = (await activeAlgos(c.kv)).filter((x) => x.accountId === a.id && x.coin === symbol);
@@ -493,8 +497,8 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const side = b.side === "long" || b.side === "short" ? b.side : null;
   const dry = parseDryRun(b.dry_run);
-  const conn = liveGate(ctx, dry);
-  const { a, c } = await resolveReduce(ctx, b.account, "close");
+  liveGate(ctx, dry);
+  const { a, c, conn } = await resolveReduce(ctx, b.account, "close");
   if (!dry) await modeGate(c, a, "close");
   // An algo on the coin would go on buying, or selling, around the close.
   const algos = dry ? (await activeAlgos(c.kv)).filter((x) => x.accountId === a.id && x.coin === symbol && (!side || x.side === side)).map((x) => x.id) : await cancelOn(c.kv, a.id, symbol, "the position was closed by hand", side);
@@ -601,7 +605,7 @@ export async function sessionEndSweep(ctx: TradeCtx): Promise<Record<string, any
   const catchUp = !pastSessionEnd(now, cfg) && localHHMM(now, cfg.timeZone) < SWEEP_CATCH_UP_UNTIL && cfg.sessionEnd >= SWEEP_CATCH_UP_UNTIL;
   if (!pastSessionEnd(now, cfg) && !catchUp) return { status: "skipped", reason: `before the session end (${localHHMM(now, cfg.timeZone)} < ${cfg.sessionEnd} ${cfg.timeZone})` };
   const day = localDay(catchUp ? now - 3 * 3_600_000 : now, cfg.timeZone);
-  const conn = connect(ctx.env, ctx.fetch ?? fetch);
+  const conn = connect(ctx.env, ctx.fetch ?? fetch, ctx.kv);
   if (!conn.client) return { status: "skipped", reason: "PROPR_API_KEY is not set" };
   // Each active account is swept on its own, under its own lock; one failing does not stop the others.
   const { list } = await activeProprAccounts(ctx);

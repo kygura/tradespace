@@ -5,7 +5,7 @@
 // Everything else reads balances from here, through the store's copy (src/desk/balances.ts).
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FEE } from "../journal/firms.ts";
+import { PLATFORM_FEE } from "../journal/firms.ts";
 import type { Kv } from "../journal/store.ts";
 import { deskStore, storeConfigured } from "./store.ts";
 import { tfEnv } from "../timeframe.ts";
@@ -104,7 +104,7 @@ function save(c: LedgerCtx, s: LedgerState): LedgerState {
   return s;
 }
 
-const feeOf = (a: DeskAccount) => FEE[a.platform] / 100;
+const feeOf = (a: DeskAccount) => PLATFORM_FEE[a.platform] / 100;
 const firmDay = (a: DeskAccount, ms: number) => iso(dayStart(ms, a.rules.resetOffsetMin)).slice(0, 10);
 const addDay = (s: LedgerState, a: DeskAccount, ms: number) => {
   const d = firmDay(a, ms);

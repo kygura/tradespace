@@ -5,6 +5,7 @@
 //   POST /api/exchange-keys/check  {key}    whose key it is and what it reaches. Reads only, stores nothing.
 //   POST /api/exchange-keys        {key}    checks again, then stores it.
 //   POST /api/exchange-keys/<id>/remove
+//   POST /api/exchange-keys/<id>/floor  {pct?, reset?}   the loss at which nothing new opens there
 //
 // Owner's session only (src/journal/app.ts). A key goes into the encrypted secrets file (src/server/secrets.ts) and is
 // never sent back, logged or put in an error. The server restarts after a change, so every part reads the same key.
@@ -16,6 +17,8 @@ import type { AccountMode } from "../engine/types.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { LOCKED_HELP, readSecrets, removeSecret, secretsLocked, storeSecret } from "../server/secrets.ts";
+import { changeFloor, floorView, readFloor } from "../hyperliquid/floor.ts";
+import { FLOOR_PCT } from "../hyperliquid/ids.ts";
 import { hyperliquid } from "./hyperliquid.ts";
 import { propr } from "./propr.ts";
 import { CheckError, type Env, type Found, type Provider } from "./types.ts";
@@ -54,11 +57,22 @@ export function providerKeys(d: ProviderKeysDeps): (req: Request, path: string) 
   const stored = (p: Provider) => readSecrets(d.env)[p.secret];
   const byHost = (p: Provider) => d.hostSet.has(p.secret);
 
+  const keyOf = (p: Provider) => (byHost(p) ? d.env[p.secret]?.trim() : stored(p));
+  const floorId = async (p: Provider) => {
+    const key = keyOf(p);
+    return key && p.floorOf ? await p.floorOf(key, { env: d.env, kv: d.kv }).catch(() => null) : null;
+  };
+  const floor = async (p: Provider) => {
+    const id = await floorId(p);
+    const f = id ? await readFloor(d.kv, id) : null;
+    return id && f ? { floor: floorView(id, f) } : {};
+  };
+
   const list = () =>
-    providers.map((p) => {
+    Promise.all(providers.map(async (p) => {
       const saved = stored(p);
-      return { id: p.id, name: p.name, steps: p.steps, link: p.link, set: byHost(p) || !!saved, by_host: byHost(p), pending: !byHost(p) && (saved ?? "") !== (d.env[p.secret]?.trim() ?? "") };
-    });
+      return { id: p.id, name: p.name, steps: p.steps, link: p.link, set: byHost(p) || !!saved, by_host: byHost(p), pending: !byHost(p) && (saved ?? "") !== (d.env[p.secret]?.trim() ?? ""), ...(await floor(p)) };
+    }));
 
   /** The desk's accounts on this provider now. `known` is false when they can't be read, so nothing counts as new. */
   async function current(p: Provider): Promise<{ known: boolean; accounts: Array<{ id: string; label: string }> }> {
@@ -94,13 +108,27 @@ export function providerKeys(d: ProviderKeysDeps): (req: Request, path: string) 
     };
   }
 
-  const record = (tool: string, p: Provider, accounts: string[]) =>
-    audit(d.kv, { at: new Date(now()).toISOString(), key_id: "owner", key_name: null, via: "web", tool, args: { provider: p.id }, ok: true, status: 200, result: { accounts }, ms: 0 });
+  const record = (tool: string, p: Provider, accounts: string[], more: Record<string, unknown> = {}) =>
+    audit(d.kv, { at: new Date(now()).toISOString(), key_id: "owner", key_name: null, via: "web", tool, args: { provider: p.id, ...more }, ok: true, status: 200, result: { accounts }, ms: 0 });
 
   return async (req, path) => {
     const sub = path.slice("/api/exchange-keys".length).replace(/^\//, "");
-    if (req.method === "GET" && !sub) return json({ providers: list(), locked: secretsLocked(d.env) });
+    if (req.method === "GET" && !sub) return json({ providers: await list(), locked: secretsLocked(d.env) });
     if (req.method !== "POST") return bad("Not found", 404);
+    const set = /^([a-z0-9-]+)\/floor$/.exec(sub);
+    if (set) {
+      const p = providers.find((x) => x.id === set[1]);
+      const b = ((await req.json().catch(() => null)) ?? {}) as { pct?: unknown; reset?: unknown };
+      const pct = b.pct == null ? undefined : Number(b.pct);
+      if (pct === undefined && b.reset !== true) return bad("Give a new floor, or reset it.");
+      if (pct !== undefined && !(pct >= FLOOR_PCT.min && pct <= FLOOR_PCT.max)) return bad(`The floor can be ${FLOOR_PCT.min}% to ${FLOOR_PCT.max}%.`);
+      const id = p ? await floorId(p) : null;
+      const f = id ? await changeFloor(d.kv, id, { pct, reset: b.reset === true }, now()) : null;
+      if (!p || !id || !f) return bad("There is no account with a floor here yet.", 404);
+      d.log?.(`exchange keys: ${id} floor ${b.reset === true ? "reset" : "changed"}, ${f.pct}%`);
+      await record("exchange_floor_set", p, [id], { ...(pct !== undefined ? { pct } : {}), ...(b.reset === true ? { reset: true } : {}) });
+      return json({ providers: await list() });
+    }
     if (secretsLocked(d.env)) return bad(`The secrets file on the server is ${LOCKED_HELP}. Nothing was changed.`, 409);
 
     const remove = /^([a-z0-9-]+)\/remove$/.exec(sub);
@@ -113,7 +141,7 @@ export function providerKeys(d: ProviderKeysDeps): (req: Request, path: string) 
       d.log?.(`exchange keys: ${p.name} key removed from the page`);
       await record("exchange_key_remove", p, []);
       const restarting = d.onChange();
-      return json({ providers: list(), restarting });
+      return json({ providers: await list(), restarting });
     }
     if (sub && sub !== "check") return bad("Not found", 404);
 
@@ -129,11 +157,12 @@ export function providerKeys(d: ProviderKeysDeps): (req: Request, path: string) 
       if (sub === "check") return json(seen);
       // Before the key is stored: a failure here leaves the old key in place and the new accounts in dry.
       for (const a of seen.accounts) if (a.is_new) await setMode(d.kv, now(), a.id, "dry");
+      await r.provider.begin?.(key, { env: d.env, kv: d.kv, fetch: d.fetch ?? fetch, now: now() });
       storeSecret(d.env, r.provider.secret, key);
       d.log?.(`exchange keys: ${r.provider.name} key ${seen.replaces ? "replaced" : "saved"} from the page`);
       await record("exchange_key_save", r.provider, seen.accounts.map((a) => a.id));
       const restarting = d.onChange();
-      return json({ ...seen, providers: list(), restarting }, 201);
+      return json({ ...seen, providers: await list(), restarting }, 201);
     } catch (e) {
       if (e instanceof CheckError) return bad(e.message);
       // Anything unexpected may carry the key in its text, so only its kind is said.

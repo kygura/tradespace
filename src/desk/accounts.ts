@@ -41,7 +41,7 @@ export interface AccountsRead {
 export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?: () => number; ttlMs?: number; kv?: Kv | null } = {}): () => Promise<AccountsRead> {
   const now = o.now ?? Date.now;
   const ttl = o.ttlMs ?? 5 * 60_000;
-  const reader = o.reader !== undefined ? o.reader : proprReader(env);
+  const reader = o.reader !== undefined ? o.reader : proprReader(env, fetch, o.kv);
   let cached: { at: number; read: AccountsRead } | null = null;
   let lastPropr: DeskAccount[] = [];
   let lastExitOnly: DeskAccount[] = [];

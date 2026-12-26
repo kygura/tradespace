@@ -18,6 +18,7 @@ export function profileOf(a: DeskAccount, switches: RiskProfile["switches"] = { 
     exec: base.exec && { ...base.exec, dailyLossPct: R.dailyLossPct, maxDrawdownPct: R.maxDdPct },
     api: base.api && { ...base.api, dailyLossPct: R.dailyLossPct, maxDrawdownPct: R.maxDdPct },
     ...(a.own ? { own: a.own } : {}),
+    ...(a.blocked ? { blocked: a.blocked } : {}),
     switches,
   };
 }

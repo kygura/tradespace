@@ -16,7 +16,8 @@ function hl(key: string, role: unknown, o: { until?: number; down?: boolean } = 
     const b = JSON.parse(String(init?.body));
     if (b.type === "userRole") return Response.json(role);
     if (b.type === "extraAgents") return Response.json([{ name: "x", address: addressOf(key), validUntil: o.until }]);
-    return Response.json({ marginSummary: { accountValue: "1234.5" } });
+    if (b.type === "userAbstraction") return Response.json("disabled");
+    return Response.json({ marginSummary: { accountValue: "1234.5" }, assetPositions: [], time: 1 });
   }) as unknown as typeof fetch;
   return { sent, check: () => hyperliquid.check(key, { env: {}, fetch: f, now: 0 }) };
 }
@@ -29,6 +30,7 @@ describe("the check", () => {
     const r = await x.check();
     expect(r.accounts).toEqual([{ id: "hl-abababab", label: "Hyperliquid 0xabab…abab", balance: 1234.5 }]);
     expect(r.notes.join()).toContain("2027-05-01");
+    expect(r.notes.join()).toContain("lost 10%");
     expect(x.sent[0]).toContain(addressOf(key));
     expect(x.sent.join()).not.toContain(key);
   });

@@ -11,7 +11,9 @@
 // The same file holds the upkeep alerts' "sent once" keys (loop.ts upkeepAlerts).
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Fetch } from "../http.ts";
-import { ProprClient, proprBaseUrl, scrub } from "../exec/propr.ts";
+import { tradeClient } from "../exec/client.ts";
+import { scrub, type ProprClient } from "../exec/propr.ts";
+import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import { tfEnv } from "../timeframe.ts";
 import type { UpkeepAlert } from "./loop.ts";
@@ -109,9 +111,8 @@ export function alertMemory(file: string | null, now: () => number = Date.now): 
 /** What the alerts read from Propr. Only GETs. */
 export type ProprPositionsReader = Pick<ProprClient, "positions" | "orders">;
 
-export function proprPositionsReader(env: Env, f: Fetch = fetch): ProprPositionsReader | null {
-  const key = env.PROPR_API_KEY?.trim();
-  return key ? new ProprClient(key, proprBaseUrl(env.PROPR_API_URL), f) : null;
+export function proprPositionsReader(env: Env, f: Fetch = fetch, kv?: Kv | null): ProprPositionsReader | null {
+  return tradeClient(env, f, kv);
 }
 
 /** The Propr account id an account trades on: its own, read from Propr's API. A hand-listed account has none. */

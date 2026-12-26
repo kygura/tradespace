@@ -31,18 +31,18 @@ const OF = { new: "opens a new position if filled", entry: "belongs to the resti
 
 /** What the account holds at Propr, trades placed by hand included. A failed or missing read says so: it never reads as
  * a flat book. */
-function firmLines(s: AccountState, marks: Record<string, number>): string[] {
+function firmLines(s: AccountState, marks: Record<string, number>, at: "PROPR" | "HYPERLIQUID" = "PROPR"): string[] {
   const f = s.firm, bad = s.firmUnread;
-  const unread = bad ? [`  PROPR NOT READ since ${bad.since.slice(0, 16)}Z (${bad.why}): positions and orders there are UNKNOWN, do not assume the account is flat${f ? "; the last good read follows" : ""}`] : [];
-  if (!f) return bad ? unread : ["  PROPR NOT READ yet: positions and orders there are UNKNOWN, do not assume the account is flat"];
-  const at = f.readAt ? ` (read ${f.readAt.slice(0, 16)}Z)` : "";
+  const unread = bad ? [`  ${at} NOT READ since ${bad.since.slice(0, 16)}Z (${bad.why}): positions and orders there are UNKNOWN, do not assume the account is flat${f ? "; the last good read follows" : ""}`] : [];
+  if (!f) return bad ? unread : [`  ${at} NOT READ yet: positions and orders there are UNKNOWN, do not assume the account is flat`];
+  const read = f.readAt ? ` (read ${f.readAt.slice(0, 16)}Z)` : "";
   const held = f.positions.map((p) => {
     const m = marks[p.coin];
     const upnl = m == null || p.entry == null || p.qty == null ? "?" : usd((p.side === "long" ? 1 : -1) * (m - p.entry) * p.qty);
-    return `  HELD AT PROPR ${p.side} ${p.qty ?? "?"} ${p.coin} @${p.entry == null ? "?" : px(p.entry)} stop ${p.stop === undefined ? "?" : p.stop === null ? "NONE for the full size" : px(p.stop)} mark ${m == null ? "?" : px(m)} uPnL ${upnl}${at}`;
+    return `  HELD AT ${at} ${p.side} ${p.qty ?? "?"} ${p.coin} @${p.entry == null ? "?" : px(p.entry)} stop ${p.stop === undefined ? "?" : p.stop === null ? "NONE for the full size" : px(p.stop)} mark ${m == null ? "?" : px(m)} uPnL ${upnl}${read}`;
   });
-  const orders = (f.orders ?? []).map((o) => `  ORDER AT PROPR ${o.kind} ${o.side} ${o.qty || "full size"} ${o.coin} at ${o.price == null ? "market" : px(o.price)}: ${OF[o.of]}`);
-  return [...unread, ...(held.length ? held : [`  no positions at Propr${at}`]), ...orders];
+  const orders = (f.orders ?? []).map((o) => `  ORDER AT ${at} ${o.kind} ${o.side} ${o.qty || "full size"} ${o.coin} at ${o.price == null ? "market" : px(o.price)}: ${OF[o.of]}`);
+  return [...unread, ...(held.length ? held : [`  no positions at ${at === "PROPR" ? "Propr" : "Hyperliquid"}${read}`]), ...orders];
 }
 
 /** Live numbers per account: equity at the marks, room under the daily limit and the floor, positions and open tickets. */
@@ -67,8 +67,8 @@ export function roomText(accounts: DeskAccount[], states: AccountState[], marks:
       });
       return [
         `${a.id}${a.enabled ? "" : " (disabled)"}: balance ${usd(s.balance)} equity ${usd(eq)} day start ${usd(s.dayStartBalance)} | room daily ${usd(rm.dailyUsd)} floor ${usd(rm.floorUsd)} (floor at ${usd(floorLevel(a, s))})${rm.toTargetUsd == null ? "" : ` to target ${usd(rm.toTargetUsd)}`} | binding ${rm.binding} | reset in ${Math.round((nextReset - now) / 60_000)}m`,
-        ...(a.platform === "propr" ? firmLines(s, marks) : []),
-        ...(pos.length || a.platform === "propr" ? pos : ["  no positions"]),
+        ...(a.platform === "breakout" ? [] : firmLines(s, marks, a.platform === "hyperliquid" ? "HYPERLIQUID" : "PROPR")),
+        ...(pos.length || a.platform !== "breakout" ? pos : ["  no positions"]),
         ...tix,
         ...rm.warnings.map((w) => `  ! ${w}`),
       ].join("\n");
