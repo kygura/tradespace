@@ -116,8 +116,8 @@ reaching Ample. The live server is still on #167. The entry fix (#168) goes live
 
 ### Why
 
-Vercel deploys the web page on every merge. The server does not: Ample runs an uploaded copy of the code, so each
-server change waits for a hand deploy. That deploy must also pass every secret again, because Ample unsets any it isn't
+Nothing goes live on a merge. The web page is published from `main` once a day through Vercel's API, or when asked.
+The server is separate: Ample runs an uploaded copy of the code, so each server change waits for a hand deploy. That deploy must also pass every secret again, because Ample unsets any it isn't
 given.
 
 ### How it works

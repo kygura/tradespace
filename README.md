@@ -99,7 +99,7 @@ The radar watch is an always-on loop (the `watch` loop of `bun run server` on Am
 | `RADAR_DRAIN_MAX_AGE_MIN` | longest a queued signal waits before it wakes the routine on its own (default 60), doubled for each wake that already carried it unacked |
 | `RADAR_IDLE_WAKE_H` | hours without a wake after which one is sent anyway, if anything is unreviewed or a thesis is open (default 6) |
 | `RADAR_QUIET` | the owner's night (default `23:00-09:00`, `RADAR_TZ` Atlantic/Canary): only a new high signal wakes the routine (flagged `quiet`); everything else waits for the first tick after |
-| `RADAR_PUBLISH_GIT` | `1` also commits each signal as a file to `signals/` on main, as before the queue (off by default: each was a commit and a Vercel build) |
+| `RADAR_PUBLISH_GIT` | `1` also commits each signal as a file to `signals/` on main, as before the queue (off by default: each is a commit) |
 
 ## Alerts every 4–8 hours
 
