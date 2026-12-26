@@ -13,7 +13,7 @@ import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
 import { PLAN, planStage, pnlFromRoom } from '../../lib/ideas'
 import { shortPropr } from '../../lib/accounts'
-import { ago, fmt, pct, signClass, usd, when } from '../../lib/num'
+import { ago, dayText, fmt, pct, signClass, usd, when } from '../../lib/num'
 import { byDay, drawdown, ENOUGH_TRADES, equityCurve, lastDays, perfStats } from '../../lib/perf'
 import { useProposals } from '../../lib/proposals'
 import { oneOf, useSaved } from '../../lib/saved'
@@ -319,7 +319,7 @@ function Days({ state, limit, now }: { state: DeskState; limit: number; now: num
         <svg viewBox={`0 0 320 ${H}`} className="days" role="img" aria-label={`Closed result by day, last 20 days: ${vals.filter((v) => v > 0).length} up, ${lost} down, worst ${pct(Math.min(0, ...vals))}.`}>
           {vals.map((v, i) => (
             <rect key={days[i]} x={i * 16 + 2} width="12" rx="1.5" y={v > 0 ? y(v) : y(0)} height={Math.max(1.5, Math.abs(y(v) - y(0)))} className={v > 0 ? 'fill-green' : v < 0 ? 'fill-red' : 'fill-active'}>
-              <title>{`${days[i]}: ${pct(v)}`}</title>
+              <title>{`${dayText(days[i])}: ${pct(v)}`}</title>
             </rect>
           ))}
           <line x1="0" x2="320" y1={y(-limit)} y2={y(-limit)} strokeDasharray="4 4" className="stroke-amber" />
@@ -527,7 +527,7 @@ function Payouts({ state, id: account }: { state: DeskState; id: AcctId }) {
     }
   }
   const cols: Column<DeskState['payouts'][number]>[] = [
-    { key: 'date', label: 'Date', priority: 1, render: (p) => p.date.slice(0, 10), list: 'head' },
+    { key: 'date', label: 'Date', priority: 1, render: (p) => dayText(p.date.slice(0, 10)), list: 'head' },
     { key: 'net', label: 'Received', priority: 1, align: 'right', render: (p) => usd(p.net_usd), list: 'end' },
     {
       key: 'remove',
@@ -541,7 +541,7 @@ function Payouts({ state, id: account }: { state: DeskState; id: AcctId }) {
           failed="Not removed"
           recheck={refresh}
           confirm={{ ask: 'Remove this payout?', go: 'Remove payout' }}
-          aria-label={`Remove the ${usd(p.net_usd)} payout of ${p.date.slice(0, 10)}`}
+          aria-label={`Remove the ${usd(p.net_usd)} payout of ${dayText(p.date.slice(0, 10))}`}
           onPress={async () => setState((await api<{ state: DeskState }>(`/api/payouts/${p.id}`, { method: 'DELETE' })).state)}
         >
           Remove

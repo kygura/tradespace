@@ -8,7 +8,7 @@ import { api, errText, plans as plansApi } from '../../../lib/api'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { useDesk } from '../../../lib/desk'
 import { useMarketsOf } from '../../../lib/live'
-import { ago, fmt, pct, px, rMult, signClass, usd, usdSigned, when } from '../../../lib/num'
+import { ago, fmt, pct, px, rMult, signClass, spaced, usd, usdSigned, when } from '../../../lib/num'
 import { lockFor, openPnlUsd, rSoFar, timeLeft } from '../../../lib/position'
 import { needsResearch } from '../../../lib/research'
 import { heldAt } from '../../../lib/orders'
@@ -130,7 +130,7 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
         {r.leverage ? <span>{fmt(r.leverage, 1)}x</span> : null}
         {r.status === 'open' && !old && <RevealPnl usd={openPnlUsd(r.side, r.entry, r.size_usd, mid)} />}
       </div>
-      {r.note && !noting && <p className="m-0 text-text-primary max-w-[90ch]">{r.note}</p>}
+      {r.note && !noting && <p className="m-0 text-text-primary max-w-[90ch]">{spaced(r.note)}</p>}
       {r.flags.length > 0 && <p className="m-0 text-red-text">Rules broken: {r.flags.join(' · ')}</p>}
       <div className="flex flex-wrap items-end gap-2">
         {p && (['close', 'stop', 'target', ...(trail ? (['trail'] as const) : [])] as const).map((k) => <ManageButton key={k} p={p} what={k} />)}
@@ -140,9 +140,15 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
             <Button disabled={busy} onClick={() => void act(`/api/trades/${r.id}/fill`, {})}>
               Filled
             </Button>
-            <Button disabled={busy} onClick={() => void act(`/api/trades/${r.id}/cancel`, {})}>
+            <PressButton
+              tier="danger"
+              waiting="Taking it out…"
+              disabled={busy}
+              confirm={{ ask: `Take this ${r.pair} ${r.side} plan out of the journal? It can’t be put back. An order at the exchange stays there.`, go: 'Take it out' }}
+              onPress={async () => void (await act(`/api/trades/${r.id}/cancel`, {}))}
+            >
               Take out of the journal
-            </Button>
+            </PressButton>
           </>
         ) : r.source === 'propr' ? null : (
           <>
@@ -267,7 +273,7 @@ function PlanDetail({ p, m, state, now }: { p: Plan; m: ReturnType<typeof planMa
 
   return (
     <div className="flex flex-col gap-2 text-sm">
-      {p.note && <p className="m-0 text-text-primary max-w-[90ch]">{p.note}</p>}
+      {p.note && <p className="m-0 text-text-primary max-w-[90ch]">{spaced(p.note)}</p>}
       {p.ladder.length > 1 && <p className="m-0 tabular text-text-secondary">{p.ladder.map((r) => `${fmt(r.size, 6)} at ${px(r.price)}`).join(' · ')}</p>}
       {p.targets && (p.targets.length > 1 || p.restByHand) && <p className="m-0 tabular text-text-secondary">Closes {p.targets.map((t) => `${fmt(t.share)}% at ${px(t.price)}`).join(' · ')}{p.restByHand ? ' · the rest by hand' : ''}</p>}
       {m && <PlanNumbers m={m} pair={p.pair} />}

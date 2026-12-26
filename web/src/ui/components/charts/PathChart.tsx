@@ -1,5 +1,5 @@
 import { ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { usd, usdCompact } from '../../../lib/num'
+import { dayText, usd, usdCompact } from '../../../lib/num'
 import { curveRows, type SimResult } from '../../../lib/sim'
 import { fmtChartDate } from './theme'
 
@@ -34,7 +34,7 @@ export function PathChart({ result, height = 240 }: { result: SimResult; height?
           />
           <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
           <Tooltip
-            labelFormatter={(ts) => new Date(Number(ts)).toISOString().slice(0, 10)}
+            labelFormatter={(ts) => dayText(new Date(Number(ts)).toISOString())}
             formatter={(v: number, name: string) => [usd(v), name === 'value' ? 'Path' : name === 'btc' ? 'Hold BTC' : 'Hold USDC']}
             contentStyle={{ background: 'var(--color-panel)', border: '1px solid var(--color-border)', fontSize: 12 }}
           />

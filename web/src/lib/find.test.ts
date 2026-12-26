@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { bigLevels, findGroups, type FindSources } from './find'
+import { bigLevels, findGroups, orderWords, typedOrder, type FindSources } from './find'
 
 const S: FindSources = {
   open: ['SOL', 'SOL', 'BTC'],
@@ -54,5 +54,17 @@ describe('the nearest big level', () => {
   })
   test('is empty without a map', () => {
     expect(bigLevels(null)).toEqual({ above: null, below: null })
+  })
+})
+
+describe('a typed order', () => {
+  test('is read as the ticket’s own line reads it', () => {
+    const o = typedOrder('long btc 48900 stop 47900')!
+    expect(o).toEqual({ account: null, pair: 'BTC', side: 'long', entry: 48900, stop: 47900, target: null })
+    expect(orderWords(o, 'BTC')).toBe('Long BTC at 48,900, stop 47,900')
+    expect(orderWords(typedOrder('breakout short eth 1850 sl 1900 tp 1700')!, 'ETH')).toBe('Short ETH at 1,850, stop 1,900, target 1,700')
+  })
+  test('needs a side, a coin and an entry', () => {
+    for (const q of ['', 'btc', 'long btc', 'btc 48900', 'long 48900', 'long btc stop 47900', 'buy stop btc 50000', 'long btc market', 'journal']) expect(typedOrder(q)).toBeNull()
   })
 })

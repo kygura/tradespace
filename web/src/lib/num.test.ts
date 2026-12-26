@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, bp, compact, fixed, fmt, grouped, level, parseNum, pct, px, rMult, signClass, usd, usdCompact, usdSigned } from "./num";
+import { ago, bp, compact, fixed, fmt, grouped, level, parseNum, pct, px, rMult, signClass, stampText, usd, usdCompact, usdSigned } from "./num";
 
 describe("parseNum", () => {
   test("Spanish thousands dot: 91.200 is 91200", () => {
@@ -74,6 +74,10 @@ describe("printing", () => {
 describe('one formatter for the rest', () => {
   test('sizes, basis points, columns and levels', () => {
     expect([compact(1.45e9), compact(-2800), usdCompact(-2800), compact(null)]).toEqual(['1.45B', '−2.8K', '−$2.8K', '—'])
+    // What would round up to a thousand goes to the next unit.
+    expect([compact(999.96e6), compact(999.94e6), compact(999_960), compact(-999_960), compact(999.6), compact(999)]).toEqual(['1.00B', '999.9M', '1.0M', '−1.0M', '1.0K', '999'])
+    const now = Date.UTC(2026, 11, 26)
+    expect([stampText(Date.UTC(2026, 11, 25, 10), now), stampText(Date.UTC(2025, 0, 2, 3, 4), now)]).toEqual(['Dec 25, 10:00', 'Jan 2, 2025, 03:04'])
     expect([bp(0.00032), bp(-0.0001), bp(0), bp(undefined)]).toEqual(['+3.2 bp', '−1.0 bp', '0.0 bp', '—'])
     expect([fixed(1.2), fixed(-0.5), fixed(NaN)]).toEqual(['1.20', '−0.50', '—'])
     expect([level(48960.4), level(61.52), level(0.8431)]).toEqual(['48,960', '61.5', '0.843'])

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { Bar } from './hl'
-import { average, hasVwap, isIndicators, rsi, vwap } from './indicators'
+import { average, endsDay, hasVwap, isIndicators, rsi, vwap } from './indicators'
 
 const H = 3_600_000
 const bar = (c: number, i = 0, v = 1): Bar => ({ t: i * H, o: c, h: c, l: c, c, v })
@@ -14,6 +14,8 @@ describe('the lines over the candles', () => {
   test('VWAP weighs by volume and starts again each day', () => {
     const day = [bar(10, 0, 1), bar(20, 1, 3), bar(50, 24, 2), bar(80, 25, 1)]
     expect(vwap(day)).toEqual([10, 17.5, 50, 60])
+    // The chart draws nothing from the last candle of a day to the next one.
+    expect(day.map((_, i) => endsDay(day, i))).toEqual([false, true, false, false])
   })
   test('VWAP leaves out a first day that isn’t whole, and candles without volume', () => {
     expect(vwap([bar(10, 5), bar(20, 23), bar(30, 24), bar(40, 25)])).toEqual([null, null, 30, 35])

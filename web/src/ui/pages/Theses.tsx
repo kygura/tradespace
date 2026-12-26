@@ -4,7 +4,7 @@ import { Tag, Button, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContaine
 import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { thesisApi } from '../../lib/api'
 import { useVisiblePoll, type Loaded } from '../../lib/hooks'
-import { ago } from '../../lib/num'
+import { ago, spaced } from '../../lib/num'
 import { THESES } from '../../lib/places'
 import {
   brokenClaims,
@@ -253,18 +253,18 @@ function ThesisDetail({ subject, onChanged }: { subject: ThesisSubject; onChange
                 {broken.length === 0 && <span>No claim shows as triggered now; the earlier versions say why.</span>}
                 {broken.map((c) => (
                   <span key={c.id}>
-                    {c.text} <span className="tabular">({checkText(c.check)}, {observedText(c, now)})</span>
+                    {spaced(c.text)} <span className="tabular">({checkText(c.check)}, {observedText(c, now)})</span>
                   </span>
                 ))}
               </div>
             )}
             {thesis.status === 'closed' && <p className="m-0 px-[var(--panel-pad)] py-3 bg-elevated text-sm text-text-secondary">Closed. Saving a new version opens a new thesis.</p>}
             <div className="p-[var(--panel-pad)] flex flex-col gap-3">
-              <p className="m-0 text-base text-text-primary max-w-[90ch] whitespace-pre-line">{head.summary}</p>
+              <p className="m-0 text-base text-text-primary max-w-[90ch] whitespace-pre-line">{spaced(head.summary)}</p>
               {head.reason && (
                 <p className="m-0 text-sm text-text-secondary max-w-[90ch] whitespace-pre-line">
                   <span className="font-medium text-text-primary">What changed: </span>
-                  {head.reason}
+                  {spaced(head.reason)}
                 </p>
               )}
               <small className="text-xs text-text-secondary tabular">{revLine(head, now)}</small>
@@ -289,8 +289,8 @@ function ThesisDetail({ subject, onChanged }: { subject: ThesisSubject; onChange
                 <small>
                   {revLine(r, now)}, {STANCE_TEXT[r.stance].toLowerCase()}
                 </small>
-                {r.reason && <span>{r.reason}</span>}
-                <p className="whitespace-pre-line">{r.summary}</p>
+                {r.reason && <span>{spaced(r.reason)}</span>}
+                <p className="whitespace-pre-line">{spaced(r.summary)}</p>
               </li>
             ))}
           </ul>
@@ -313,7 +313,7 @@ function ClaimGroup({ title, rows, empty, now }: { title: string; rows: LedgerCl
             <li key={c.id} className="px-[var(--panel-pad)] py-3 border-t border-border-subtle first:border-t-0 flex flex-col gap-1">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <ClaimStatus c={c} />
-                <span className="text-sm text-text-primary min-w-0 break-words">{c.text}</span>
+                <span className="text-sm text-text-primary min-w-0 break-words">{spaced(c.text)}</span>
               </span>
               <span className="text-xs text-text-secondary tabular">
                 {checkText(c.check)}, {observedText(c, now)}
@@ -531,7 +531,7 @@ function ReviseFormView({ subject, base, onSaved }: { subject: ThesisSubject; ba
               />
               <span className="min-w-0 break-words">
                 {c.kind === 'invalidation' ? 'Wrong if: ' : ''}
-                {c.text}
+                {spaced(c.text)}
               </span>
             </label>
           ))}

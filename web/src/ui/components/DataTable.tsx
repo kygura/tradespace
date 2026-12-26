@@ -119,7 +119,10 @@ export function DataTable<T>({
 
   // A table can be a few rows high on a laptop: what a row opens to is brought up, not left under its edge.
   useEffect(() => {
-    if (openKey != null) box.current?.querySelector('.row-open')?.scrollIntoView({ block: 'nearest' })
+    if (openKey == null) return
+    box.current?.querySelector('.row-open')?.scrollIntoView({ block: 'nearest' })
+    // The row itself says what is open, so it wins when both don't fit.
+    box.current?.querySelector('.row-on')?.scrollIntoView({ block: 'nearest' })
   }, [openKey, box])
 
   if (rows.length === 0 && emptyLabel) return <>{emptyLabel}</>
@@ -167,7 +170,7 @@ export function DataTable<T>({
           <ul className="row-list tabular">
             {sortedRows.map((row) => (
               <li key={rowKey(row)} className={rowClass(row)} aria-current={isSelected?.(row) || undefined} {...rowProps(row)}>
-                <ListRow columns={all} row={row} narrow={narrow} opener={renderOpen && opener(row)} />
+                <ListRow columns={all} row={row} narrow={narrow} on={!!renderOpen && openKey === rowKey(row)} opener={renderOpen && opener(row)} />
                 {renderOpen && openKey === rowKey(row) && (
                   <div className="row-open" onClick={(e) => e.stopPropagation()}>
                     {renderOpen(row)}
@@ -213,7 +216,7 @@ export function DataTable<T>({
             <tbody>
               {sortedRows.map((row) => (
                 <Fragment key={rowKey(row)}>
-                <tr className={`border-b border-border-subtle ${rowClass(row)}`} aria-current={isSelected?.(row) || undefined} style={{ height: 'var(--row-h)' }} {...rowProps(row)}>
+                <tr className={`border-b border-border-subtle ${rowClass(row)} ${renderOpen && openKey === rowKey(row) ? 'row-on' : ''}`} aria-current={isSelected?.(row) || undefined} style={{ height: 'var(--row-h)' }} {...rowProps(row)}>
                   {columns.map((col) => (
                     <td key={col.key} className={`${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)}`}>
                       {col.render(row)}
@@ -241,7 +244,7 @@ export function DataTable<T>({
 const blank = (x: ReactNode) => x == null || x === '' || x === false
 
 /** One row as a list item. The least important columns stay out on a phone, as they do in the table. */
-function ListRow<T>({ columns, row, narrow, opener }: { columns: Column<T>[]; row: T; narrow: boolean; opener?: ReactNode }) {
+function ListRow<T>({ columns, row, narrow, on, opener }: { columns: Column<T>[]; row: T; narrow: boolean; on: boolean; opener?: ReactNode }) {
   const place = (c: Column<T>, i: number) => c.list ?? (i === 0 ? 'head' : 'fact')
   const cells = columns
     .map((c, i) => ({ c, at: place(c, i), value: c.render(row) }))
@@ -250,7 +253,7 @@ function ListRow<T>({ columns, row, narrow, opener }: { columns: Column<T>[]; ro
   const facts = at('fact')
   return (
     <>
-      <div className="row-line">
+      <div className={`row-line ${on ? 'row-on' : ''}`}>
         <div>
           {at('head').map((x) => (
             <span key={x.c.key}>{x.value}</span>
