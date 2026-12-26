@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-26T04:56:00Z",
-  "source": "Failed break, Dec 26 2026 04:55 UTC (tradespace events run). BTC closed the 03Z hour at 48,996, under the 49,250 line that ended the retest long. Pockets: shorts 49,836-49,960 ($4.9M) and 50,462-50,588 ($18.9M), measured on Hyperliquid, coverage 25%; 51,079 ($57M, 1W) estimated from the perps tape 04:50 UTC; longs 48,571 ($19M, 1D) and 48,632 ($27M, 1W) estimated. No sizes here: size from the active accounts profiles.",
+  "updatedAt": "2026-12-26T06:03:00Z",
+  "source": "Failed break, reviewed Dec 26 2026 06:03 UTC (tradespace events run). BTC closed the 03Z hour at 48,996, under the 49,250 line that ended the retest long, and the 05Z hour at 48,976. Pockets: shorts 50,210-50,336 ($3.7M) and 50,462-50,588 ($18.9M), measured on Hyperliquid, coverage 25%; 51,098 ($57M, 1W) estimated from the perps tape; longs 48,589 ($19M, 1D) and 48,650 ($32M, 1W) estimated. No sizes here: size from the active accounts profiles.",
   "zones": [
     {
       "id": "btc-failed-break",
@@ -15,9 +15,9 @@
         "stop": 51200,
         "target": 47150
       },
-      "sweepOdds": "49,836-49,960 short pocket ($4.9M, measured) and round 50,000 sit in the zone, unswept since the failure",
+      "sweepOdds": "round 50,000 sits at the top of the zone, unswept since the failure; the 49,836-49,960 pocket is no longer on the measured map, and 50,210-50,336 ($3.7M, measured) is the next one above the entry",
       "overshoot": "to about 50,110, the Dec 26 02Z high; a 1h close over it ends the failed break",
-      "note": "Replaces btc-break-retest, ended by the Dec 26 03Z 1h close at 48,996. Stop past the 51,079 est. short pocket. R:R 2.3 to 47,150, above the Dec 24 low. Cancel on a 1h close over 50,110 or if 47,150 trades first. Never next to a long on another account."
+      "note": "Replaces btc-break-retest, ended by the Dec 26 03Z 1h close at 48,996. Stop past the 51,098 est. short pocket. R:R 2.3 to 47,150, above the Dec 24 low. Cancel on a 1h close over 50,110 or if 47,150 trades first. Never next to a long on another account."
     },
     {
       "id": "btc-range-low",

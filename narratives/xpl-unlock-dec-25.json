@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "XPL trades under 0.0220 (the Dec 22 low on Hyperliquid) at any point before Dec 29 2026 as about 227.8M XPL unlocks on Dec 25",
   "expectedBy": "2026-12-28",
-  "odds": 0.15,
+  "odds": 0.18,
   "assets": [
     {
       "symbol": "XPL",
@@ -49,6 +49,11 @@
       "at": "2026-12-26T04:56:00Z",
       "note": "04:50Z radar wake (oi_drop, move_2sigma, range_break): XPL fell to 0.02434 and trades 0.0244 (HL), 10% over the 0.0220 line, down 6% in 24h with BTC falling 1% in the same hours. HL OI -2.9% in 1h, longs closing, while OKX OI rose about 6% in coins. Funding +11% APR on HL, Binance and OKX, -12% on Bybit: no clear hedging tell. Price is close to losing the 0.0243 line of the against tell. No December unlock news found in one search. Odds 0.07 to 0.15 on distance and three days left.",
       "odds": 0.15
+    },
+    {
+      "at": "2026-12-26T06:03:00Z",
+      "odds": 0.18,
+      "note": "05:55Z radar wake (range_break, oi_drop, idea): XPL traded 0.02428 (HL), so the 0.0243 hold in the against tell failed on Dec 26; last 0.0245, about 10% over the 0.0220 line with three days left. HL OI -3.4% in 4h with price -4.7%, longs closing, and funding +11% APR at baseline: the hedging tell has not shown. CoinMarketCal (read through search only) also lists 227.78M XPL a month. No source ties the drop to the unlock; BTC fell in the same hours. Odds 0.15 to 0.18."
     }
   ]
 }
