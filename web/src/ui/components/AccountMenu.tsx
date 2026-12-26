@@ -4,6 +4,7 @@ import { accountLine, accountName, modeWord, nextReset, oldRead, openAccounts } 
 import { api, errText } from '../../lib/api'
 import { connection } from '../../lib/connection'
 import { useDesk } from '../../lib/desk'
+import { useInstall } from '../../lib/install'
 import { LOOKS, THEMES, useLook, useTheme } from '../../lib/look'
 import { ago, fmt, usd } from '../../lib/num'
 import { ACCOUNTS } from '../../lib/places'
@@ -35,6 +36,7 @@ export function AccountMenu({ className = '' }: { className?: string }) {
   const [theme, setTheme] = useTheme()
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
+  const install = useInstall()
   const button = useRef<HTMLButtonElement>(null)
   const close = () => setOpen(false)
   const mode = state && modeWord(state, account, proposals.data?.modes)
@@ -123,6 +125,18 @@ export function AccountMenu({ className = '' }: { className?: string }) {
             <Link to={ACCOUNTS} className="menu-row" onClick={close}>
               Accounts and limits
             </Link>
+            {install && (
+              <button
+                type="button"
+                className="menu-row"
+                onClick={() => {
+                  close()
+                  install()
+                }}
+              >
+                Install app
+              </button>
+            )}
             {passwordRequired && (
               <button
                 type="button"

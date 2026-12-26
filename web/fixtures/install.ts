@@ -105,6 +105,8 @@ export function install() {
   if (theme) store.setItem('tradespace.style', theme)
   Object.defineProperty(window, 'localStorage', { value: store, configurable: true })
   FakeSocket.quiet = s === 'silent' || s === 'failed'
+  // No service worker either: it would outlive the page.
+  Object.defineProperty(navigator, 'serviceWorker', { value: undefined, configurable: true })
   window.WebSocket = FakeSocket as unknown as typeof WebSocket
 
   let n = 0

@@ -94,6 +94,13 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
 `lib/calm.test.ts` checks the contrast of every text colour on every surface in every theme, dark and light, that up and down
 get no louder than the theme allows, and that no component brings its own colour, size or capitals.
 
+## As an app
+
+Chrome on Android installs the site from the account menu ("Install app", shown only while Chrome offers it). It opens on
+Today, without the browser's bar. `web/public/manifest.webmanifest` names it, and its `id` never changes: a new one would be a
+second app. `web/public/sw.js` is written by hand and stores nothing: no page, nothing from `/api` and no press. With no
+connection a page or a press says "Can't reach Tradespace. Nothing was sent." and nothing is kept to send later.
+
 ## Parts
 
 | Part | Use it for |

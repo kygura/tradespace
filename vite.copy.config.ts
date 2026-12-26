@@ -33,6 +33,8 @@ const oneFile: Plugin = {
       const page = bundle["index.html"];
       if (page?.type !== "asset") throw new Error("no index.html in the build");
       let html = String(page.source);
+      // One file has no icon or manifest beside it.
+      html = html.replace(/\s*<link rel="(?:icon|manifest)"[^>]*>/g, "");
       for (const [name, file] of Object.entries(bundle)) {
         if (name === "index.html") continue;
         if (file.type === "chunk") html = html.replace(/<script type="module"[^>]*src="[^"]*"[^>]*><\/script>/, () => `<script type="module">${file.code.replace(/<\/script/gi, "<\\/script")}</script>`);
