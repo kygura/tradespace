@@ -6,7 +6,7 @@ import { proprApi } from '../../../lib/api'
 import { useDesk } from '../../../lib/desk'
 import { useVisiblePoll, type Loaded } from '../../../lib/hooks'
 import { clock, fmt, px } from '../../../lib/num'
-import { algoState, algoWord, askedText, orderWord, ordersApi, type RestingOrder, type RunningOrder, type RunningView } from '../../../lib/orders'
+import { algoState, algoWord, askedText, isOnlyStop, orderWord, ordersApi, type RestingOrder, type RunningOrder, type RunningView } from '../../../lib/orders'
 import { useProposals } from '../../../lib/proposals'
 import { num } from '../../../lib/ticket'
 import { tradePath } from '../../../lib/trade'
@@ -71,7 +71,7 @@ export function RunningList({ running: r }: { running: Running }) {
                 <b className="font-semibold">
                   {a.symbol} {a.side} {algoWord(a.type)}
                 </b>
-                , {fmt(a.filled, 6)} of {fmt(a.quantity, 6)}. <span className="text-text-secondary">{a.note ?? ENDED[a.status] ?? 'Ended.'}</span>
+                , {fmt(a.filled, 6)} of {fmt(a.quantity, 6)} {a.symbol}. <span className="text-text-secondary">{a.note ?? ENDED[a.status] ?? 'Ended.'}</span>
               </li>
             ))}
           </ul>
@@ -109,7 +109,7 @@ function Algo({ a, on, account, refetch }: { a: RunningOrder; on: boolean; accou
           <span className="text-text-secondary">{account}</span>
         </div>
         <span className="row-end tabular">
-          {fmt(a.filled, 6)} of {fmt(a.quantity, 6)}
+          {fmt(a.filled, 6)} of {fmt(a.quantity, 6)} {a.symbol}
         </span>
       </div>
       <Meter className="my-1.5" value={a.filled} max={a.quantity} tone="act" label="Filled" />
@@ -180,6 +180,7 @@ function Resting({ o, account, orders, refetch }: { o: RestingOrder; account: st
     refetch()
     return a
   }
+  const onlyStop = isOnlyStop(o, orders)
   // The stop and target that came with it, for the new draft.
   const own = (kind: string) => (o.group_id ? orders.find((x) => x.group_id === o.group_id && x.order_id !== o.order_id && x.type.startsWith(kind))?.trigger ?? null : null)
   return (
@@ -195,7 +196,7 @@ function Resting({ o, account, orders, refetch }: { o: RestingOrder; account: st
         </div>
         <span className="row-end tabular">
           {o.filled ? `${fmt(o.filled, 6)} of ` : ''}
-          {fmt(o.qty, 6)}
+          {fmt(o.qty, 6)} {o.symbol}
         </span>
       </div>
       {changing ? (
@@ -229,11 +230,13 @@ function Resting({ o, account, orders, refetch }: { o: RestingOrder; account: st
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2 pt-1.5">
-          <PressButton tier="danger" waiting="Asking…" failed="Not asked for" recheck={proposals.refetch} onPress={async (request) => askedText(await cancel(request))}>
-            Cancel
-          </PressButton>
+          {!onlyStop && (
+            <PressButton tier="danger" waiting="Asking…" failed="Not asked for" recheck={proposals.refetch} onPress={async (request) => askedText(await cancel(request))}>
+              Cancel
+            </PressButton>
+          )}
           {!o.reduce_only && o.type === 'limit' && <Button onClick={() => setChanging(true)}>Change price</Button>}
-          {o.reduce_only && <span className="text-text-secondary">The way out of a position. Move it from Positions.</span>}
+          {o.reduce_only && <span className="text-text-secondary">{onlyStop ? 'The position’s only stop, so it can’t be cancelled.' : 'The way out of a position.'} Move it from Positions.</span>}
         </div>
       )}
     </li>
