@@ -103,20 +103,20 @@ describe("supervisor", () => {
       [
         {
           name: "stuck",
-          staleMs: 40,
+          staleMs: 500, // well over what a busy machine takes to get here
           async run(ctx) {
             ctx.ok("first tick");
             await hung; // a tick that never ends: no beat, no sleep
           },
         },
-        { name: "fine", staleMs: 1000, run: beating() },
+        { name: "fine", staleMs: 5000, run: beating() },
       ],
       fast,
     );
     sup.start();
-    await wait(10);
+    await until(() => sup.health().loops.stuck!.lastOkAt != null);
     expect((await healthResponse(sup).json()).ok).toBe(true);
-    await wait(80);
+    await until(() => !sup.health().ok);
     const res = healthResponse(sup);
     expect(res.status).toBe(503);
     const body = (await res.json()) as ReturnType<Supervisor["health"]>;
