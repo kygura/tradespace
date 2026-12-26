@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { framesApi, type FrameView } from '../../lib/api'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ago } from '../../lib/num'
+import { plainWords } from '../../lib/words'
 import { Tag } from './Tag'
 import { EmptyBlock } from './state'
 import { Panel, PanelBody, PanelHeader } from './Panel'
@@ -68,7 +69,7 @@ function Frame({ f }: { f: FrameView }) {
         {f.doc ? (
           <>
             <div className="text-xs text-text-secondary mb-2">Written {ago(f.doc.at)} · {f.doc.reason}</div>
-            <MarkdownLite text={f.doc.markdown} />
+            <MarkdownLite text={plainWords(f.doc.markdown)} />
           </>
         ) : (
           <EmptyBlock label="The routine writes this on its next run." />

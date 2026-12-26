@@ -4,7 +4,7 @@ import { Tag, Button, DataTable, EmptyBlock, ErrorBlock, Gauge, HowToRead, Meter
 import { proprLine } from '../components/AccountMenu'
 import { Curve, type Mark } from '../components/charts/Curve'
 import { RANGE_OPTIONS, daysOf, useRange } from '../components/plan/Results'
-import { OpenTable, closedRows, heldFor, liveRows, rowLines } from '../components/plan/TradeTables'
+import { OpenTable, closedRows, heldFor, openRows, rowLines } from '../components/plan/TradeTables'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { accountLine, accountName, modeWord, nextReset, openAccounts } from '../../lib/accountLine'
 import { api, errText } from '../../lib/api'
@@ -85,7 +85,7 @@ export function Accounts({ state }: { state: DeskState }) {
       value={dock}
       onChange={setDock}
       tabs={[
-        { id: 'open', label: 'Open here', count: liveRows(mine).length, body: () => <OpenTable state={mine} onChart={(r) => navigate(tradePath(r.pair), { state: { pick: { key: r.id, title: '', lines: rowLines(r) } } })} /> },
+        { id: 'open', label: 'Open here', count: openRows(mine).length, body: () => <OpenTable state={mine} onChart={(r) => navigate(tradePath(r.pair), { state: { pick: { key: r.id, title: '', lines: rowLines(r) } } })} /> },
         { id: 'all', label: 'Every account', count: all.length, body: () => <EveryAccount rows={all} error={state.desk?.error} /> },
         { id: 'payouts', label: 'Payouts', count: mine.payouts.length, body: () => <Payouts key={id} state={mine} id={id} /> },
         { id: 'settings', label: 'Settings', body: () => <div className="p-[var(--panel-pad)]"><AccountForm key={id} id={id} acct={a[id]} s={s} /></div> },
@@ -252,7 +252,7 @@ function LimitsNow({ state, id, now, mode }: { state: DeskState; id: AcctId; now
   const day = lost(s.own_day_room, lim.dayLossPct)
   const week = lost(s.week_room, lim.weekLossPct)
   const total = Math.max(0, l.size - l.balance)
-  const open = liveRows(state).filter((r) => r.account === id && r.status === 'open').length
+  const open = openRows(state).filter((r) => r.account === id).length
   const rest: [string, string][] = [
     ['Most risk per trade', `${fmt(id === 'propr' ? lim.riskPropr : lim.riskBreakout)}%`],
     ['Most in one direction', `${fmt(lim.sameSideRisk)}%`],

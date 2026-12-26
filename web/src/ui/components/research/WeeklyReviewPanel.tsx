@@ -1,7 +1,7 @@
 import { DataTable, type Column } from '../DataTable'
 import { MetricStat } from '../MetricStat'
 import type { Term } from '../HowToRead'
-import { fmt, rMult, signClass } from '../../../lib/num'
+import { dayText, fmt, rMult, signClass } from '../../../lib/num'
 import { BY_RESEARCH_LABEL, winRatePct } from '../../../lib/research'
 import type { ReviewGroup, WeeklyReview } from '../../../lib/types'
 import { GenerateButton, GenerateStatus, ResearchGate, ResearchGuide, WrittenBy } from './ResearchState'
@@ -58,7 +58,7 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
     : null
   return (
     <div className="flex flex-col">
-      <p className="m-0 px-[var(--panel-pad)] pt-3 text-sm text-text-muted">Week of {n.week_start}, both accounts.</p>
+      <p className="m-0 px-[var(--panel-pad)] pt-3 text-sm text-text-muted">Week of {dayText(n.week_start)}, both accounts.</p>
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7">
         <MetricStat label="Trades" value={String(n.trades)} delta={`${n.wins} won`} />
         <MetricStat label="Win rate" value={wr != null ? `${fmt(wr, 0)}%` : '—'} />

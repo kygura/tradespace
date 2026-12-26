@@ -90,9 +90,12 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'
 }
 
+/** "Dec 26, 09:40" on this device's clock, the same in a browser of any language. */
 export function when(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  return iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : ''
 }
+/** "Sat, Dec 26" on this device's clock. */
+export const weekday = (iso: string) => new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
 /** `2026-09-23 08:05 UTC`; the input back when it does not parse. */
 export function fmtUtcStamp(iso: string): string {
@@ -116,4 +119,4 @@ export function dayText(iso: string | null | undefined, now = Date.now()): strin
 }
 
 /** Written levels with their thousands apart: "~66560" is "~66,560". Four digits stay as they are, so a year isn't touched. */
-export const spaced = (text: string) => text.replace(/(?<![\d.,])\d{5,}(?![\d,])/g, (n) => Number(n).toLocaleString('en-US'))
+export const spaced = (text: string) => text.replace(/(?<![\d.,])\d{5,}(?!,?\d)/g, (n) => Number(n).toLocaleString('en-US'))

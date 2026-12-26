@@ -45,7 +45,10 @@ function RSoFar({ r, mid }: { r: Row; mid: number | null }) {
   return <span className={`font-semibold ${signClass(x)}`}>{rMult(x, 1)}</span>
 }
 
-export const liveRows = (state: DeskState) => state.rows.filter((r) => r.status === 'open' || r.status === 'planned')
+/** The positions that are on: what the tabs count and Find lists. */
+export const openRows = (state: DeskState) => state.rows.filter((r) => r.status === 'open')
+/** The same, then the plans placed that haven't filled yet. */
+export const liveRows = (state: DeskState) => [...openRows(state), ...state.rows.filter((r) => r.status === 'planned')]
 
 export function OpenTable({ state, onChart, manage = false }: { state: DeskState; onChart: (r: Row) => void; /** The server can close positions and move their stops. */ manage?: boolean }) {
   const list = useMemo(() => liveRows(state), [state])

@@ -8,7 +8,7 @@ import { frameGlance } from '../../lib/frames'
 import { fundingAprPct, hlCandles, type Market } from '../../lib/hl'
 import { useVisiblePoll } from '../../lib/hooks'
 import { useMarkets } from '../../lib/live'
-import { ago, fmt, pct, px, signClass, usdCompact } from '../../lib/num'
+import { ago, fmt, pct, px, signClass, spaced, usdCompact } from '../../lib/num'
 import { leanOf, plainWords, sizeWords, wrongWords } from '../../lib/words'
 import { STANCE_TEXT, openMarks } from '../../lib/thesis'
 import { tradePath } from '../../lib/trade'
@@ -87,7 +87,7 @@ export function Briefing() {
                     <div className="!justify-start">
                       {g.levels.map((l) => (
                         <Tag key={l.name}>
-                          {/^invalid/i.test(l.name) ? (/below|above/i.test(l.name) ? plainWords(l.name, lean) : wrongWords(lean)) : plainWords(l.name, lean)} {l.price}
+                          {/^invalid/i.test(l.name) ? (/below|above/i.test(l.name) ? plainWords(l.name, lean) : wrongWords(lean)) : plainWords(l.name, lean)} {spaced(l.price)}
                         </Tag>
                       ))}
                     </div>
@@ -109,9 +109,9 @@ export function Briefing() {
             <section key={f.frame}>
               <h3 className="m-0 text-base font-semibold">{NAMES[f.frame]}</h3>
               <p className="m-0 mb-2 text-text-secondary">
-                {f.doc!.reason} Written {ago(f.doc!.at)}.
+                {plainWords(f.doc!.reason)} Written {ago(f.doc!.at)}.
               </p>
-              <MarkdownLite text={f.doc!.markdown} />
+              <MarkdownLite text={plainWords(f.doc!.markdown)} />
             </section>
           ))}
         </div>
