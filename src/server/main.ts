@@ -57,7 +57,7 @@ import { SectorStore, sectorStoreConfig } from "../watch/sector-store.ts";
 import { sectorsRead } from "../watch/sectors-run.ts";
 import { parseSectors, type SectorsFile } from "../watch/sectors.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
-import { applySecrets } from "./secrets.ts";
+import { applySecrets, SECRET_NAMES } from "./secrets.ts";
 import { setupPage } from "./setup-page.ts";
 import { configureHistory } from "../history/turso.ts";
 import { makeUpkeep } from "./upkeep.ts";
@@ -172,6 +172,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   // The loops call the app's own cron routes with CRON_SECRET; without one, a random secret only this process knows.
   const env: Env = { ...env0, CRON_SECRET: env0.CRON_SECRET?.trim() || `internal-${crypto.randomUUID()}` };
   // Owner secrets stored encrypted on the disk (src/server/secrets.ts) fill what the host's env leaves unset.
+  const hostSet = new Set<string>(SECRET_NAMES.filter((n) => env[n]?.trim()));
   applySecrets(env, say);
   // The off-server history in Turso (src/history/turso.ts), off without TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.
   const hist = configureHistory(env, { log: say });
@@ -420,7 +421,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     return gradeStore;
   };
   const setupGrades: GradeCache = { get: (id) => grades()?.get(id) ?? null, put: (g) => grades()?.put(g), finals: (since) => grades()?.finals(since) ?? [] };
-  app = createApp({ env, journal, logins, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, sectors: sectorCfg ? () => sectorsRead(openSectors(), Date.now(), sectorsFallback()) : undefined, stale: () => staleLine(sup.health().loops) } });
+  app = createApp({ env, journal, logins, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, exchangeKeys: { hostSet, log: say, onChange: () => (o.onSecret?.(), !!o.onSecret && !!env.INVOCATION_ID) }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, sectors: sectorCfg ? () => sectorsRead(openSectors(), Date.now(), sectorsFallback()) : undefined, stale: () => staleLine(sup.health().loops) } });
 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {

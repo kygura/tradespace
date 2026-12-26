@@ -187,3 +187,20 @@ everything since is only in the SQLite file and its daily snapshot in Turso.
 `src/server/main.ts` (wiring, HTTP, `buildServer`), `supervisor.ts` (loops, backoff, heartbeats, `slotLoop`),
 `lease.ts`, `mirror.ts`, `desk-http.ts`, `kv-copy.ts`; `src/watch/service.ts` (the watch tick as a module; `src/watch-cli.ts` runs it
 alone); `deskLoop` in `src/desk/main.ts`. Tests: `test/server.test.ts`.
+
+## Exchange keys
+
+The **Exchange keys** page (`src/providers/keys.ts`) takes the keys Tradespace uses to reach a trading provider. Agent
+keys go the other way: they let an agent reach Tradespace.
+
+- **Paste, check, save.** The key's shape says which provider it is from, and one read-only pass at that provider lists its
+  accounts. Nothing is stored until you save. If two providers share a shape, the page asks which one before it sends the
+  key anywhere. Wallet private keys, recovery phrases and agent keys are refused without a call.
+- **Where it goes.** The encrypted secrets file (`SERVER_SECRETS_FILE`). The page never gets a key back, and no log, error
+  or audit row holds one. The server restarts itself after a change, as it does for `/setup/turso`.
+- **Modes.** An account that is new to the desk starts in dry, even if it had another mode under an earlier key. An account
+  the desk already has keeps its mode. When the old key no longer works, nothing counts as new, so putting in a
+  regenerated key doesn't stop an account that was running. The page shows each account's mode before you save.
+- **A key saved before this page** stays in the same place under the same name. There is nothing to move.
+- **A new provider** is one file in `src/providers/` (its shape, its check, how to get a key), a name in `SECRET_NAMES`, and a
+  line in `PROVIDERS`. Reading and trading on it is separate work.

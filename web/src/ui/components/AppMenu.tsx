@@ -92,6 +92,18 @@ export function AppMenu({ passwordRequired, onSignOut }: { passwordRequired: boo
                 role="menuitem"
                 onClick={() => {
                   setOpen(false)
+                  navigate('/exchange-keys')
+                }}
+                className={`${item} text-text-secondary hover:text-text-primary`}
+              >
+                <span aria-hidden className="inline-block w-1.5 h-1.5 flex-shrink-0" />
+                <span className="font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)] font-[number:var(--control-weight)]">Exchange keys</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
                   navigate('/keys')
                 }}
                 className={`${item} text-text-secondary hover:text-text-primary`}

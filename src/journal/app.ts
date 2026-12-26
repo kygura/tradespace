@@ -93,6 +93,7 @@ import { seedGoals } from "../goals/seed.ts";
 import { applyPlanUpdates } from "../goals/updates.ts";
 import { liveHolder } from "../server/lease.ts";
 import { appPassword } from "../app-password.ts";
+import { providerKeys, type ProviderKeysDeps } from "../providers/keys.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -138,6 +139,8 @@ export type AppDeps = {
    * reached only signed in with the password; and which scheduled loops this process runs itself. */
   server?: {
     ownerRoutes?: { prefix: string; handle: (req: Request, path: string) => Promise<Response | null> };
+    /** The keys Tradespace reaches trading providers with (src/providers/keys.ts): only where the secrets file is read. */
+    exchangeKeys?: Pick<ProviderKeysDeps, "hostSet" | "onChange" | "log" | "fetch" | "providers">;
     runs?: (loop: string) => boolean;
     /** The stop map's SQLite history (src/stops/loop.ts historyOf), when this process runs the stops loop. */
     stopsHistory?: (coin: string, limit: number) => unknown[];
@@ -233,6 +236,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const SYNC_MS = proprSyncMs(env);
   const research = new ResearchStore(journal.kv);
   const deskAccounts = deps.deskAccounts ?? accountsSource(env, { kv: journal.kv });
+  const exchangeKeys = deps.server?.exchangeKeys ? providerKeys({ env, kv: journal.kv, accounts: async () => deskAccounts(), ...deps.server.exchangeKeys }) : null;
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
   const ledger = thesisService(journal.kv);
@@ -675,6 +679,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return json({ keys: (await keys.list()).reverse() });
       }
       return bad("Not found", 404);
+    }
+
+    if (path === "/api/exchange-keys" || path.startsWith("/api/exchange-keys/")) {
+      if (!owner(req)) return bad("Only your signed-in session can manage exchange keys (set APP_PASSWORD).", 403);
+      if (!exchangeKeys) return bad("Exchange keys are kept by the server (bun run server), not by this process.", 503);
+      return exchangeKeys(req, path);
     }
 
     if (method === "GET" && path === "/api/today") {

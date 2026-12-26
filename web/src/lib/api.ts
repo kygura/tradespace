@@ -333,6 +333,36 @@ export interface AgentKeyView {
   account?: string
 }
 
+export interface ExchangeProvider {
+  id: string
+  name: string
+  steps: string[]
+  link: string
+  set: boolean
+  /** Set in the host's own settings, so the page can't change it. */
+  by_host: boolean
+  /** Saved or removed, and waiting for the server to restart. */
+  pending: boolean
+}
+
+export interface ExchangeKeyFound {
+  provider: { id: string; name: string }
+  accounts: { id: string; label: string; balance: number | null; is_new: boolean; mode: 'dry' | 'approve' | 'auto' }[]
+  can: string[]
+  notes: string[]
+  replaces: boolean
+  /** Accounts the desk has now that this key does not reach. */
+  dropped: { id: string; label: string }[]
+}
+
+/** The keys Tradespace reaches trading providers with. A key goes up and never comes back. */
+export const exchangeKeys = {
+  list: () => api<{ providers: ExchangeProvider[]; locked: boolean }>('/api/exchange-keys'),
+  check: (key: string, provider?: string) => api<ExchangeKeyFound | { choose: { id: string; name: string }[] }>('/api/exchange-keys/check', { body: { key, provider } }),
+  save: (key: string, provider: string) => api<ExchangeKeyFound & { providers: ExchangeProvider[]; restarting: boolean }>('/api/exchange-keys', { body: { key, provider } }),
+  remove: (id: string) => api<{ providers: ExchangeProvider[]; restarting: boolean }>(`/api/exchange-keys/${encodeURIComponent(id)}/remove`, { method: 'POST', body: {} }),
+}
+
 export const agentKeys = {
   list: () => api<{ keys: AgentKeyView[]; scopes: AgentScope[] }>('/api/agent-keys'),
   /** The plain key comes back here once and is never readable again. */
