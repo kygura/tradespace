@@ -101,5 +101,7 @@ export function fmtUtcStamp(iso: string): string {
   return d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
 }
 
+/** The same with its seconds: "14:05:09". */
+export const clockSec = (ms: number) => new Date(ms).toLocaleTimeString('en-GB')
 /** A time of day on this device: "14:05". */
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })

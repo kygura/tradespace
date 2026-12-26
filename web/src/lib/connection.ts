@@ -9,9 +9,10 @@ export interface Connection {
   text: string
 }
 
-export function connection(d: { stateAt: number | null; stateError: string | null; stateSlow: boolean }, pricesDown = false): Connection {
+export function connection(d: { stateAt: number | null; stateError: string | null; stateSlow: boolean }, prices: { down?: boolean; slow?: boolean } = {}): Connection {
   if (d.stateError) return { tone: 'down', text: d.stateAt == null ? 'No answer yet' : `No answer since ${clock(d.stateAt)}` }
   if (d.stateSlow) return { tone: 'slow', text: 'Slow to answer' }
-  if (pricesDown) return { tone: 'down', text: 'Prices aren’t arriving' }
+  if (prices.down) return { tone: 'down', text: 'Prices aren’t arriving' }
+  if (prices.slow) return { tone: 'slow', text: 'Slow' }
   return { tone: 'ok', text: d.stateAt == null ? 'Reading…' : 'Up to date' }
 }

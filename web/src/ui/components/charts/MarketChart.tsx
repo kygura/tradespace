@@ -16,7 +16,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts'
 import { fundingAprPct, INTERVALS, type Interval } from '../../../lib/hl'
-import { useCandles, type ChartBar } from '../../../lib/hooks'
+import { endAt, useCandles, type ChartBar } from '../../../lib/hooks'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
@@ -30,7 +30,7 @@ import { TradeLayer, type Fill } from './tradeLayer'
 
 // MarketChart: the chart on Trade, on TradingView's lightweight-charts (canvas): it holds thousands of bars, pans and
 // zooms, and stacks panes on one time axis. Scrolling left pages in older history; the newest bar follows Hyperliquid's
-// websocket, batched to one update every few seconds (calm desk: no movement per tick). Candles, funding and premium
+// websocket, batched to one update every couple of seconds (calm desk: no movement per tick). Candles, funding and premium
 // come straight from Hyperliquid's public API (lib/hl.ts). `lines` is the plan or trade on show and `context` the
 // liquidation and stop clusters (GET /api/levels); tradeLayer.ts draws what sits over the candles.
 
@@ -120,8 +120,13 @@ interface Series {
   colors: { up: string; down: string; upText: string; downText: string; act: string; muted: string }
 }
 
+/** How often the newest candles are read while the stream is silent. */
+const FALLBACK_MS = 15_000
+
 export function MarketChart({
   coin,
+  price,
+  slow = false,
   tf,
   onTfChange,
   lines,
@@ -129,6 +134,10 @@ export function MarketChart({
   fills,
 }: {
   coin: string
+  /** The price every other part of the page shows: the running candle ends at it. */
+  price: number | null
+  /** The stream is silent, so the newest candles are read instead. */
+  slow?: boolean
   tf: Timeframe
   onTfChange: (tf: Timeframe) => void
   /** Entry, stop and target of the plan or trade on show. */
@@ -139,7 +148,9 @@ export function MarketChart({
 }) {
   const [prefs, setOverlays] = useState(loadPrefs)
   const overlays = prefs
-  const data = useCandles(coin, tf, overlays.funding || overlays.premium)
+  const candles = useCandles(coin, tf, overlays.funding || overlays.premium)
+  const bars = useMemo(() => endAt(candles.bars, price, tf), [candles.bars, price, tf])
+  const data = { ...candles, bars }
   const painted = usePainted()
   const [logScale, setLogScale] = useState(false)
   const [viewOpen, setViewOpen] = useState(false)
@@ -424,6 +435,12 @@ export function MarketChart({
     { everyMs: PRICE_CADENCE_MS, keyOf: (c) => c.t },
   )
   useHlReconnect(data.refreshHead)
+  const { refreshHead } = candles
+  useEffect(() => {
+    if (!slow) return
+    const t = setInterval(() => document.visibilityState !== 'hidden' && refreshHead(), FALLBACK_MS)
+    return () => clearInterval(t)
+  }, [slow, refreshHead])
 
   const legendBar = useMemo(() => {
     const bars = data.bars

@@ -7,7 +7,7 @@ import { acctName } from '../../../lib/accounts'
 import { api, errText, plans as plansApi } from '../../../lib/api'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { useDesk } from '../../../lib/desk'
-import { useMids } from '../../../lib/hooks'
+import { useMarkets } from '../../../lib/live'
 import { ago, fmt, pct, px, rMult, signClass, usd, usdSigned, when } from '../../../lib/num'
 import { lockFor, openPnlUsd, rSoFar, timeLeft } from '../../../lib/position'
 import { needsResearch } from '../../../lib/research'
@@ -47,9 +47,9 @@ export const liveRows = (state: DeskState) => state.rows.filter((r) => r.status 
 
 export function OpenTable({ state, onChart }: { state: DeskState; onChart: (r: Row) => void }) {
   const list = useMemo(() => liveRows(state), [state])
-  const mids = useMids(list.length > 0)
+  const markets = useMarkets(useMemo(() => [...new Set(list.map((r) => r.pair))], [list]))
   if (!list.length) return <EmptyBlock label="No open trades and no plan placed." />
-  const mid = (r: Row) => mids?.[r.pair] ?? null
+  const mid = (r: Row) => markets.data?.find((m) => m.coin === r.pair)?.px ?? null
   const cols: Column<Row>[] = [
     { key: 'pair', label: 'Coin', priority: 1, sortValue: (r) => r.pair, render: (r) => <Coin>{r.pair}</Coin>, list: 'head' },
     { key: 'side', label: 'Side', priority: 1, sortValue: (r) => r.side, render: (r) => <SideTag side={r.side} />, list: 'head' },

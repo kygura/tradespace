@@ -51,6 +51,10 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
 - **Trade** (`/trade/:coin`) is where the app opens. From 1,024 px it fits one window and each panel scrolls by itself: the
   chart, levels and order book, the ticket, and a dock with positions, plans, setups and history. On a phone the chart
   comes first with the positions under it, and "Plan a long" or "Plan a short" slides the ticket up under a shorter chart.
+- **One price.** `lib/live.ts` holds the markets: the coins on screen stream from Hyperliquid, the rest come from its table,
+  and the header, the chart's tag, the levels, the book, the ticket and the bottom line all read the same row. Figures change
+  every two seconds at most and ease for 300 ms. After ten seconds without a message the table is read every five seconds and
+  the bottom line says "Slow". One connection per tab, closed while it is hidden. The book and the trades are in `lib/depth.ts`.
 - **Today** puts the briefing beside the BTC and ETH levels, then setups, orders waiting and what comes next. On a phone
   an order waiting comes first.
 - **Journal** is six figures, the result in R, the month by day, then the trades. **Accounts** is one account at a time:

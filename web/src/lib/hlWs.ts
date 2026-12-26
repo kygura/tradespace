@@ -8,7 +8,8 @@ import { HlSocket, keyOf, type HlSub } from './hl-ws'
 // replaying its subscriptions, when it is shown again.
 export { type HlSub, type WsCandle } from './hl-ws'
 
-const hlSocket = new HlSocket()
+/** The tab's one connection. */
+export const hlSocket = new HlSocket()
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? hlSocket.suspend() : hlSocket.resume()))

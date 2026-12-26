@@ -7,7 +7,8 @@ import { useDesk } from '../../lib/desk'
 import { bigLevels, findGroups, type FindItem } from '../../lib/find'
 import { frameGlance } from '../../lib/frames'
 import type { Market } from '../../lib/hl'
-import { useMarkets, useVisiblePoll } from '../../lib/hooks'
+import { useVisiblePoll } from '../../lib/hooks'
+import { useMarkets } from '../../lib/live'
 import { LOOKS, useLook } from '../../lib/look'
 import { pct, px, signClass, usdCompact } from '../../lib/num'
 import { ALL_PAGES } from '../../lib/places'
@@ -136,7 +137,7 @@ function Price({ market, note }: { market: Market | undefined; note?: string }) 
       {note && <small>{note}</small>}
       {market && (
         <>
-          {px(market.mark)} <span className={signClass(market.changePct)}>{pct(market.changePct)}</span>
+          {px(market.px)} <span className={signClass(market.changePct)}>{pct(market.changePct)}</span>
         </>
       )}
     </span>
@@ -177,7 +178,7 @@ function Preview({ coin, market }: { coin: string | null; market: Market | undef
           <h3>{coin}</h3>
           {market && (
             <p className="m-0 tabular">
-              <b>{px(market.mark)}</b> <span className={signClass(market.changePct)}>{pct(market.changePct)}</span>
+              <b>{px(market.px)}</b> <span className={signClass(market.changePct)}>{pct(market.changePct)}</span>
             </p>
           )}
           <dl className="kv">

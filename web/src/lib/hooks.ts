@@ -1,9 +1,9 @@
-// React hooks over the Hyperliquid client: markets, mids, candles with funding. Polling runs only while the tab is
+// React hooks over the Hyperliquid client: candles with funding (the markets are in lib/live.ts). Polling runs only while the tab is
 // visible, and never asks for more than the charts on screen need.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errText } from './errors'
 import { oneOf, useSaved } from './saved'
-import { fundingPerBar, premiumPerBar, hlCandles, hlFunding, hlMarkets, hlMids, INTERVAL_MS, INTERVALS, type Bar, type Interval, type Market } from './hl'
+import { fundingPerBar, premiumPerBar, hlCandles, hlFunding, INTERVAL_MS, INTERVALS, type Bar, type Interval } from './hl'
 
 const statusOf = (e: unknown) => (typeof (e as { status?: unknown } | null)?.status === 'number' ? (e as { status: number }).status : null)
 
@@ -71,17 +71,6 @@ export function useVisiblePoll<T>(load: () => Promise<T>, intervalMs: number | n
   return { ...state, readAt: state.data == null ? null : lastOk.current, refetch: run }
 }
 
-/** Every Hyperliquid perp with its mark, funding, open interest and volume; refreshed every 30 s. */
-export function useMarkets(): Loaded<Market[]> {
-  return useVisiblePoll(() => hlMarkets(), 30_000)
-}
-
-/** Live mids for every perp, refreshed every 15 s while the tab is visible. */
-export function useMids(enabled = true): Record<string, number> | null {
-  const r = useVisiblePoll(() => (enabled ? hlMids() : Promise.resolve(null)), enabled ? 15_000 : null, [enabled])
-  return r.data
-}
-
 export interface ChartBar extends Bar {
   /** Mean hourly funding rate during the bar; null when not loaded. */
   f: number | null
@@ -110,6 +99,13 @@ function merge(bars: ChartBar[], incoming: ChartBar[]): ChartBar[] {
   const byT = new Map(bars.map((b) => [b.t, b]))
   for (const b of incoming) byT.set(b.t, { ...b, f: b.f ?? byT.get(b.t)?.f ?? null, p: b.p ?? byT.get(b.t)?.p ?? null })
   return [...byT.values()].sort((a, b) => a.t - b.t)
+}
+
+/** The bars with the running one ending at the live price, so the last candle and the price on the scale are one figure. Pure. */
+export function endAt(bars: ChartBar[], price: number | null, interval: Interval, now = Date.now()): ChartBar[] {
+  const last = bars[bars.length - 1]
+  if (!last || !price || price === last.c || now >= last.t + INTERVAL_MS[interval]) return bars
+  return [...bars.slice(0, -1), { ...last, c: price, h: Math.max(last.h, price), l: Math.min(last.l, price) }]
 }
 
 /**

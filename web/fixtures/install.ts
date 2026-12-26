@@ -1,6 +1,6 @@
 // Replaces fetch, localStorage and WebSocket before the app starts, so the page can't reach a server, keep anything or
 // place, cancel or close an order. Reads answer from data.ts; every write is refused.
-import { hyperliquid } from './hyperliquid'
+import { hyperliquid, streamed } from './hyperliquid'
 import { answer } from './data'
 import { SCENARIOS, type Scenario } from './scenario'
 
@@ -38,8 +38,8 @@ function memoryStorage(): Storage {
   }
 }
 
-/** Connects to nothing and never sends a message. */
-class SilentSocket extends EventTarget {
+/** Connects to nothing. It answers what is subscribed to once a second with made-up messages, or never (`?data=silent`). */
+class FakeSocket extends EventTarget {
   static readonly CONNECTING = 0
   static readonly OPEN = 1
   static readonly CLOSING = 2
@@ -49,18 +49,38 @@ class SilentSocket extends EventTarget {
   onclose: ((e: Event) => void) | null = null
   onmessage: ((e: Event) => void) | null = null
   onerror: ((e: Event) => void) | null = null
+  static quiet = false
+  /** Open connections, for looking at from the console. */
+  static open = 0
+  private subs = new Map<string, Parameters<typeof streamed>[0]>()
+  private beat: ReturnType<typeof setInterval> | null = null
+  private say(sub: Parameters<typeof streamed>[0], first: boolean) {
+    const msg = FakeSocket.quiet ? null : streamed(sub, first)
+    if (msg) this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(msg) }))
+  }
   constructor(readonly url: string) {
     super()
     setTimeout(() => {
       if (this.readyState !== 0) return
       this.readyState = 1
+      FakeSocket.open++
+      this.beat = setInterval(() => this.subs.forEach((x) => this.say(x, false)), 1_000)
       const e = new Event('open')
       this.onopen?.(e)
       this.dispatchEvent(e)
     }, 0)
   }
-  send() {}
+  send(text: string) {
+    const m = JSON.parse(text) as { method?: string; subscription?: Parameters<typeof streamed>[0] }
+    if (!m.subscription) return
+    const key = JSON.stringify(m.subscription)
+    if (m.method !== 'subscribe') return void this.subs.delete(key)
+    this.subs.set(key, m.subscription)
+    setTimeout(() => this.subs.has(key) && this.say(m.subscription!, true), 0)
+  }
   close() {
+    if (this.readyState === 1) FakeSocket.open--
+    if (this.beat) clearInterval(this.beat)
     this.readyState = 3
   }
 }
@@ -73,7 +93,8 @@ export function install() {
   const theme = new URLSearchParams(location.search).get('theme')
   if (theme) store.setItem('tradespace.style', theme)
   Object.defineProperty(window, 'localStorage', { value: store, configurable: true })
-  window.WebSocket = SilentSocket as unknown as typeof WebSocket
+  FakeSocket.quiet = s === 'silent' || s === 'failed'
+  window.WebSocket = FakeSocket as unknown as typeof WebSocket
 
   let n = 0
   let stateReads = 0

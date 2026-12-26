@@ -50,7 +50,7 @@ export function Markets({ markets, coins, coin, onPick }: { markets: Loaded<Mark
         </span>
       ),
     },
-    { key: 'px', label: 'Price', priority: 1, align: 'right', sortValue: (m) => m.mark, render: (m) => <EasedNumber value={m.mark} />, list: 'end' },
+    { key: 'px', label: 'Price', priority: 1, align: 'right', sortValue: (m) => m.px, render: (m) => <EasedNumber value={m.px} />, list: 'end' },
     { key: 'chg', label: '24h', priority: 1, align: 'right', sortValue: (m) => m.changePct, render: (m) => <span className={signClass(m.changePct)}>{pct(m.changePct)}</span>, list: 'end' },
     { key: 'fund', label: 'Funding', priority: 1, align: 'right', sortValue: (m) => m.funding, render: (m) => <span className={signClass(m.funding)}>{pct(fundingAprPct(m.funding), 1)}</span> },
     { key: 'vol', label: 'Volume', priority: 1, align: 'right', sortValue: (m) => m.volumeUsd, render: (m) => usdCompact(m.volumeUsd) },

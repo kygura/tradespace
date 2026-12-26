@@ -71,3 +71,12 @@ export function pickSetup(v: ChartLevelsView | null | undefined, picked: string 
   const ids = (v?.setups ?? []).map((s) => s.id)
   return picked && ids.includes(picked) ? picked : (ids[0] ?? null)
 }
+
+/** The clusters passed on the way from the price to a level, the level's own included: whose they are and how much.
+ * Liquidations add up; resting stops only when there is nothing else on the way. Pure. */
+export function onTheWay(levels: readonly ChartLevel[], from: number, to: Pick<ChartLevel, 'price' | 'side'>): { usd: number; kind: 'liq' | 'stops' } | null {
+  const passed = levels.filter((l) => l.side === to.side && (to.price > from ? l.price > from && l.price <= to.price : l.price < from && l.price >= to.price))
+  const sum = (kind: 'liq' | 'stops') => passed.reduce((t, l) => t + (l.kind === kind ? (l.sizeUsd ?? 0) : 0), 0)
+  const kind = sum('liq') > 0 ? 'liq' : 'stops'
+  return sum(kind) > 0 ? { usd: sum(kind), kind } : null
+}

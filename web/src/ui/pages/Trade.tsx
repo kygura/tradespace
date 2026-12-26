@@ -9,14 +9,16 @@ import { PerpHeader } from '../components/charts/PerpHeader'
 import { PlanForm } from '../components/plan/PlanForm'
 import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, rowLines } from '../components/plan/TradeTables'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
-import { LevelsBook, OrderBook } from '../components/trade/LevelsBook'
+import { LevelsBook, OrderBook, TradesList } from '../components/trade/LevelsBook'
 import { CoinPicker } from '../components/trade/Markets'
 import { levelsApi, type ChartLevelsView } from '../../lib/api'
 import { contextLines, entryLines, pickSetup, setupLines, type PriceLevel } from '../../lib/chart-levels'
 import { noteCoin, useCoins } from '../../lib/coins'
 import { INTERVALS } from '../../lib/hl'
 import { useDesk } from '../../lib/desk'
-import { useMarkets, useStoredTf, useVisiblePoll } from '../../lib/hooks'
+import { useStoredTf, useVisiblePoll } from '../../lib/hooks'
+import { live, useMarkets } from '../../lib/live'
+import { marketText } from '../../lib/marketText'
 import { px } from '../../lib/num'
 import { oneOf, readSaved, save, useSaved } from '../../lib/saved'
 import { tradePath, type Pick, type TradeLink } from '../../lib/trade'
@@ -31,7 +33,8 @@ const isCoin = (v: unknown): v is string => typeof v === 'string' && /^[\w:.-]{1
 const DOCK = ['open', 'plans', 'setups', 'closed'] as const
 const isDock = oneOf(DOCK)
 const isTf = oneOf(INTERVALS)
-const SIDE = ['levels', 'setups'] as const
+const SIDE = ['levels', 'trades', 'setups'] as const
+const UNIT = ['coin', 'usd'] as const
 const NONE: PriceLevel[] = []
 const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN)
 
@@ -43,7 +46,6 @@ export function Trade() {
   const [params] = useSearchParams()
   const { state, stateAt, stateError, stateRetrying, refresh } = useDesk()
   const now = useMinuteNow()
-  const markets = useMarkets()
   const coins = useCoins()
   const [keptTf, keepTf] = useStoredTf()
   const [keptDock, keepDock] = useSaved<(typeof DOCK)[number]>('trade.dock', 'open', oneOf(DOCK))
@@ -53,6 +55,7 @@ export function Trade() {
   const tf = isTf(tfAsked) ? tfAsked : keptTf
   const dock = isDock(dockAsked) ? dockAsked : keptDock
   const [side, setSide] = useSaved<(typeof SIDE)[number]>('trade.side', 'levels', oneOf(SIDE))
+  const [unit, setUnit] = useSaved<(typeof UNIT)[number]>('book.unit', 'coin', oneOf(UNIT))
   const [ticket, setTicket] = useState(!!link?.ticket)
   const [typed, setTyped] = useState<PriceLevel[]>(NONE)
   const [pane, setPane] = useState<'chart' | 'levels'>('chart')
@@ -60,6 +63,8 @@ export function Trade() {
   const [picked, setPicked] = useState<(Pick & { coin: string }) | null>(null)
 
   const asked = isCoin(param) ? param : (readSaved('trade.coin', isCoin) ?? 'BTC')
+  const known = live.get().rows?.find((m) => m.coin.toLowerCase() === asked.toLowerCase())?.coin ?? null
+  const markets = useMarkets(known ? [known] : [])
   const market = useMemo(() => markets.data?.find((m) => m.coin.toLowerCase() === asked.toLowerCase()) ?? null, [markets.data, asked])
   const coin = market?.coin ?? asked
   usePageTitle(coin)
@@ -164,7 +169,7 @@ export function Trade() {
       {!problem && markets.data && markets.error && <ErrorBlock since={markets.readAt} message={markets.error} onRetry={markets.refetch} />}
       <div className="trade" data-pane={pane} data-ticket={ticket || undefined}>
         <Panel className="trade-chart" label="Chart">
-          <PerpHeader coin={coin} market={market}>
+          <PerpHeader coin={coin} market={market} now={now}>
             <CoinPicker markets={markets} coins={coins} coin={coin} onPick={pickCoin} />
           </PerpHeader>
           <div className="tabs pane-tabs">
@@ -175,12 +180,13 @@ export function Trade() {
               Levels
             </button>
           </div>
-          <MarketChart coin={coin} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} />
+          <MarketChart coin={coin} price={market?.px ?? null} slow={markets.slow} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} />
         </Panel>
 
         <Panel className="trade-side" label="Levels and setups">
           <Tabs
             label="Levels and setups"
+            end={<CopyButton text={() => marketText({ coin, market, view, draft: typed, now: Date.now() })} />}
             value={side}
             onChange={setSide}
             tabs={[
@@ -189,18 +195,19 @@ export function Trade() {
                 label: 'Levels',
                 body: () => (
                   <div className="levels">
-                    <LevelsBook coin={coin} view={levels} mark={market?.mark ?? null} change={market?.changePct ?? null} onPrice={(price) => ask({ price })} />
-                    <OrderBook coin={coin} onPrice={(price) => ask({ price })} />
+                    <LevelsBook coin={coin} view={levels} mark={market?.px ?? null} change={market?.changePct ?? null} onPrice={(price) => ask({ price })} />
+                    <OrderBook coin={coin} price={market?.px ?? null} unit={unit} onUnit={setUnit} onPrice={(price) => ask({ price })} />
                   </div>
                 ),
               },
+              { id: 'trades', label: 'Trades', body: () => <TradesList coin={coin} unit={unit} onUnit={setUnit} /> },
               { id: 'setups', label: 'Setups', count: view?.setups.length, body: () => <CoinSetups coin={coin} view={view} shown={pick?.key ?? null} onShow={(id) => draw(coin, { key: id, title: '', lines: setupLines(view, id) })} /> },
             ]}
           />
         </Panel>
 
         {state ? (
-          <PlanForm state={state} now={now} coin={coin} mark={market?.mark ?? null} onCoin={pickCoin} onLines={setTyped} want={want} open={ticket} onClose={closeTicket} />
+          <PlanForm state={state} now={now} coin={coin} mark={market?.px ?? null} onCoin={pickCoin} onLines={setTyped} want={want} open={ticket} onClose={closeTicket} />
         ) : (
           <Panel className="trade-ticket" label="Ticket">
             {missing}
@@ -230,6 +237,21 @@ export function Trade() {
         </button>
       </div>
     </>
+  )
+}
+
+/** Puts the market on the clipboard as plain text and says so. */
+function CopyButton({ text }: { text: () => string }) {
+  const [said, setSaid] = useState<string | null>(null)
+  useEffect(() => {
+    if (!said) return
+    const t = setTimeout(() => setSaid(null), 2_500)
+    return () => clearTimeout(t)
+  }, [said])
+  return (
+    <button type="button" className="btn btn--quiet" title="Copy the price, the levels and your draft as text" onClick={() => navigator.clipboard.writeText(text()).then(() => setSaid('Copied'), () => setSaid('Couldn’t copy'))}>
+      <span role="status">{said ?? 'Copy'}</span>
+    </button>
   )
 }
 
