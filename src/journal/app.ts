@@ -750,7 +750,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
               state: deps.engine?.state ?? liveDeps(settings.env, journal.kv, { fetch: f }),
               env: settings.env,
               kv: journal.kv,
-              client: deps.engine && "client" in deps.engine ? (deps.engine.client ?? null) : orderClientOf(env, f),
+              client: deps.engine && "client" in deps.engine ? (deps.engine.client ?? null) : orderClientOf(env, f, journal.kv),
               manual: queueManualSend(journal.kv, now),
               now,
               mid: deps.engine?.mid ?? (async (coin) => (await hlMids(f))[coin] ?? null),

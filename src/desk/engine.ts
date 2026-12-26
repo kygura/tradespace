@@ -46,6 +46,6 @@ export function deskEngine(d: DeskEngineDeps): DeskEngine {
     const kv = d.kv ?? fallback;
     const state = liveDeps(d.env, d.kv, { fetch: d.fetch });
     const now = d.now;
-    return runIntent(intent, { state: { ...state, accounts: async () => accountsRead(d.accounts(), now()) }, env: d.env, kv, client: orderClientOf(d.env, d.fetch), manual: d.manual, mid: async (coin) => (await hlMids(d.fetch))[coin] ?? null, now }, o);
+    return runIntent(intent, { state: { ...state, accounts: async () => accountsRead(d.accounts(), now()) }, env: d.env, kv, client: orderClientOf(d.env, d.fetch, kv), manual: d.manual, mid: async (coin) => (await hlMids(d.fetch))[coin] ?? null, now }, o);
   };
 }

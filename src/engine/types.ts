@@ -261,6 +261,8 @@ export interface RiskProfile {
   api?: ApiLimits;
   /** The journal's own hard limits (src/journal/limits.ts). */
   journal?: Limits;
+  /** False: the journal's day and week stops do not apply (the owner's own Hyperliquid account). Its other limits do. */
+  lossStops?: false;
   /** The account's own values where it set them (src/desk/types.ts OwnLimits): they stand in for every path's. */
   own?: OwnLimits;
   /** Optional count and time locks, off by default. */

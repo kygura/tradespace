@@ -20,6 +20,8 @@ export const DAILY_PCT = 3;
 export const RESET_OFFSET: Record<AcctId, number> = { breakout: 30 * 60_000, propr: 0 };
 /** Fee per side, % of notional, used for the P&L estimate when the firm's own figure isn't given. */
 export const FEE: Record<AcctId, number> = { breakout: 0.08, propr: 0.09 };
+/** The same for any platform the desk trades. Hyperliquid: a taker in and out, 0.045% each. */
+export const PLATFORM_FEE = { ...FEE, hyperliquid: 0.09 };
 export const DAY = 86_400_000;
 
 export type Account = {

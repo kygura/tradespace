@@ -35,6 +35,11 @@ describe("what the profile is built from", () => {
     expect(p.switches).toEqual({ tradingEnabled: true, killed: false });
     expect(p.blocked).toBeUndefined();
   });
+  test("the day and week stops are off for a Hyperliquid account only", async () => {
+    const { profileFor } = await liveProfiles(ENV, new MemoryKv(), NOW);
+    const off = (platform: DeskAccount["platform"]) => profileFor({ ...acct, platform }).lossStops;
+    expect([off("propr"), off("breakout"), off("hyperliquid")]).toEqual([undefined, undefined, false]);
+  });
   test("the desk's saved settings sit on top of the env", async () => {
     const kv = new MemoryKv();
     await settings(kv, { riskPct: 0.2, leverage: 2 });

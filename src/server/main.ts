@@ -25,6 +25,8 @@
 //   guard        the Propr guardian (src/guard/propr-guard.ts): his limits made binding on Propr, every PROPR_GUARD_EVERY
 //                (default 1m). Dry by default (records what it would close); PROPR_GUARD=live closes, =off stops it.
 //                It runs whenever the desk loop does and PROPR_API_KEY is set, like chain.
+//   hyperliquid  keeps a stop under every filled part of an entry on Hyperliquid and places its targets (src/hyperliquid).
+//                It runs whenever HYPERLIQUID_AGENT_KEY is set.
 //   algos        works the running algos (src/algo, docs/algos.md): every 5s while one runs, on paper and on accounts in
 //                auto mode. It starts nothing on its own; an agent does, with propr_place_algo.
 //   stops        the stop map (docs/stops.md): hypertrade's crawler on BTC and ETH, snapshots in SQLite at STOPS_DB.
@@ -61,6 +63,8 @@ import { applySecrets, SECRET_NAMES } from "./secrets.ts";
 import { setupPage } from "./setup-page.ts";
 import { configureHistory } from "../history/turso.ts";
 import { makeUpkeep } from "./upkeep.ts";
+import { hyperliquidVenue } from "../hyperliquid/venue.ts";
+import { LockBusy } from "../exec/lock.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { guardClient, guardConfig, guardMemo, guardOn, guardTick } from "../guard/propr-guard.ts";
 import { algoPass } from "../algo/pass.ts";
@@ -332,6 +336,37 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
             ctx.fail(e);
           }
           if (!(await ctx.sleep(cfg.everyMin * 60_000))) return;
+        }
+      },
+    });
+  }
+  const hlKey = env.HYPERLIQUID_AGENT_KEY?.trim();
+  if (hlKey) {
+    const venue = hyperliquidVenue({ key: hlKey, env, kv, fetch, propr: false });
+    specs.push({
+      name: "hyperliquid",
+      staleMs: 5 * 60_000,
+      async run(ctx) {
+        let said = "";
+        for (;;) {
+          let busy = false;
+          try {
+            const r = await venue.tend();
+            busy = r.busy;
+            const text = r.lines.join("\n");
+            if (text !== said) {
+              for (const l of r.lines) ctx.log(l);
+              const at = new Date().toISOString();
+              await appendItems(kv, r.lines.map((l) => deskItem({ id: `hl-${Bun.hash(l).toString(36)}`, kind: "order_failed", severity: "high", coin: /^([A-Z0-9]+): /.exec(l)?.[1] ?? "", at, text: `Hyperliquid: ${l}`, detail: { kind: "hyperliquid" } })), at);
+              said = text;
+            }
+            ctx.ok(busy ? "orders working" : "nothing working");
+          } catch (e) {
+            // An order is going out: its own send does this work.
+            if (e instanceof LockBusy) busy = true;
+            else ctx.fail(e);
+          }
+          if (!(await ctx.sleep(busy ? 5_000 : 30_000))) return;
         }
       },
     });

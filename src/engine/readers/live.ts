@@ -72,7 +72,8 @@ export async function liveProfiles(env: Env, kv: Kv | null, now: number): Promis
     const R = a.rules;
     // The account's own rules stand unless the env names a tighter figure.
     const daily = envDaily == null ? R.dailyLossPct : Math.min(R.dailyLossPct, envDaily);
-    const dd = envDd == null ? R.maxDdPct : Math.min(R.maxDdPct, envDd);
+    // PROPR_MAX_DRAWDOWN_PCT is a floor for Propr's accounts. Your own Hyperliquid account has none.
+    const dd = envDd == null || a.platform === "hyperliquid" ? R.maxDdPct : Math.min(R.maxDdPct, envDd);
     // The defaults' journal block and locks are dropped: the stored limits stand, or nothing (blocked).
     const { locks: _off, journal: _default, ...rest } = base;
     const minStopAtr = deskGuard(e, "DESK_MIN_STOP_ATR", 0.5, 10);

@@ -77,7 +77,7 @@ export function engineDeps(ctx: TradeCtx): RunDeps {
   const f = ctx.fetch ?? fetch;
   const now = ctx.now ?? Date.now;
   const state = liveDeps(ctx.env, ctx.kv, { fetch: f });
-  return { state: ctx.accounts ? { ...state, accounts: ctx.accounts } : state, env: ctx.env, kv: ctx.kv, client: orderClientOf(ctx.env, f), manual: queueManualSend(ctx.kv, now), mid: async (coin) => (await hlMids(f))[coin] ?? null, now };
+  return { state: ctx.accounts ? { ...state, accounts: ctx.accounts } : state, env: ctx.env, kv: ctx.kv, client: orderClientOf(ctx.env, f, ctx.kv), manual: queueManualSend(ctx.kv, now), mid: async (coin) => (await hlMids(f))[coin] ?? null, now };
 }
 
 export type LadderAnswer = AgentResponse & { journal_entry_id?: string; journal_error?: string };

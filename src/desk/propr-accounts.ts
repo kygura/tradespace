@@ -6,7 +6,9 @@ import { highWaterOf, limitsOf, wordsOf, type ProprLimits } from "../exec/propr-
 import { firmDayStart, keptDayStart } from "../exec/day-start.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
-import { ProprClient, proprBaseUrl, proprFigures, scrub } from "../exec/propr.ts";
+import { tradeClient } from "../exec/client.ts";
+import { hlDeskId, isHlAccount } from "../hyperliquid/ids.ts";
+import { proprFigures, scrub, type ProprClient } from "../exec/propr.ts";
 import { DD } from "../journal/firms.ts";
 import { rulesFor } from "./rules.ts";
 import type { DeskAccount, OwnLimits, Stage } from "./types.ts";
@@ -45,7 +47,7 @@ const STRICTEST = Object.entries(DD).sort((a, b) => a[1] - b[1])[0]![0];
 const stageOf = (status: unknown): Stage => (status === "active" ? "eval" : "funded");
 const short = (id: string) => id.replace(/^urn:prp-account:/, "").slice(-8).toLowerCase();
 /** The desk's id for a Propr account. */
-export const deskIdOf = (proprAccountId: string) => `propr-${short(proprAccountId)}`;
+export const deskIdOf = (proprAccountId: string) => (isHlAccount(proprAccountId) ? hlDeskId(proprAccountId) : `propr-${short(proprAccountId)}`);
 const k = (usd: number) => (usd >= 1000 ? `${Math.round(usd / 1000)}K` : `$${usd}`);
 
 export interface ProprDiscovery {
@@ -72,15 +74,18 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
   for (const at of attempts) {
     const proprAccountId = String(at.accountId ?? "");
     if (!proprAccountId) continue;
+    const hl = at.venue === "hyperliquid";
+    const firm = hl ? "Hyperliquid" : "Propr";
     const challenge = (at.challenge ?? {}) as Record<string, unknown>;
     const size = first(at, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]);
     const noStart = !size || size <= 0;
-    if (noStart) notes.push(`Propr account ${short(proprAccountId)}: starting balance not in Propr's answer, no entry is sized on it (cancel, close, positions and orders still work)`);
+    if (hl && at.note) notes.push(`Hyperliquid account ${short(proprAccountId)}: not read now (${String(at.note).slice(0, 200)})`);
+    if (noStart) notes.push(`${firm} account ${short(proprAccountId)}: starting balance not in ${firm}'s answer, no entry is sized on it (cancel, close, positions and orders still work)`);
     const named = planOf(at);
     const fallback = o.env.PROPR_PLAN?.trim().toLowerCase();
     const plan = named ?? (fallback && fallback in DD ? fallback : STRICTEST);
-    if (!named) notes.push(`Propr account ${short(proprAccountId)}: plan not named by the API, using ${plan}${fallback && fallback in DD ? " (PROPR_PLAN)" : " (strictest floor)"}`);
-    const stage = stageOf(at.status);
+    if (!named && !hl) notes.push(`Propr account ${short(proprAccountId)}: plan not named by the API, using ${plan}${fallback && fallback in DD ? " (PROPR_PLAN)" : " (strictest floor)"}`);
+    const stage: Stage = hl ? "funded" : stageOf(at.status);
     const limits = limitsOf(at, named ?? (fallback && fallback in DD ? fallback : null));
     let lastRead: DeskAccount["lastRead"];
     try {
@@ -99,18 +104,18 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
     } catch (e) {
       notes.push(`Propr account ${short(proprAccountId)}: balance unreadable (${scrub(e instanceof Error ? e.message : String(e))})`);
     }
-    const label = `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${limits.trailing ? " 2-Step" : ""}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
+    const label = hl ? `Hyperliquid (${short(proprAccountId)})` : `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${limits.trailing ? " 2-Step" : ""}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
     const id = deskIdOf(proprAccountId);
     const own = o.own?.[id];
     (noStart ? exitOnly : accounts).push({
       id,
       label,
-      platform: "propr",
+      platform: hl ? "hyperliquid" : "propr",
       broker: "propr",
       plan,
       size: noStart ? 0 : size,
       stage,
-      rules: withLimits(rulesFor("propr", plan, stage), limits, stage),
+      rules: withLimits(rulesFor(hl ? "hyperliquid" : "propr", plan, stage), limits, stage),
       policy,
       ...(own ? { own } : {}),
       status: "active",
@@ -122,10 +127,9 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
   return { accounts, exitOnly, notes };
 }
 
-/** The reader from the environment, or null without PROPR_API_KEY. */
-export function proprReader(env: Env, f: Fetch = fetch): ProprReader | null {
-  const key = env.PROPR_API_KEY?.trim();
-  return key ? new ProprClient(key, proprBaseUrl(env.PROPR_API_URL), f) : null;
+/** The reader from the environment, or null without a key. With `kv`, a Hyperliquid account is listed too. */
+export function proprReader(env: Env, f: Fetch = fetch, kv?: Kv | null): ProprReader | null {
+  return tradeClient(env, f, kv);
 }
 
 /** Put the discovered accounts into the desk's account list in place (the ledger and the tools hold the same array):

@@ -6,6 +6,9 @@ import { DAILY_PCT, DD } from "../journal/firms.ts";
 type Row = Record<string, unknown>;
 export type ProprLimits = { dailyPct: number; ddPct: number; trailing: boolean; /** Profit target of the phase, % of the start, when given. */ targetPct: number | null };
 
+/** A loss limit that is none: all of the account. */
+export const NO_LIMIT = 100;
+
 /** Classic 2-Step, rulebook sections 06 and 07. */
 const TWO_STEP = { dailyPct: 5, ddPct: 8 };
 
@@ -38,6 +41,8 @@ function phaseOf(attempt: Row): Row | null {
 
 /** `plan`: the 1-Step plan the attempt names (classic, pro, turbo), or null. */
 export function limitsOf(attempt: Row, plan: string | null): ProprLimits {
+  // Your own Hyperliquid account has no firm limits and no floor.
+  if (attempt.venue === "hyperliquid") return { dailyPct: NO_LIMIT, ddPct: NO_LIMIT, trailing: false, targetPct: null };
   const challenge = (attempt.challenge ?? {}) as Row;
   const phase = phaseOf(attempt);
   const all = rows(challenge.phases);

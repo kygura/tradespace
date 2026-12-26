@@ -6,7 +6,7 @@
 // Nothing runs at import: no env, no network, no clock.
 import type { AccountsRead } from "../../desk/accounts.ts";
 import type { DeskAccount } from "../../desk/types.ts";
-import { ProprClient, proprBaseUrl } from "../../exec/propr.ts";
+import { tradeClient } from "../../exec/client.ts";
 import type { Fetch } from "../../http.ts";
 import type { Kv } from "../../journal/store.ts";
 import { accountsSource } from "../../desk/accounts.ts";
@@ -106,8 +106,7 @@ export async function readAccounts(deps: StateDeps, now: number, opts: { only?: 
 /** The live deps from the environment: Propr's reads with the key, the desk accounts source.
  * Call it at start-up, not at import. */
 export function liveDeps(env: Env, kv: Kv | null, o: { fetch?: Fetch; accountsTtlMs?: number } = {}): StateDeps {
-  const key = env.PROPR_API_KEY?.trim();
-  const propr = key ? new ProprClient(key, proprBaseUrl(env.PROPR_API_URL), o.fetch ?? fetch) : null;
+  const propr = tradeClient(env, o.fetch ?? fetch, kv);
   return {
     accounts: accountsSource(env, { reader: propr, ttlMs: o.accountsTtlMs ?? 0, kv }),
     propr,

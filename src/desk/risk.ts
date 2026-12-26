@@ -1,12 +1,12 @@
 // Pure risk maths for the desk: day boundaries, room under each firm limit, order sizing, intent checks.
 // No I/O. All money in USD, all prices in the same unit as `marks`.
-import { DAY, FEE } from "../journal/firms.ts";
+import { DAY, PLATFORM_FEE } from "../journal/firms.ts";
 import type { AccountState, DeskAccount, Intent, OpenPosition, Room, Side, Ticket } from "./types.ts";
 import type { EntryGate } from "./windows.ts";
 
 export type Marks = Record<string, number>;
 const sgn = (s: Side) => (s === "long" ? 1 : -1);
-const feeRate = (a: DeskAccount) => FEE[a.platform] / 100;
+const feeRate = (a: DeskAccount) => PLATFORM_FEE[a.platform] / 100;
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /** Start (ms) of the firm day that contains `now`; the day resets `resetOffsetMin` after 00:00 UTC. */

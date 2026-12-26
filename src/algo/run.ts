@@ -25,7 +25,8 @@ import { sizeIntent } from "../engine/size.ts";
 import type { AcceptedDecision, AccountSnapshot, CheckResult, Intent } from "../engine/types.ts";
 import { LockBusy, accountLock } from "../exec/lock.ts";
 import { coinOf, isEntry, isOpen, reduces, restingGroups } from "../exec/match.ts";
-import { ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
+import { tradeClient } from "../exec/client.ts";
+import { scrub, type ProprClient, type ProprOrderRequest } from "../exec/propr.ts";
 import { ulid } from "../exec/ulid.ts";
 import { fetchDeskSettings, mergeSettings } from "../feed.ts";
 import { calendar } from "../intel/events.ts";
@@ -134,9 +135,9 @@ class Worker {
     this.now = ctx.now ?? Date.now;
     this.seen = a.want;
     this.buy = (a.side === "long") !== a.reduce;
-    const key = ctx.env.PROPR_API_KEY?.trim();
-    if (!key) throw new Error("PROPR_API_KEY is not set");
-    this.client = new ProprClient(key, proprBaseUrl(ctx.env.PROPR_API_URL), ctx.fetch ?? fetch);
+    const client = tradeClient(ctx.env, ctx.fetch ?? fetch, ctx.kv);
+    if (!client) throw new Error("no trading key is set on the server (Propr or Hyperliquid)");
+    this.client = client;
   }
 
   save() {

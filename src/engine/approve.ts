@@ -6,7 +6,8 @@
 import { mapMaxAge, readMarket } from "../market-read.ts";
 import { ticketText } from "../desk/alerts.ts";
 import { LockBusy, type LeaseOpts, type Held } from "../exec/lock.ts";
-import { ProprClient, proprBaseUrl } from "../exec/propr.ts";
+import { tradeClient } from "../exec/client.ts";
+import type { ProprClient } from "../exec/propr.ts";
 import type { EngineProposal, Proposal } from "../exec/approvals.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
@@ -41,8 +42,8 @@ export type Approval = Pick<Proposal, "status" | "reasons" | "result"> & {
   retryable?: boolean;
 };
 
-/** The Propr client the executor sends through, from the server's env; null without a key. */
-export const orderClientOf = (env: Env, f: Fetch = fetch): ProprClient | null => (env.PROPR_API_KEY?.trim() ? new ProprClient(env.PROPR_API_KEY.trim(), proprBaseUrl(env.PROPR_API_URL), f) : null);
+/** The client the executor sends through, from the server's env; null without a key. */
+export const orderClientOf = (env: Env, f: Fetch = fetch, kv?: Kv | null): ProprClient | null => tradeClient(env, f, kv);
 
 /** The manual broker's send for a run that has no desk ledger: the ticket goes to the owner's phone through the signal
  * queue (a manual_order item). It is not in the desk ledger (that file is the desk's own): it is recorded in the store's record of tickets sent outside the desk (outside.ts), which the account reader counts, and `desk fill` must be given the ticket by hand. */

@@ -130,8 +130,8 @@ export async function placeAlgo(ctx: TradeCtx, raw: Raw): Promise<LadderAnswer |
 
 /** The position an exit works on, on the one account the call names. */
 async function held(ctx: TradeCtx, raw: Raw, symbol: string, dry: boolean, what: string) {
-  const conn = liveGate(ctx, dry);
-  const { a, c } = await resolveReduce(ctx, raw.account, what);
+  liveGate(ctx, dry);
+  const { a, c, conn } = await resolveReduce(ctx, raw.account, what);
   if (!dry) await modeGate(c, a, "close");
   const side = raw.side === "long" || raw.side === "short" ? raw.side : null;
   const read = async () => {

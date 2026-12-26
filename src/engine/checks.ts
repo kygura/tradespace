@@ -329,6 +329,7 @@ export const profitTarget: Check = ({ account: a, profile: p }) => {
 export const journalDayStop: Check = ({ account: a, profile: p }) => {
   const L = p.journal;
   if (!L) return na("journal_day_stop", "no journal limits");
+  if (p.lossStops === false) return na("journal_day_stop", "off for Hyperliquid accounts");
   const loss = a.dayStartBalance - a.equity;
   const lim = (L.dayLossPct / 100) * a.dayStartBalance;
   return res("journal_day_stop", !(loss >= lim), `down ${usd(loss)} today vs the own day stop ${usd(lim)} (${L.dayLossPct}% of the day-start balance)`, lim, loss, "journal");
@@ -344,6 +345,7 @@ export const journalDayLosses: Check = ({ account: a, profile: p, now }) => {
 export const journalWeekStop: Check = ({ account: a, profile: p }) => {
   const L = p.journal;
   if (!L) return na("journal_week_stop", "no journal limits");
+  if (p.lossStops === false) return na("journal_week_stop", "off for Hyperliquid accounts");
   const loss = a.weekStartBalance - a.equity;
   const lim = (L.weekLossPct / 100) * a.startBalance;
   return res("journal_week_stop", !(loss >= lim), `down ${usd(loss)} this week vs the week stop ${usd(lim)} (${L.weekLossPct}% of the account)`, lim, loss, "journal");

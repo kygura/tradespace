@@ -195,7 +195,7 @@ keys go the other way: they let an agent reach Tradespace.
 
 - **Paste, check, save.** The key's shape says which provider it is from, and one read-only pass at that provider lists its
   accounts. Nothing is stored until you save. If two providers share a shape, the page asks which one before it sends the
-  key anywhere. Wallet private keys, recovery phrases and agent keys are refused without a call.
+  key anywhere. Recovery phrases and agent keys are refused without a call.
 - **Where it goes.** The encrypted secrets file (`SERVER_SECRETS_FILE`). The page never gets a key back, and no log, error
   or audit row holds one. The server restarts itself after a change, as it does for `/setup/turso`.
 - **Modes.** An account that is new to the desk starts in dry, even if it had another mode under an earlier key. An account
@@ -204,3 +204,23 @@ keys go the other way: they let an agent reach Tradespace.
 - **A key saved before this page** stays in the same place under the same name. There is nothing to move.
 - **A new provider** is one file in `src/providers/` (its shape, its check, how to get a key), a name in `SECRET_NAMES`, and a
   line in `PROVIDERS`. Reading and trading on it is separate work.
+
+## Hyperliquid
+
+An API wallet's key (Hyperliquid also calls it an agent wallet) lets Tradespace trade your own Hyperliquid account. It can
+place and cancel orders and can't withdraw. A main wallet's key has the same shape, so the check asks Hyperliquid what the
+key's address is and takes only an agent's. The key signs on the server and is never sent.
+
+`src/hyperliquid/venue.ts` answers Propr's calls for the account `hl:0x...` (desk id `hl-...`), so the same engine, modes,
+checks, algos and audit log work on it. A new account starts in dry, and with `TRADING_ENABLED` off nothing is sent.
+
+- **No loss floor, no firm's daily limit, no day or week stop.** Nothing halts trading after a run of losses: only you do, with
+  the account's mode or the kill switch. The desk's risk per trade and the journal's caps on open risk still apply.
+- **One position per coin.** Hyperliquid nets, so an entry against an open position or a resting entry is refused.
+- **Part fills need the server running.** Hyperliquid places the stop sent with an entry only when the entry has filled
+  whole. For a part fill the server's `hyperliquid` loop places one, looking every 5 seconds while an entry works. It also
+  places the targets after the fill. With the server down, or the key removed, a part-filled entry has no stop.
+- **Account types.** Standard and unified accounts work. Portfolio margin is refused. Perps of other dexes are not traded,
+  and on a standard account their value is not counted.
+- **Not covered.** The Propr guard and the journal's trade sync look at Propr only.
+- **Testnet.** `HYPERLIQUID_API_URL=https://api.hyperliquid-testnet.xyz`. No other address is accepted.
