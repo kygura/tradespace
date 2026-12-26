@@ -157,9 +157,15 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
             <Button disabled={busy || (!exit.trim() && !resultUsd.trim())} onClick={() => void act(`/api/trades/${r.id}/close`, { exit: exit.trim(), result_usd: resultUsd.trim() })}>
               Record the close
             </Button>
-            <Button disabled={busy} onClick={() => void act(`/api/trades/${r.id}/cancel`, {})}>
+            <PressButton
+              tier="danger"
+              waiting="Taking it out…"
+              disabled={busy}
+              confirm={{ ask: `Take this open ${r.pair} ${r.side} out of the journal? It stops counting toward your risk and your limits, and it can’t be put back. Nothing changes at the exchange.`, go: 'It didn’t fill' }}
+              onPress={async () => void (await act(`/api/trades/${r.id}/cancel`, {}))}
+            >
               Didn’t fill
-            </Button>
+            </PressButton>
           </>
         )}
         <Button disabled={busy} onClick={() => (setNote(r.note), setNoting((v) => !v))}>
