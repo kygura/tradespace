@@ -176,6 +176,20 @@ describe("what is refused", () => {
     expect(await ask({ rest_by_hand: true })).toBe(409);
     expect(await ask({ type: "market", price: undefined })).toBe(400);
   });
+  test("half a ladder: one order, one price, or fewer than it says, on any account and as a look first", async () => {
+    const [a, b] = [{ price: 89_000, weight: 1 }, { price: 88_500, weight: 1 }];
+    for (const mode of ["dry", "approve", "auto"] as const) {
+      const d = await desk(mode, venue());
+      for (const path of ["/api/orders", "/api/orders?preview=1"])
+        for (const x of [{ rungs: [a] }, { rungs: [] }, {}, { rungs: [a, a] }, { rungs: [a, b], orders: 3 }]) {
+          const r = await d.call(path, { ...LIMIT, type: "ladder", ...x, request_id: id() });
+          expect([r.status, String(r.body.error)]).toEqual([400, expect.stringContaining("Nothing was sent.")]);
+        }
+      expect((await d.call("/api/orders", { ...LIMIT, type: "ladder", rungs: [a, b], orders: 2, request_id: id() })).status).toBe(mode === "dry" ? 200 : 202);
+      expect(await d.proposals()).toHaveLength(mode === "dry" ? 0 : 1);
+      expect(d.net.writes).toEqual([]);
+    }
+  });
   test("a position or order that is gone", async () => {
     const d = await desk("auto");
     expect((await d.call("/api/positions/P9/close", { account: DESK, request_id: id() })).status).toBe(404);

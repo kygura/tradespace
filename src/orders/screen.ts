@@ -60,6 +60,16 @@ function targetsOf(raw: Raw): number[] {
   return list.map((t) => t.price);
 }
 
+/** A ladder's orders as sent. One order alone is never taken for a ladder: that is a ladder missing a price, and it would
+ * put the whole size on the price that is there. `orders` is how many the page showed. */
+function rungsOf(raw: Raw): unknown[] {
+  const list = Array.isArray(raw.rungs) ? raw.rungs : [];
+  if (list.length < 2) throw new InputError("A ladder needs its start and its end price: at least two orders. Nothing was sent.");
+  if (new Set(list.map((r) => Number((r as Raw | null)?.price))).size < 2) throw new InputError("Every order of this ladder is at the same price. Use a limit order for one price. Nothing was sent.");
+  if (!none(raw.orders) && Number(raw.orders) !== list.length) throw new InputError(`This ladder says ${text(raw.orders) || String(raw.orders)} orders and has ${list.length}. Nothing was sent.`);
+  return list;
+}
+
 const ALGO_FIELDS = ["minutes", "limit", "randomize", "rate", "clips", "aggression"] as const;
 
 export async function placeFromScreen(ctx0: TradeCtx, raw: Raw, preview: boolean) {
@@ -76,7 +86,7 @@ export async function placeFromScreen(ctx0: TradeCtx, raw: Raw, preview: boolean
     reason: text(raw.reason) || "From the ticket", ...(none(raw.timeframe) ? {} : { timeframe: raw.timeframe }), dry_run: preview,
   };
   if (type === "limit" || type === "market") return proprOrder(ctx, { ...args, type, ...(type === "limit" ? { price: raw.price } : {}) });
-  if (type === "ladder") return proprLadder(ctx, { ...args, rungs: raw.rungs });
+  if (type === "ladder") return proprLadder(ctx, { ...args, rungs: rungsOf(raw) });
   if (type === "stop") return placeAlgo(ctx, { ...args, type: "market", trigger_price: raw.price });
   return placeAlgo(ctx, { ...args, type, ...Object.fromEntries(ALGO_FIELDS.flatMap((k) => (none(raw[k]) ? [] : [[k, raw[k]]]))) });
 }

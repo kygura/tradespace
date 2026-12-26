@@ -82,10 +82,22 @@ export const isBlank = (f: Form) => !f.stop && !f.note && f.targets.every((t) =>
 /** The prices of a ladder said by its ends, and each order's share of the size, the first counting as one. */
 export function rangeRungs(r: RangeF): { price: string; weight: number }[] {
   const [a, b] = [price(r.first), price(r.last)]
-  if (a == null || b == null) return [{ price: r.first, weight: 1 }, { price: r.last, weight: 1 }]
   const n = Math.max(2, Math.min(MAX_RUNGS, Math.round(r.count) || 2))
   const w = price(r.weight) ?? 1
-  return Array.from({ length: n }, (_, i) => ({ price: i === 0 ? onTick(a) : i === n - 1 ? onTick(b) : onTick(a + ((b - a) * i) / (n - 1)), weight: 1 + ((w - 1) * i) / (n - 1) }))
+  const at = (i: number) => (i === 0 ? (a == null ? r.first : onTick(a)) : i === n - 1 ? (b == null ? r.last : onTick(b)) : a == null || b == null ? '' : onTick(a + ((b - a) * i) / (n - 1)))
+  return Array.from({ length: n }, (_, i) => ({ price: at(i), weight: 1 + ((w - 1) * i) / (n - 1) }))
+}
+
+/** What a ladder still lacks before it is one; null when it has it, and for a single entry. Until then it has no sizes, so
+ * half a ladder can't go in as one order for the whole of it. */
+export function ladderGap(f: Form): string | null {
+  if (f.range) {
+    const [a, b] = [price(f.range.first), price(f.range.last)]
+    if (a == null) return 'Set the start price of the ladder.'
+    if (b == null) return 'Set the end price of the ladder.'
+    return onTick(a) === onTick(b) ? 'The ladder starts and ends at the same price. Use Limit for one price.' : null
+  }
+  return f.ladder.length > 1 && f.ladder.some((r) => price(r.price) == null) ? 'Set every entry price, or remove the empty one.' : null
 }
 
 /** The sizes that follow from the rest: from the risk and the stop, or from the size typed for a whole ladder. */
@@ -93,6 +105,7 @@ export function sized(f: Form, accountSize: number, startRisk: number): Form {
   const parts = f.range ? rangeRungs(f.range) : null
   const x: Form = parts ? { ...f, ladder: parts.map((p, i) => ({ price: p.price, size: f.ladder[i]?.size ?? '' })) } : f
   const risk = x.risk === undefined && x.ladder.every((q) => !q.size) ? startRisk : (x.risk ?? null)
+  if (parts && ladderGap(x)) return { ...x, risk, ladder: x.ladder.map((q) => ({ ...q, size: '' })) }
   if (risk == null) {
     if (!parts) return { ...x, risk }
     const total = num(f.range!.size) ?? 0
@@ -184,12 +197,12 @@ export const nudge = (from: number, steps: number) => onTick(Math.max(tickOf(fro
 const WORD = (box: Box, f: Form) => {
   const n = Number(/\d+$/.exec(box)?.[0] ?? 0) + 1
   if (box === 'stop') return 'Stop'
-  if (box === 'first' || box === 'last') return box === 'first' ? 'First' : 'Last'
+  if (box === 'first' || box === 'last') return box === 'first' ? 'Start' : 'End'
   if (box.startsWith('target')) return f.targets.length > 1 ? `Target ${n}` : 'Target'
   return f.ladder.length > 1 ? `Entry ${n}` : 'Entry'
 }
 /** "the stop", for "Click the chart to set the stop". */
-export const boxName = (box: Box, f: Form) => (box === 'first' || box === 'last' ? `the ${box} price` : `the ${WORD(box, f).toLowerCase()}`)
+export const boxName = (box: Box, f: Form) => (box === 'first' || box === 'last' ? `the ladder’s ${box === 'first' ? 'start' : 'end'}` : `the ${WORD(box, f).toLowerCase()}`)
 
 /** The draft on the chart, each line saying what it is and what it does. */
 export function formLines(f: Form, coin: string, x: { lossUsd: number | null; entry: number | null }): PriceLevel[] {
@@ -200,7 +213,7 @@ export function formLines(f: Form, coin: string, x: { lossUsd: number | null; en
   const size = (s: string) => (num(s) ? `${fmt(num(s), 4)} ${coin}` : '')
   const total = f.ladder.reduce((t, r) => t + (num(r.size) ?? 0), 0)
   const entries = f.range
-    ? [...line('first', f.range.first, 'entry', total ? `of ${f.ladder.length}, ${fmt(total, 4)} ${coin}` : ''), ...line('last', f.range.last, 'entry')]
+    ? [...line('first', f.range.first, 'entry', `of ${f.ladder.length}${total ? `, ${fmt(total, 4)} ${coin}` : ''}`), ...line('last', f.range.last, 'entry')]
     : f.ladder.flatMap((r, i) => line(`entry${i}`, r.price, 'entry', size(r.size)))
   return [
     ...entries,
