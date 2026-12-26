@@ -7,7 +7,7 @@ export function ThesisMark({ mark }: { mark: ThesisMarkInfo | undefined }) {
   if (!mark) return null
   const label = `Open thesis: ${STANCE_TEXT[mark.stance].slice(2)}${mark.warn ? ', a claim is contradicted or a WRONG IF has triggered' : ''}`
   return (
-    <Link to={mark.href} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} aria-label={label} title={label} className="no-underline inline-flex">
+    <Link to={mark.href} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} aria-label={label} title={label} className="tap no-underline inline-flex">
       <Badge tone={mark.warn ? 'amber' : 'gray'}>
         <span aria-hidden="true">{STANCE_TEXT[mark.stance].slice(0, 1)}</span>
         thesis

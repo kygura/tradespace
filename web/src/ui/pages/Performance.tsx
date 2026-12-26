@@ -59,7 +59,7 @@ export function Performance({ state }: { state: DeskState }) {
   const s = calc.stats
 
   return (
-    <PageContainer className="pb-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Performance" className="pb-3 flex flex-col gap-[var(--gutter)]">
       <SectionTabs label="account" tabs={TABS} />
       {s.closed === 0 ? (
         <Panel>
@@ -142,8 +142,8 @@ function GroupTable({ title, first, groups, children }: { title: string; first: 
     { key: 'n', label: 'Trades', priority: 1, align: 'right', render: (g) => g.trades },
     { key: 'win', label: 'Won', priority: 2, align: 'right', render: (g) => (g.trades ? `${fmt((g.wins / g.trades) * 100, 0)}%` : '—') },
     { key: 'r', label: 'Total R', priority: 2, align: 'right', render: (g) => (g.trades ? <span className={signClass(g.totalR)}>{rMult(g.totalR)}</span> : '—') },
-    { key: 'pnl', label: 'P&L', priority: 1, align: 'right', render: (g) => (g.trades ? <span className={signClass(g.pnlUsd)}>{usdSigned(g.pnlUsd)}</span> : '—') },
-    { key: 'bar', label: '', priority: 1, align: 'right', render: (g) => <LeanBar lean={g.pnlUsd / max} width={96} /> },
+    { key: 'pnl', label: 'P&L', priority: 1, align: 'right', render: (g) => (g.trades ? <span className={signClass(g.pnlUsd)}>{usdSigned(g.pnlUsd)}</span> : '—'), list: 'end' },
+    { key: 'bar', label: '', priority: 1, align: 'right', render: (g) => <LeanBar lean={g.pnlUsd / max} width={96} />, list: 'hide' },
   ]
   return (
     <Panel>

@@ -26,7 +26,7 @@ export function MarkdownLite({ text }: { text: string }) {
     if (!l.trim()) { i++; continue }
     const h = /^(#{1,4})\s+(.*)$/.exec(l)
     if (h) {
-      out.push(<div key={i} className={h[1]!.length <= 2 ? 'text-sm font-semibold text-text-primary mt-3 first:mt-0' : 'text-sm text-text-secondary mt-2'}>{inline(h[2]!)}</div>)
+      out.push(<div key={i} role="heading" aria-level={h[1]!.length <= 2 ? 3 : 4} className={h[1]!.length <= 2 ? 'text-sm font-semibold text-text-primary mt-3 first:mt-0' : 'text-sm text-text-secondary mt-2'}>{inline(h[2]!)}</div>)
       i++
       continue
     }
@@ -64,7 +64,7 @@ function Frame({ f }: { f: FrameView }) {
         {f.due && <Badge tone="amber">{f.doc ? 'Rewrite due' : 'Not written yet'}</Badge>}
         <span className="text-xs text-text-secondary">every {f.every}</span>
       </PanelHeader>
-      <PanelBody>
+      <PanelBody className="p-[var(--panel-pad)]">
         {f.doc ? (
           <>
             <div className="text-xs text-text-secondary mb-2">Written {ago(f.doc.at)} · {f.doc.reason}</div>

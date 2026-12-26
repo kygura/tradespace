@@ -1,18 +1,23 @@
 // React hooks over the Hyperliquid client: markets, mids, candles with funding. Polling runs only while the tab is
 // visible, and never asks for more than the charts on screen need.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { errText } from './errors'
 import { fundingPerBar, premiumPerBar, hlCandles, hlFunding, hlMarkets, hlMids, INTERVAL_MS, INTERVALS, type Bar, type Interval, type Market } from './hl'
+
+const statusOf = (e: unknown) => (typeof (e as { status?: unknown } | null)?.status === 'number' ? (e as { status: number }).status : null)
 
 export interface Loaded<T> {
   data: T | null
   loading: boolean
   error: string | null
+  /** The failed request's status, when it had one: 404 means there is nothing there. */
+  status: number | null
   refetch: () => void
 }
 
 /** Runs `load` now and every `intervalMs` while the tab is visible; keeps the last data through a failed refresh. */
 export function useVisiblePoll<T>(load: () => Promise<T>, intervalMs: number | null, deps: unknown[] = []): Loaded<T> {
-  const [state, setState] = useState<{ data: T | null; loading: boolean; error: string | null }>({ data: null, loading: true, error: null })
+  const [state, setState] = useState<{ data: T | null; loading: boolean; error: string | null; status: number | null }>({ data: null, loading: true, error: null, status: null })
   const loadRef = useRef(load)
   loadRef.current = load
   const seq = useRef(0)
@@ -24,17 +29,17 @@ export function useVisiblePoll<T>(load: () => Promise<T>, intervalMs: number | n
       (data) => {
         if (n !== seq.current) return
         lastOk.current = Date.now()
-        setState({ data, loading: false, error: null })
+        setState({ data, loading: false, error: null, status: null })
       },
       (e: unknown) => {
         if (n !== seq.current) return
-        setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) }))
+        setState((s) => ({ ...s, loading: false, error: errText(e), status: statusOf(e) }))
       },
     )
   }, [])
 
   useEffect(() => {
-    setState({ data: null, loading: true, error: null })
+    setState({ data: null, loading: true, error: null, status: null })
     run()
     if (intervalMs == null) return
     let timer: ReturnType<typeof setInterval> | null = null
@@ -137,7 +142,7 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
       })
       .catch((e: unknown) => {
         if (keyRef.current !== k) return
-        setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) }))
+        setState((s) => ({ ...s, loading: false, error: errText(e) }))
       })
   }, [coin, interval, withFunding, key])
 

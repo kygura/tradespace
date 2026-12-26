@@ -14,45 +14,39 @@ const monthName = (m: string) => `${MONTHS[+m.slice(5, 7) - 1]} ${m.slice(0, 4)}
 function MonthTable({ run, month, onPick }: { run: CalendarRun; month: string; onPick: (m: string) => void }) {
   const rows = yearRows(run.monthly, run.from, run.to)
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-xs tabular border-collapse min-w-[640px]">
-        <thead>
-          <tr className="text-text-secondary">
-            <th className="text-left font-normal py-1 pr-2">Year</th>
-            {MONTHS.map((m) => (
-              <th key={m} className="text-right font-normal py-1 px-1">
-                {m}
-              </th>
-            ))}
-            <th className="text-right font-normal py-1 pl-2">Year</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.year} className="border-t border-border">
-              <td className="py-1 pr-2 text-text-secondary">{r.year}</td>
-              {r.months.map((v, i) => {
-                const key = `${r.year}-${String(i + 1).padStart(2, '0')}`
-                const picked = key === month
-                return (
-                  <td key={key} className="p-0">
-                    <button
-                      type="button"
-                      disabled={v === undefined}
-                      onClick={() => onPick(key)}
-                      className={`w-full text-right px-1 py-1.5 ${v === undefined ? 'text-text-disabled' : 'text-text-primary'} ${picked ? 'outline outline-1 outline-text-primary -outline-offset-1' : ''}`}
-                      style={{ background: heat(v, 30) }}
-                    >
-                      {v === undefined ? '—' : pct1(v)}
-                    </button>
-                  </td>
-                )
-              })}
-              <td className={`py-1 pl-2 text-right ${signClass(r.totalPct)}`}>{r.totalPct === undefined ? '—' : pct1(r.totalPct)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="@container flex flex-col gap-3 tabular">
+      {rows.map((r) => (
+        <div key={r.year} className="flex flex-col gap-1">
+          <div className="flex items-baseline justify-between text-sm">
+            <h3 className="m-0 text-sm font-medium text-text-primary">{r.year}</h3>
+            <span>
+              <span className="text-text-secondary">Year </span>
+              <span className={signClass(r.totalPct)}>{r.totalPct === undefined ? '—' : pct1(r.totalPct)}</span>
+            </span>
+          </div>
+          <div className="grid grid-cols-4 @[840px]:grid-cols-12 gap-px bg-border border border-border">
+            {r.months.map((v, i) => {
+              const key = `${r.year}-${String(i + 1).padStart(2, '0')}`
+              const picked = key === month
+              return (
+                <div key={key} className="bg-panel">
+                  <button
+                    type="button"
+                    disabled={v === undefined}
+                    aria-pressed={picked}
+                    onClick={() => onPick(key)}
+                    className={`w-full min-h-[52px] px-1.5 py-1 flex flex-col items-start text-xs ${v === undefined ? 'text-text-disabled' : 'text-text-primary'} ${picked ? 'outline outline-2 outline-text-primary -outline-offset-2' : ''}`}
+                    style={{ background: heat(v, 30) }}
+                  >
+                    <span className={v === undefined ? '' : 'text-text-muted'}>{MONTHS[i]}</span>
+                    <span>{v === undefined ? '—' : pct1(v)}</span>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   )
 }
@@ -72,7 +66,7 @@ function DayGrid({ run, month }: { run: CalendarRun; month: string }) {
         const c = date ? days.get(date) : undefined
         const move = date ? moves.get(date) : undefined
         return (
-          <div key={date ?? `pad-${i}`} className="bg-panel min-h-[58px] px-1.5 py-1 flex flex-col gap-0.5" style={{ background: c ? heat(c.returnPct, 8) : undefined }} title={move}>
+          <div key={date ?? `pad-${i}`} className="bg-panel min-h-[58px] min-w-0 px-0.5 sm:px-1.5 py-1 flex flex-col gap-0.5" style={{ background: c ? heat(c.returnPct, 8) : undefined }} title={move}>
             {date && (
               <>
                 <div className="flex items-center justify-between">
@@ -143,7 +137,7 @@ export function BranchCalendar() {
     <Panel>
       <PanelHeader title="Calendar">
         {options && options.length > 0 && (
-          <select value={id} onChange={(e) => setId(e.target.value)} aria-label="Branch" disabled={loading}>
+          <select className="min-w-0 max-w-full" value={id} onChange={(e) => setId(e.target.value)} aria-label="Branch" disabled={loading}>
             {(['backtest', 'saved'] as const).map((s) => {
               const group = options.filter((o) => o.source === s)
               return group.length ? (
@@ -184,11 +178,11 @@ export function BranchCalendar() {
             {month && (
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-sm">
-                  <button type="button" className="text-text-secondary hover:text-text-primary disabled:opacity-30" disabled={at <= 0} onClick={() => setMonth(months[at - 1]!)} aria-label="Previous month">
+                  <button type="button" className="w-11 h-11 inline-flex items-center justify-center text-lg text-text-secondary hover:text-text-primary disabled:opacity-30" disabled={at <= 0} onClick={() => setMonth(months[at - 1]!)} aria-label="Previous month">
                     ‹
                   </button>
-                  <span className="text-text-primary">{monthName(month)}</span>
-                  <button type="button" className="text-text-secondary hover:text-text-primary disabled:opacity-30" disabled={at < 0 || at >= months.length - 1} onClick={() => setMonth(months[at + 1]!)} aria-label="Next month">
+                  <h3 className="m-0 text-sm font-medium text-text-primary" aria-live="polite">{monthName(month)}</h3>
+                  <button type="button" className="w-11 h-11 inline-flex items-center justify-center text-lg text-text-secondary hover:text-text-primary disabled:opacity-30" disabled={at < 0 || at >= months.length - 1} onClick={() => setMonth(months[at + 1]!)} aria-label="Next month">
                     ›
                   </button>
                 </div>

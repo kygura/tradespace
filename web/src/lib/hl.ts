@@ -110,7 +110,11 @@ export async function hlInfo<T>(body: InfoBody, opts: { fetchFn?: FetchFn; now?:
         const status = (e as { status?: number }).status
         if (status != null && status !== 429 && status < 500) throw e
         await new Promise((res) => setTimeout(res, 600))
-        value = await once()
+        value = await once().catch((again: unknown) => {
+          // No status means no answer at all: a dropped connection or a timeout.
+          if ((again as { status?: number }).status == null) throw new Error('Can’t reach Hyperliquid. Check your connection and try again.', { cause: again })
+          throw again
+        })
       }
       if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!)
       cache.set(key, { at: now(), value })

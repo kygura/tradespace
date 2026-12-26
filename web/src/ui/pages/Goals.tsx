@@ -155,7 +155,7 @@ function Chat({ id, turns, enabled, onChanged }: { id: string; turns: GoalChatTu
       await goalsApi.chat(id, text)
       onChanged()
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 503 ? 'Chat is off: ANTHROPIC_API_KEY is not set on the server.' : errText(e))
+      setError(e instanceof ApiError && e.status === 503 ? 'Chat is switched off on the desk.' : errText(e))
       setDraft(text)
       setLocal([])
     } finally {
@@ -300,9 +300,9 @@ export function Goals() {
 
   const goal = data && data.goal.goal.id === current ? data.goal : null
   return (
-    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Goals" className="py-3 flex flex-col gap-[var(--gutter)]">
       <Panel>
-        <PanelHeader title="Goals">
+        <PanelHeader title="Your goals">
           <Button tier="ghost" onClick={() => setAdding((a) => !a)}>
             {adding ? 'Cancel' : 'New goal'}
           </Button>
@@ -324,7 +324,7 @@ export function Goals() {
           ) : (
             <div className="flex flex-wrap gap-1.5 p-[var(--panel-pad)]">
               {list.map((g) => (
-                <Link key={g.id} to={`/goals/${g.id}`} className={`border px-2.5 py-1 text-xs ${g.id === current ? 'border-text-primary text-text-primary' : 'border-border text-text-secondary hover:text-text-primary'}`}>
+                <Link key={g.id} to={`/goals/${g.id}`} className={`tap border px-2.5 py-1 text-xs ${g.id === current ? 'border-text-primary text-text-primary' : 'border-border text-text-secondary hover:text-text-primary'}`}>
                   {g.title}
                   {g.status !== 'active' ? ` (${g.status})` : ''}
                 </Link>

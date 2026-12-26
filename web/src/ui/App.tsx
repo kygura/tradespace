@@ -20,18 +20,25 @@ const Simulate = lazy(() => import('./pages/Simulate').then((m) => ({ default: m
 // The desk: sign-in, then seven screens under hypertrade's app shell. The session is a cookie the API sets; any 401
 // drops back to the sign-in screen (lib/api.ts).
 
-/** A screen that needs the journal's state: skeleton while it loads, the server's error if it can't. */
-function WithState({ children }: { children: (state: DeskState) => ReactNode }) {
-  const { state, stateError, refresh } = useDesk()
+/** A screen that needs the journal's state: a skeleton until the first good read, with a line saying so when one fails.
+ * After that the last good read stays, whatever later ones do. */
+function WithState({ title, children }: { title: string; children: (state: DeskState) => ReactNode }) {
+  const { state, stateError, stateRetrying, refresh } = useDesk()
+  const problem = stateError && stateRetrying ? 'The desk didn’t answer. Trying again in a few seconds.' : stateError
   if (state) {
     return (
       <>
-        {stateError && <ErrorBlock message={`Showing the last read. ${stateError}`} onRetry={() => void refresh()} />}
+        {stateError && <ErrorBlock message={`Showing the last read. ${problem}`} onRetry={() => void refresh()} />}
         {children(state)}
       </>
     )
   }
-  return <PageContainer className="py-3">{stateError ? <ErrorBlock message={stateError} onRetry={() => void refresh()} /> : <SkeletonRows rows={4} />}</PageContainer>
+  return (
+    <PageContainer title={title} className="py-3">
+      {stateError && <ErrorBlock message={problem ?? stateError} onRetry={() => void refresh()} />}
+      {(!stateError || stateRetrying) && <SkeletonRows rows={4} />}
+    </PageContainer>
+  )
 }
 
 function Root() {
@@ -50,8 +57,8 @@ function Root() {
     return (
       <div className="flex items-center justify-center px-4" style={{ minHeight: '100dvh' }}>
         <OfflineBlock
-          title={sessionError ? 'The desk’s API can’t start' : 'The desk’s API isn’t answering'}
-          message={sessionError ?? 'Locally, start it with: bun run journal. Then retry.'}
+          title={sessionError ? 'The desk can’t open right now' : 'Can’t reach the desk'}
+          message={sessionError ?? 'Check your connection, then try again. Nothing is lost.'}
           onRetry={retrySession}
         />
       </div>
@@ -67,19 +74,19 @@ function Root() {
           <Route
             path="/goals/:id?"
             element={
-              <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
+              <Suspense fallback={<PageContainer title="Goals" className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
                 <Goals />
               </Suspense>
             }
           />
           <Route path="/theses/:kind?/:key?" element={<Theses />} />
-          <Route path="/journal" element={<WithState>{(s) => <Journal state={s} />}</WithState>} />
+          <Route path="/journal" element={<WithState title="Journal">{(s) => <Journal state={s} />}</WithState>} />
           <Route
             path="/performance/:scope?"
             element={
-              <WithState>
+              <WithState title="Performance">
                 {(s) => (
-                  <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
+                  <Suspense fallback={<PageContainer title="Performance" className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
                     <Performance state={s} />
                   </Suspense>
                 )}
@@ -89,12 +96,12 @@ function Root() {
           <Route
             path="/simulate/:tab?"
             element={
-              <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
+              <Suspense fallback={<PageContainer title="Simulate" className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
                 <Simulate />
               </Suspense>
             }
           />
-          <Route path="/accounts" element={<WithState>{(s) => <Accounts state={s} />}</WithState>} />
+          <Route path="/accounts" element={<WithState title="Accounts">{(s) => <Accounts state={s} />}</WithState>} />
           <Route path="/keys" element={<AgentKeys />} />
           <Route path="*" element={<Navigate to="/today" replace />} />
         </Routes>

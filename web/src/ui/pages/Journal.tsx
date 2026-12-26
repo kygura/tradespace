@@ -30,7 +30,7 @@ const SideBadge = ({ side }: { side: 'long' | 'short' }) => <Badge tone={side ==
 export function Journal({ state }: { state: DeskState }) {
   const now = useMinuteNow()
   return (
-    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Journal" className="py-3 flex flex-col gap-[var(--gutter)]">
       <CooldownNotice cooldown={state.cooldown} rows={state.rows} now={now} />
       <PlanForm state={state} now={now} />
       <PlansList state={state} now={now} />
@@ -215,14 +215,14 @@ function Closed({ state }: { state: DeskState }) {
   const a = state.stats.all
   const list = useMemo(() => state.rows.filter((r) => r.status === 'closed'), [state.rows])
   const cols: Column<Row>[] = [
-    { key: 'when', label: 'Closed', priority: 1, sortValue: (r) => r.closed ?? '', render: (r) => <span className="whitespace-nowrap">{when(r.closed)}</span> },
+    { key: 'when', label: 'Closed', priority: 1, sortValue: (r) => r.closed ?? '', render: (r) => <span className="whitespace-nowrap">{when(r.closed)}</span>, list: 'fact' },
     { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => acctName(r, state) },
-    { key: 'pair', label: 'Coin', priority: 1, sortValue: (r) => r.pair, render: (r) => <span className="font-medium text-text-primary">{r.pair}</span> },
-    { key: 'side', label: 'Side', priority: 2, sortValue: (r) => r.side, render: (r) => <SideBadge side={r.side} /> },
+    { key: 'pair', label: 'Coin', priority: 1, sortValue: (r) => r.pair, render: (r) => <span className="font-medium text-text-primary">{r.pair}</span>, list: 'head' },
+    { key: 'side', label: 'Side', priority: 2, sortValue: (r) => r.side, render: (r) => <SideBadge side={r.side} />, list: 'head' },
     { key: 'entry', label: 'Entry', priority: 3, align: 'right', render: (r) => px(r.entry) },
     { key: 'exit', label: 'Exit', priority: 3, align: 'right', render: (r) => px(r.exit) },
-    { key: 'r', label: 'R', priority: 1, align: 'right', sortValue: (r) => r.realized_r ?? -Infinity, render: (r) => <span className={signClass(r.realized_r)}>{rMult(r.realized_r)}</span> },
-    { key: 'pnl', label: 'P&L', priority: 1, align: 'right', sortValue: (r) => r.pnl_usd ?? -Infinity, render: (r) => <span className={signClass(r.pnl_usd)}>{usdSigned(r.pnl_usd)}</span> },
+    { key: 'r', label: 'R', priority: 1, align: 'right', sortValue: (r) => r.realized_r ?? -Infinity, render: (r) => <span className={signClass(r.realized_r)}>{rMult(r.realized_r)}</span>, list: 'end' },
+    { key: 'pnl', label: 'P&L', priority: 1, align: 'right', sortValue: (r) => r.pnl_usd ?? -Infinity, render: (r) => <span className={signClass(r.pnl_usd)}>{usdSigned(r.pnl_usd)}</span>, list: 'end' },
     { key: 'pct', label: 'P&L %', priority: 4, align: 'right', sortValue: (r) => r.pnl_pct ?? -Infinity, render: (r) => <span className={signClass(r.pnl_pct)}>{pct(r.pnl_pct)}</span> },
     {
       key: 'flags',

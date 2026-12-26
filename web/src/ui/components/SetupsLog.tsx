@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { setupsApi, type SetupEntry } from '../../lib/api'
+import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ago, fmt, px, usd, when } from '../../lib/num'
@@ -99,9 +100,9 @@ function SetupCard({ x, onChart, charted }: { x: SetupEntry; onChart?: (x: Setup
       <Field k="Wrong if" v={x.invalidation} />
       {x.checks.length > 0 && <Field k="Checks" v={x.checks.join(' · ')} tone="text-text-secondary" />}
       {x.warnings.length > 0 && <Field k="Warnings" v={x.warnings.join(' · ')} tone="text-amber" />}
-      {x.refusal && <Field k="Not sent" v={x.refusal} tone="text-red-text" />}
+      {x.refusal && <Field k="Not sent" v={reasonText(x.refusal, 'The firm or the desk refused it.')} tone="text-red-text" />}
       {x.expiresAt && <Field k="Lapses" v={`${when(x.expiresAt)}`} />}
-      <div className="flex gap-2 pt-1">
+      <div className="flex flex-wrap gap-2 pt-1">
         {onChart && x.status !== 'refused' && (
           <Button tier="ghost" onClick={() => onChart(x)} aria-pressed={charted}>
             {charted ? 'On the chart' : 'Show on chart'}
@@ -129,6 +130,7 @@ export function SetupsLog({ account, title = 'Setups log', limit = 30, onChart, 
         <Segmented<Filter>
           value={filter}
           onChange={setFilter}
+          className="seg--wrap"
           label="Which setups"
           options={[
             { value: 'live', label: `Setups${count('live')}` },

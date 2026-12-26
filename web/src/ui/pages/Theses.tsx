@@ -89,7 +89,7 @@ export function Theses() {
   const showDetail = selected != null || composing
 
   return (
-    <PageContainer className="py-3">
+    <PageContainer title={selected ? `${subjectLabel(selected)} thesis` : 'Theses'} className="py-3">
       <div className="grid gap-[var(--gutter)] md:grid-cols-[minmax(260px,360px)_minmax(0,1fr)] md:items-start">
         <div className={showDetail ? 'hidden md:block' : ''}>
           <ThesisList
@@ -105,7 +105,7 @@ export function Theses() {
         </div>
         {showDetail && (
           <div className="min-w-0 flex flex-col gap-[var(--gutter)]">
-            <Link to="/theses" onClick={() => setComposing(false)} className="md:hidden text-sm text-text-secondary w-fit">
+            <Link to="/theses" onClick={() => setComposing(false)} className="tap md:hidden text-sm text-text-secondary w-fit">
               ← All theses
             </Link>
             {selected ? (
@@ -147,14 +147,14 @@ function ThesisList({ list, filter, onFilter, selected, onNew }: { list: Loaded<
   const items = useMemo(() => orderItems(list.data ?? []), [list.data])
   return (
     <Panel>
-      <PanelHeader title="Theses">
+      <PanelHeader title="All theses">
         <Button tier="ghost" onClick={onNew}>
           New thesis
         </Button>
       </PanelHeader>
       <PanelBody>
         <div className="px-[var(--panel-pad)] pt-3">
-          <Segmented options={FILTERS} value={filter} onChange={onFilter} label="Show theses" className="w-fit max-w-full" />
+          <Segmented options={FILTERS} value={filter} onChange={onFilter} label="Show theses" className="seg--wrap" />
         </div>
         {list.error && list.data && <ErrorBlock message={`Showing the last read. ${list.error}`} onRetry={list.refetch} />}
         {!list.data ? (
@@ -214,7 +214,7 @@ function ThesisDetail({ subject, onChanged }: { subject: ThesisSubject; onChange
 
   if (!d.data) {
     if (d.loading) return <Panel><PanelBody><SkeletonRows rows={5} /></PanelBody></Panel>
-    if (d.error && !/^no thesis|not found|not_found/i.test(d.error)) return <Panel><PanelBody><ErrorBlock message={d.error} onRetry={d.refetch} /></PanelBody></Panel>
+    if (d.error && d.status !== 404) return <Panel><PanelBody><ErrorBlock message={d.error} onRetry={d.refetch} /></PanelBody></Panel>
     return (
       <>
         <Panel>
