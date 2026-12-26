@@ -1,0 +1,28 @@
+{
+  "slug": "us-nfp-hot-jan-8",
+  "title": "December payrolls print hot on Jan 8",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Fri Jan 8 2027 13:30 UTC jobs report: December nonfarm payrolls first print at +100K or more",
+  "odds": 0.3,
+  "assets": [
+    { "symbol": "BTC", "ifYes": "down", "note": "A hot print supports the Jan 27 hike, already 89.3% priced, so the bigger surprise may be a weak one" },
+    { "symbol": "ETH", "ifYes": "down" },
+    { "symbol": "SP500", "ifYes": "down" },
+    { "symbol": "XYZ100", "ifYes": "down" }
+  ],
+  "expectedBy": "2027-01-08",
+  "tells": [
+    "ADP private payrolls for December over 100K",
+    "Published consensus for December payrolls at 80K or more",
+    "2-year yield over 4.95 into the print (4.85 on Dec 24)"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-12-26T15:45:00Z",
+      "odds": 0.3,
+      "note": "Added as the next dated catalyst inside two weeks. Macro block: November payrolls -6k, October +144k, unemployment 4.0%; Jan 27 hike 89.3%. No consensus for December found yet, so 0.30 is a prior, not a read. The outcome is written on the payrolls number alone, after the Dec 4 one resolved on the unemployment clause."
+    }
+  ]
+}
