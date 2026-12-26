@@ -12,7 +12,7 @@ import { Accounts } from './pages/Accounts'
 import { Ideas } from './pages/Ideas'
 import { Theses } from './pages/Theses'
 import { Regime } from './pages/Regime'
-import { AgentKeys } from './pages/AgentKeys'
+import { Agents } from './pages/Agents'
 import { ExchangeKeys } from './pages/ExchangeKeys'
 
 // Performance pulls in Recharts: its own chunk, fetched when the screen first opens.
@@ -115,7 +115,7 @@ function Root() {
             }
           />
           <Route path={ACCOUNTS} element={<WithState title="Accounts">{(s) => <Accounts state={s} />}</WithState>} />
-          <Route path={AGENTS} element={<AgentKeys />} />
+          <Route path={AGENTS} element={<Agents />} />
           <Route path="/accounts/keys" element={<ExchangeKeys />} />
           <Route path={RESEARCH} element={<Navigate to="/research/regime" replace />} />
           <Route path="*" element={<Moved />} />

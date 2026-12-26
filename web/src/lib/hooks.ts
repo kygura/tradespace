@@ -5,7 +5,7 @@ import { errText } from './errors'
 import { oneOf, useSaved } from './saved'
 import { hlCandles, INTERVAL_MS, INTERVALS, type Bar, type Interval } from './hl'
 
-const statusOf = (e: unknown) => (typeof (e as { status?: unknown } | null)?.status === 'number' ? (e as { status: number }).status : null)
+export const statusOf = (e: unknown) => (typeof (e as { status?: unknown } | null)?.status === 'number' ? (e as { status: number }).status : null)
 
 export interface Loaded<T> {
   data: T | null

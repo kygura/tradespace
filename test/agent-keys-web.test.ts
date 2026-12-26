@@ -3,7 +3,7 @@ import { KeyStore, readAudit } from "../src/core/auth.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 
-// The desk's Agent keys page (web/src/ui/pages/AgentKeys.tsx): create, list and revoke over /api/agent-keys, his
+// The desk's Agents page (web/src/ui/pages/Agents.tsx): create, list and revoke over /api/agent-keys, his
 // password session only.
 
 const basic = "Basic " + Buffer.from("desk:pw").toString("base64");

@@ -52,7 +52,7 @@ function AccountModes({ modes, onChanged }: { modes: Record<string, AccountMode>
   }
   const rows = accounts.data ?? []
   return (
-    <FoldPanel title="Account modes">
+    <FoldPanel title="Account modes" defaultOpen>
       <div className="p-[var(--panel-pad)] flex flex-col gap-3">
         <p className="m-0 text-sm text-text-muted max-w-[90ch]">
           Each account has its own mode. Dry run sends nothing (the default). Ask me first queues each order on Today under Waiting for your OK. Automatic sends it; only your signed-in session can switch an account to it, and orders still need live trading to be switched on for the desk.

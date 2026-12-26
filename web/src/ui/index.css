@@ -1750,6 +1750,167 @@ kbd {
   width: 100%;
   min-height: max(34px, var(--control));
 }
+/* Nothing to say yet, so it takes no room beside its button. */
+[role='status']:empty {
+  position: absolute;
+}
+.answers {
+  align-items: start;
+}
+.answers:not(:has([role='group'])):has(> :nth-child(3)) {
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+}
+
+/* The Agents page: what they do on the left, how to connect one and the settings on the right. */
+.agents,
+.agents > div {
+  display: grid;
+  gap: var(--gutter);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.agents p,
+.steps h3 {
+  margin: 0;
+}
+.agent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px var(--panel-pad);
+  border-bottom: 1px solid var(--color-border);
+}
+.agent:last-child {
+  border-bottom: 0;
+}
+.agent-what {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  flex: 1 1 260px;
+  min-width: 0;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.agent-name {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+.agent-when {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.agent-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.agent-limits {
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
+}
+.agent-limits > p {
+  grid-column: 1 / -1;
+  color: var(--color-text-muted);
+}
+.agents-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px var(--panel-pad);
+  background: var(--color-amber-bg);
+}
+.did {
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+}
+.did-day {
+  padding: 10px var(--panel-pad) 4px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.did-row {
+  display: grid;
+  grid-template-columns: 44px 128px minmax(0, 1fr);
+  gap: 0 10px;
+  padding: 6px var(--panel-pad);
+}
+.did-row > time,
+.did-who {
+  color: var(--color-text-secondary);
+}
+.did-who,
+.did-what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.did-more {
+  padding: 4px var(--panel-pad) 12px;
+}
+.steps {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 12px var(--panel-pad);
+  list-style: none;
+  counter-reset: step;
+  color: var(--color-text-muted);
+}
+.steps > li,
+.steps form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  justify-items: start;
+}
+.steps > li > :is(form, code),
+.steps form > :is(label, .seg, .notice, .field-in) {
+  justify-self: stretch;
+}
+.steps h3 {
+  counter-increment: step;
+  color: var(--color-text-primary);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.steps h3::before {
+  content: counter(step) '. ';
+}
+.steps-code {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--color-well);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+@media (max-width: 719px) {
+  .did-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .did-what {
+    grid-column: 2;
+  }
+}
+@media (min-width: 1024px) {
+  .agents {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+  }
+}
 .coming {
   display: grid;
   gap: 6px;

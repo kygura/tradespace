@@ -2,11 +2,15 @@
 import { useState, type ReactNode } from 'react'
 import { proprApi, type AccountMode, type ProprChangeProposal, type ProprProposal } from '../../lib/api'
 import { plainReasons } from '../../../../src/engine/words.ts'
+import { ticketOf } from '../../lib/agents'
 import { approveAsk } from '../../lib/approve'
 import { reasonText } from '../../lib/errors'
+import { useDesk } from '../../lib/desk'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ago, fmt, px, usd, when } from '../../lib/num'
-import { PressButton } from './Button'
+import { tradePath } from '../../lib/trade'
+import { useNavigate } from 'react-router'
+import { Button, PressButton } from './Button'
 import { Panel, PanelHeader } from './Panel'
 import { Tag } from './Tag'
 import { ErrorBlock } from './state'
@@ -72,6 +76,15 @@ function orderOf(p: Exclude<ProprProposal, ProprChangeProposal>) {
 export function ProposalRow({ p, first, account, onChange }: { p: ProprProposal; first: boolean; account: string | null; onChange: () => void }) {
   // One answer per order: while one button waits, the other is locked too.
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+  const { writePlan } = useDesk()
+  const navigate = useNavigate()
+  const ticket = ticketOf(p)
+  /** Its numbers in the ticket on Trade. The one that waits is left alone. */
+  const change = () => {
+    if (!ticket) return
+    writePlan({ account: 'propr', ...ticket })
+    navigate(tradePath(p.coin), { state: { ticket: true } })
+  }
   const act = async (what: 'approve' | 'reject') => {
     setBusy(what)
     try {
@@ -91,8 +104,13 @@ export function ProposalRow({ p, first, account, onChange }: { p: ProprProposal;
         <PressButton waiting="Refusing…" failed="Not refused" recheck={onChange} disabled={busy === 'approve'} onPress={() => act('reject')}>
           Refuse
         </PressButton>
+        {ticket && (
+          <Button disabled={busy != null} onClick={change}>
+            Change it
+          </Button>
+        )}
       </div>
-      <p className="m-0 text-xs text-text-secondary">It’s checked again when you send it. If a check fails, nothing goes out.</p>
+      <p className="m-0 text-xs text-text-secondary">It’s checked again when you send it. If a check fails, nothing goes out.{ticket && ' Change it opens it in the ticket, and this one waits until you refuse it.'}</p>
     </>
   )
   const meta = (from: string) => (
