@@ -3,7 +3,7 @@
 import type { AcctState, GateResult, Payout, ProprLive, Row, Stats } from '../../../src/journal/engine.ts'
 import type { Account, AcctId, Plan as FirmPlan, Side } from '../../../src/journal/firms.ts'
 import type { Limits } from '../../../src/journal/limits.ts'
-import type { PlanMath, Rung } from '../../../src/journal/plan-math.ts'
+import type { PlanMath, PlanTarget, Rung } from '../../../src/journal/plan-math.ts'
 
 export type { AcctState, GateResult, Payout, Row, Stats, Account, AcctId, FirmPlan, Side, Limits, PlanMath, Rung }
 
@@ -31,7 +31,10 @@ export interface Plan {
   side: Side
   ladder: Rung[]
   stop: number | null
+  /** The first one reached; `targets` has them all with their shares. */
   target: number | null
+  targets?: PlanTarget[] | null
+  restByHand?: boolean
   note?: string
   status: PlanStatus
   /** ISO time it was written. */
@@ -68,6 +71,8 @@ export interface PlanBody {
   ladder: Rung[]
   stop: number | null
   target: number | null
+  targets?: PlanTarget[]
+  restByHand?: boolean
 }
 
 export type ProprLiveView = Omit<ProprLive, 'openRiskUsd'> & { openRiskUsd: number | null }

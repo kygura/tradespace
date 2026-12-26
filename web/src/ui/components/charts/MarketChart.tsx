@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   CandlestickSeries,
   ColorType,
@@ -24,10 +24,12 @@ import { nameOf } from '../../../lib/markets'
 import { compact, pct, px as fmtPrice } from '../../../lib/num'
 import { usePainted } from '../../../lib/look'
 import { useSaved } from '../../../lib/saved'
+import { onTick } from '../../../lib/ticket'
 import { Segmented } from '../Segmented'
 import { Sheet } from '../Sheet'
 import { AsyncBody, SkeletonRows } from '../state'
 import { alpha, css, inkOn } from './theme'
+import { PlanLines, type Hands, type OnChart } from './PlanLines'
 import { TradeLayer, type Fill } from './tradeLayer'
 
 // MarketChart: the chart on Trade, on TradingView's lightweight-charts (canvas): it holds thousands of bars, pans and
@@ -131,6 +133,10 @@ export function MarketChart({
   lines,
   context,
   fills,
+  hands,
+  asking,
+  onFill,
+  onPlus,
   full,
   onFull,
   start,
@@ -148,6 +154,13 @@ export function MarketChart({
   /** Liquidation and stop clusters. */
   context?: readonly PriceLevel[]
   fills?: readonly Fill[]
+  /** The ticket's draft, for the lines that can be dragged. */
+  hands: RefObject<Hands | null>
+  /** The price box he is in ("the stop"): a click on the chart fills it. */
+  asking: string | null
+  onFill: (price: string) => void
+  /** The + at the price scale: sets the entry. */
+  onPlus: (price: string) => void
   /** The chart covers the window. */
   full: boolean
   onFull: (on: boolean) => void
@@ -168,6 +181,13 @@ export function MarketChart({
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<Series | null>(null)
+  const onChart = useRef<OnChart | null>(null)
+  const plusRef = useRef<HTMLButtonElement>(null)
+  const plusAt = useRef<number | null>(null)
+  const askingRef = useRef(asking)
+  askingRef.current = asking
+  const onFillRef = useRef(onFill)
+  onFillRef.current = onFill
   const [chartVersion, setChartVersion] = useState(0)
   const pushed = useRef<{ version: number; generation: number; first: number; last: number; len: number } | null>(null)
   /** Last visible time range, so a rebuild (dark or light, volume on or off) keeps the view. */
@@ -256,12 +276,27 @@ export function MarketChart({
 
     chartRef.current = chart
     seriesRef.current = series
+    onChart.current = { chart, candle, layer }
     pushed.current = null
     setChartVersion((v) => v + 1)
 
     const onCrosshair = (param: MouseEventParams) => {
       setHover(param.time == null ? null : (param.time as number) * 1000)
+      // The + stays where the cursor last was, so it can be reached.
+      const plus = plusRef.current
+      if (!plus || !param.point) return
+      plusAt.current = param.point.y
+      plus.hidden = param.point.y > chart.paneSize().height
+      plus.style.transform = `translate(${chart.paneSize().width}px, ${param.point.y}px)`
     }
+    const onClick = (param: MouseEventParams) => {
+      if (!askingRef.current || !param.point) return
+      const price = candle.coordinateToPrice(param.point.y)
+      const level = layer.clusterAt(param.point.x, param.point.y)
+      if (level) onFillRef.current(String(level.price))
+      else if (price != null && price > 0) onFillRef.current(onTick(price))
+    }
+    chart.subscribeClick(onClick)
     chart.subscribeCrosshairMove(onCrosshair)
     // A canvas doesn't redraw when its font arrives. The library measures its text again only when the font's name changes.
     let odd = false
@@ -280,9 +315,11 @@ export function MarketChart({
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange)
       document.fonts.removeEventListener('loadingdone', onFont)
       chart.unsubscribeCrosshairMove(onCrosshair)
+      chart.unsubscribeClick(onClick)
       chart.remove()
       chartRef.current = null
       seriesRef.current = null
+      onChart.current = null
     }
     // tf is read for axis formatting; a tf change also swaps the data generation.
   }, [painted, overlays.vol, hasBars, tf]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -306,6 +343,10 @@ export function MarketChart({
   // ── the plan's lines: dashed, with the price on the scale and its word at the left ──
   const plan = useMemo(() => (lines ?? []).filter((l) => Number.isFinite(l.price) && l.price > 0), [lines])
   const clusters = useMemo(() => (overlays.levels ? (context ?? []) : []), [overlays.levels, context])
+  const mine = useMemo(() => plan.filter((l) => l.box), [plan])
+  /** The prices the scale was making room for when a line was picked up. */
+  const heldAt = useRef<number[] | null>(null)
+  const [holding, setHolding] = useState(false)
   const planKey = plan.map((l) => `${l.kind}:${l.price}`).join('|')
   useEffect(() => {
     const s = seriesRef.current
@@ -314,7 +355,7 @@ export function MarketChart({
     const color: Record<PriceLevel['kind'], string> = { entry: act, exit: muted, stop: downText, target: upText, tp: upText, liq: muted, stops: muted }
     const made = plan.map((l) => s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, axisLabelTextColor: inkOn(color[l.kind]), title: '' }))
     // The trade's own prices stay on the scale, unless one is so far off that the candles would go flat.
-    const trade = plan.map((l) => l.price)
+    const trade = heldAt.current ?? plan.map((l) => l.price)
     s.candle.applyOptions({
       autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
         const info = base()
@@ -333,7 +374,7 @@ export function MarketChart({
       s.candle.applyOptions({ autoscaleInfoProvider: null })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planKey, chartVersion])
+  }, [planKey, chartVersion, holding])
 
   // The price now, drawn here because the library's own label can't be told the colour of its text.
   const last = data.bars[data.bars.length - 1]
@@ -431,6 +472,20 @@ export function MarketChart({
     savePrefs(next)
   }
 
+  const hold = (held: boolean) => {
+    heldAt.current = held ? plan.map((l) => l.price) : null
+    setHolding(held)
+  }
+  /** The library takes the focus out of any field when the chart is pressed. The box he is in gets it straight back. */
+  const keepBox = () => {
+    const at = document.activeElement
+    if (asking && at instanceof HTMLInputElement) setTimeout(() => at.focus({ preventScroll: true }))
+  }
+  const plus = () => {
+    const price = plusAt.current == null ? null : seriesRef.current?.candle.coordinateToPrice(plusAt.current)
+    if (price != null && price > 0) onPlus(onTick(price))
+  }
+
   const check = (on: boolean, label: string, title: string, press: () => void) => (
     <button key={label} type="button" role="checkbox" aria-checked={on} title={title} onClick={press}>
       {label}
@@ -474,7 +529,7 @@ export function MarketChart({
       </div>
 
       {/* The body keeps the chart's height while candles load, so switching coin or timeframe moves nothing below it. */}
-      <div className="trade-canvas">
+      <div className="trade-canvas" data-asking={asking ? true : undefined}>
         <AsyncBody
           loading={data.loading}
           data={hasBars ? data : null}
@@ -490,9 +545,19 @@ export function MarketChart({
           onRetry={data.reload}
         >
           {() => (
-            <div className="relative flex-1 min-h-0">
+            <div className="relative flex-1 min-h-0" onMouseLeave={() => plusRef.current && (plusRef.current.hidden = true)}>
               {legendBar && <BarLine {...legendBar} />}
-              <div ref={containerRef} className="absolute inset-0" role="img" aria-label={`${nameOf(coin)} ${tf} price chart with ${OVERLAYS.filter((o) => overlays[o.id]).map((o) => o.label).join(', ')}`} />
+              <div ref={containerRef} className="absolute inset-0" onMouseDownCapture={keepBox} onTouchStartCapture={keepBox} role="img" aria-label={`${nameOf(coin)} ${tf} price chart with ${OVERLAYS.filter((o) => overlays[o.id]).map((o) => o.label).join(', ')}`} />
+              <PlanLines key={chartVersion} lines={mine} on={onChart} hands={hands} onHold={hold} />
+              <button ref={plusRef} hidden type="button" tabIndex={-1} aria-hidden="true" className="chart-plus" title="Set the entry here" onMouseDown={(e) => e.preventDefault()} onClick={plus}>
+                +
+              </button>
+              {asking && (
+                <p className="chart-hint">
+                  <span className="fine">Click</span>
+                  <span className="coarse">Tap</span> the chart to set {asking}
+                </p>
+              )}
               {data.loadingOlder && <span className="absolute left-2 bottom-8 text-xs text-text-secondary busy-label">Loading history…</span>}
             </div>
           )}

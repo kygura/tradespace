@@ -188,7 +188,7 @@ export function PlansTable({ state, now }: { state: DeskState; now: number }) {
     { key: 'status', label: 'Status', priority: 1, sortValue: (p) => p.status, render: (p) => <Tag>{STATUS[p.status] ?? STATUS.draft}</Tag>, list: 'head' },
     { key: 'entry', label: 'Entry', priority: 1, align: 'right', render: (p) => (p.ladder.length > 1 ? `${p.ladder.length} from ${px(p.ladder[0]?.price)}` : px(p.ladder[0]?.price)) },
     { key: 'stop', label: 'Stop', priority: 1, align: 'right', render: (p) => px(p.stop) },
-    { key: 'target', label: 'Target', priority: 2, align: 'right', render: (p) => px(p.target) },
+    { key: 'target', label: 'Target', priority: 2, align: 'right', render: (p) => (p.targets && p.targets.length > 1 ? `${p.targets.length} from ${px(p.target)}` : px(p.target)) },
     { key: 'risk', label: 'At risk', priority: 2, align: 'right', render: (p) => usd(math(p)?.lossUsd) },
     { key: 'rr', label: 'R:R', priority: 1, align: 'right', render: (p) => fmt(math(p)?.rrFull), list: 'end' },
     { key: 'acct', label: 'Account', priority: 3, sortValue: (p) => p.account, render: (p) => FIRM[p.account] ?? p.account },
@@ -235,6 +235,7 @@ function PlanDetail({ p, m, state, now }: { p: Plan; m: ReturnType<typeof planMa
     <div className="flex flex-col gap-2 text-sm">
       {p.note && <p className="m-0 text-text-primary max-w-[90ch]">{p.note}</p>}
       {p.ladder.length > 1 && <p className="m-0 tabular text-text-secondary">{p.ladder.map((r) => `${fmt(r.size, 6)} at ${px(r.price)}`).join(' · ')}</p>}
+      {p.targets && (p.targets.length > 1 || p.restByHand) && <p className="m-0 tabular text-text-secondary">Closes {p.targets.map((t) => `${fmt(t.share)}% at ${px(t.price)}`).join(' · ')}{p.restByHand ? ' · the rest by hand' : ''}</p>}
       {m && <PlanNumbers m={m} pair={p.pair} />}
       <PlanResearchView planId={p.id} plan={p} collapsed />
       {p.status === 'refused' && (p.checks?.blocks ?? []).length > 0 && <p className="m-0 text-text-secondary">Why it wasn’t placed: {p.checks!.blocks.join(' ')}</p>}

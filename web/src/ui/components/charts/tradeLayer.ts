@@ -35,6 +35,8 @@ export interface LayerData {
 const WORD: Record<PriceLevel['kind'], string> = { entry: 'Entry', exit: 'Exit', stop: 'Stop', target: 'Target', tp: 'Target', liq: '', stops: '' }
 const BAR = 9
 const TAG = 20
+/** How far the longest bar reaches in from the price scale. */
+const reachOf = (w: number) => Math.min(120, w * 0.22)
 
 /** The candle a moment falls in, or null when it is older than what is loaded. */
 export function barAt(times: readonly number[], t: number): number | null {
@@ -70,6 +72,8 @@ export function spread(ys: readonly number[], gap: number): number[] {
 
 export class TradeLayer implements ISeriesPrimitive<Time> {
   private on: SeriesAttachedParameter<Time> | null = null
+  /** Called whenever the chart draws: what stands over it in the page follows the scale. */
+  onDraw: (() => void) | null = null
   private data: LayerData = { clusters: [], plan: [], fills: [], shut: [], times: [] }
   constructor(private readonly c: LayerColors) {}
 
@@ -83,7 +87,17 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
     this.data = data
     this.on?.requestUpdate()
   }
-  updateAllViews() {}
+  updateAllViews() {
+    this.onDraw?.()
+  }
+  /** The liquidation or stop bar under a point, for its exact price. */
+  clusterAt(x: number, y: number): PriceLevel | null {
+    const w = this.on?.chart.paneSize().width ?? 0
+    if (x < w - reachOf(w)) return null
+    const far = (l: PriceLevel) => Math.abs((this.y(l.price) ?? Infinity) - y)
+    const near = [...this.data.clusters].sort((a, b) => far(a) - far(b))[0]
+    return near && far(near) <= BAR ? near : null
+  }
   paneViews(): readonly IPrimitivePaneView[] {
     return this.views
   }
@@ -116,6 +130,11 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
     // The plan: what it risks and what it aims for, in the free space right of the last candle.
     const of = (...k: PriceLevel['kind'][]) => data.plan.filter((l) => k.includes(l.kind)).map((l) => l.price)
     const entries = of('entry')
+    const ends = data.plan.filter((l) => l.kind === 'entry' && (l.box === 'first' || l.box === 'last')).map((l) => this.y(l.price))
+    if (ends.length === 2 && ends[0] != null && ends[1] != null) {
+      x.fillStyle = alpha(c.act, 0.1)
+      x.fillRect(0, Math.min(ends[0], ends[1]), w, Math.abs(ends[0] - ends[1]))
+    }
     if (entries.length) {
       const from = this.y(entries.reduce((a, b) => a + b, 0) / entries.length)
       const width = Math.min(160, w * 0.3)
@@ -138,7 +157,7 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
       return y != null && y > -BAR && y < h + BAR && (l.usd ?? 0) > 0 ? [{ y, l }] : []
     })
     const most = Math.max(...rows.map((r) => r.l.usd!), 1)
-    const reach = Math.min(120, w * 0.22)
+    const reach = reachOf(w)
     const biggest = (side: PriceLevel['side']) => rows.filter((r) => r.l.side === side && r.l.kind === 'liq').sort((a, b) => b.l.usd! - a.l.usd!)[0]
     const big = [biggest('long'), biggest('short')]
     x.font = `600 11px ${c.font}`
@@ -179,6 +198,8 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
       x.fillText(word, at, top + 9.5)
     }
     const tags = data.plan.flatMap((l) => {
+      // A line of the draft has its name in the page (PlanLines.tsx), where it can be taken hold of.
+      if (l.box) return []
       const y = this.y(l.price)
       return y != null && y > 0 && y < h ? [{ l, y }] : []
     })

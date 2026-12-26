@@ -144,6 +144,25 @@ describe("plan endpoints", () => {
     expect(r.plan.trade_id).toBe(t.id);
     expect(d.plans[0]!.status).toBe("placed");
   });
+  test("several targets: checked by their shares, kept on the plan and on its trade", async () => {
+    const { app, journal } = make();
+    const targets = [{ price: 1960, share: 40 }, { price: 1940, share: 60 }];
+    const short = await check(app, { ...PLAN, targets: [{ price: 1940, share: 60 }] });
+    expect(short.ok).toBe(false);
+    expect(short.blocks.join(" ")).toContain("60% of the position");
+    expect((await check(app, { ...PLAN, targets: [{ price: 1940, share: 80 }], restByHand: true })).blocks).toEqual([]);
+    expect((await check(app, { ...PLAN, targets: [{ price: 1700, share: 100 }] })).blocks.join(" ")).toContain("wrong side");
+    const r = await (await app(req("/api/plans", "POST", { ...PLAN, targets, place: true }))).json();
+    expect(r.saved).toBe("placed");
+    expect(r.plan).toMatchObject({ target: 1940, targets: [{ price: 1940, share: 60 }, { price: 1960, share: 40 }], restByHand: false });
+    expect((await journal.read()).trades[0]).toMatchObject({ target: 1940, targets: [{ price: 1940, share: 60 }, { price: 1960, share: 40 }] });
+  });
+  test("a plan with one target is saved as it was before", async () => {
+    const { app } = make();
+    const r = await (await app(req("/api/plans", "POST", PLAN))).json();
+    expect(r.plan.targets).toBeUndefined();
+    expect(r.plan.target).toBe(1940);
+  });
   test("filled: true logs it open", async () => {
     const { app, journal } = make();
     await app(req("/api/plans", "POST", { ...PLAN, place: true, filled: true }));

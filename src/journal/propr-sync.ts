@@ -174,7 +174,11 @@ export function mergePositions(
       row.status = "open";
       row.entry = p.entry;
       if (p.stop != null) row.stop = p.stop;
-      if (p.target != null) row.target = p.target;
+      // The exchange holds one now: the plan's own list no longer says where he gets out.
+      if (p.target != null && p.target !== row.target) {
+        row.target = p.target;
+        delete row.targets;
+      }
       row.risk_pct = riskPct(p) ?? row.risk_pct;
       if (JSON.stringify([row.entry, row.stop, row.target, row.status]) !== before) res.updated.push(p.coin);
       continue;

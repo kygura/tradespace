@@ -3,6 +3,7 @@
 import type { ChartLevel, ChartLevelsView, LevelSetup } from '../../../src/desk/chart-levels.ts'
 import type { SetupEntry } from '../../../src/desk/setups.ts'
 import { px, usdCompact } from './num'
+import type { Box } from './ticket'
 
 export type { ChartLevel, ChartLevelsView, LevelSetup }
 
@@ -14,6 +15,9 @@ export interface PriceLevel {
   kind: 'entry' | 'stop' | 'target' | 'exit' | 'tp' | 'liq' | 'stops'
   /** What the line says on the chart when its kind isn't enough: "Stop −$125". */
   tag?: string
+  /** The box in the ticket this line is, so it can be moved, and its name alone. */
+  box?: Box
+  name?: string
   /** A cluster's size and whose positions they are. */
   usd?: number
   side?: 'long' | 'short'

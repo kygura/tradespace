@@ -5,7 +5,7 @@
 import { ACCOUNT_DEFAULT, NAME, type AcctId, type Side } from "./firms.ts";
 import { gateCheck, type GateResult, type ProprLive, type RegimeFit, type Row, type Stats } from "./engine.ts";
 import type { Limits } from "./limits.ts";
-import { cleanLadder, planMath, stopValid, type PlanMath, type Rung } from "./plan-math.ts";
+import { blendedTarget, cleanLadder, cleanTargets, planMath, stopValid, targetBlocks, type PlanMath, type PlanTarget, type Rung } from "./plan-math.ts";
 import { cooldownBlocks, type CooldownView } from "./cooldown.ts";
 import { ACCT_ROOM_EPS, parseNum } from "./util.ts";
 import { thesisFit, type Thesis, type ThesisFit } from "./thesis.ts";
@@ -14,9 +14,12 @@ import type { PlanResearch, PlanResearchStatus } from "../research/types.ts";
 /** `thesis`: how the plan sits against his own thesis for the coin. Advice only: never in `blocks`, never changes `ok`. */
 export type PlanChecks = { math: PlanMath | null; blocks: string[]; ok: boolean; gate: GateResult | null; thesis: ThesisFit };
 
-export type PlanInput = { account: AcctId; pair: string; side: Side; ladder: Rung[]; stop: number | null; target: number | null; leverage?: number | null };
+export type PlanInput = { account: AcctId; pair: string; side: Side; ladder: Rung[]; stop: number | null; target: number | null; leverage?: number | null } & Targets;
 
-export type Plan = {
+/** `target` is the first one reached. Absent on a plan with that one target for the whole position. */
+export type Targets = { targets?: PlanTarget[] | null; restByHand?: boolean };
+
+export type Plan = Targets & {
   id: string;
   created: string;
   account: AcctId;
@@ -75,13 +78,16 @@ const numOrNull = (v: unknown) => {
 /** A plan from a request body; anything unusable comes back empty or null, for the checks to name. */
 export function parsePlanInput(b: Record<string, unknown>): PlanInput {
   const ladder = cleanLadder(Array.isArray(b.ladder) ? b.ladder.map((r) => ({ price: numOrNull((r as Rung | null)?.price), size: numOrNull((r as Rung | null)?.size) })) : []);
+  const side = b.side === "short" ? "short" : "long";
+  const targets = cleanTargets(Array.isArray(b.targets) ? b.targets.map((r) => ({ price: numOrNull((r as PlanTarget | null)?.price), share: numOrNull((r as PlanTarget | null)?.share) })) : [], side);
   return {
     account: b.account === "breakout" ? "breakout" : "propr",
     pair: String(b.pair ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""),
-    side: b.side === "short" ? "short" : "long",
+    side,
     ladder,
     stop: numOrNull(b.stop),
-    target: numOrNull(b.target),
+    target: targets[0]?.price ?? numOrNull(b.target),
+    ...(targets.length ? { targets, restByHand: b.restByHand === true } : {}),
   };
 }
 
@@ -93,13 +99,14 @@ export function checkPlan(p: PlanInput, ctx: PlanCtx): PlanChecks {
   const st = stats[p.account];
   const size = st?.size ?? ACCOUNT_DEFAULT[p.account].size;
   const ownDayRoomUsd = (st.own_day_room / 100) * size;
-  const math = planMath({ side: p.side, ladder: p.ladder, stop: p.stop, target: p.target }, { account: size, dayRoomUsd: Math.min(st.daily_room_usd, ownDayRoomUsd), ddRoomUsd: st.floor_room_usd });
+  const math = planMath({ side: p.side, ladder: p.ladder, stop: p.stop, target: p.target, targets: p.targets }, { account: size, dayRoomUsd: Math.min(st.daily_room_usd, ownDayRoomUsd), ddRoomUsd: st.floor_room_usd });
   const blocks: string[] = [];
   if (!p.pair) blocks.push("No coin. Name the coin first.");
   if (!math) blocks.push("No entries. Add at least one price and size to the ladder.");
   const hasStop = stopValid(p.side, p.ladder, p.stop);
   if (p.stop == null || !Number.isFinite(p.stop)) blocks.push("No stop. Write one before this can be placed.");
   else if (math && !hasStop) blocks.push(`The stop is on the wrong side of the entries for a ${p.side}.`);
+  blocks.push(...targetBlocks(p.side, p.ladder, p.targets ?? [], p.restByHand === true));
   if (math?.lossPct != null && math.lossPct > G.planRiskPct + 1e-9) blocks.push(`Risk ${fx(math.lossPct)}% is over your ${G.planRiskPct}% per-trade cap.`);
   if (math?.lossUsd != null) {
     // Same wording as the gate's, so the two collapse into one line.
@@ -110,7 +117,7 @@ export function checkPlan(p: PlanInput, ctx: PlanCtx): PlanChecks {
   let gate: GateResult | null = null;
   if (math && p.pair) {
     gate = gateCheck(
-      { account: p.account, pair: p.pair, side: p.side, entry: math.avgEntry, stop: p.stop, target: p.target, risk_pct: math.lossPct, leverage: p.leverage ?? null },
+      { account: p.account, pair: p.pair, side: p.side, entry: math.avgEntry, stop: p.stop, target: blendedTarget(math.avgEntry, p.targets, p.target), risk_pct: math.lossPct, leverage: p.leverage ?? null },
       { rows: ctx.rows, stats, G, now, regime: ctx.regime, propr: ctx.propr },
     );
     // The stop is already named above; the gate's own stop line would only repeat it.

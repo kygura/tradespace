@@ -4,6 +4,7 @@ import { Button, EmptyBlock, ErrorBlock, Panel, SetupsLog, SkeletonRows, Tag } f
 import { usePageTitle } from '../components/PageContainer'
 import { Tabs } from '../components/Tabs'
 import { ChartPanel } from '../components/charts/ChartPanel'
+import type { Hands } from '../components/charts/PlanLines'
 import type { Fill } from '../components/charts/tradeLayer'
 import { PerpHeader } from '../components/charts/PerpHeader'
 import { PlanForm } from '../components/plan/PlanForm'
@@ -23,6 +24,7 @@ import { findMarket, nameOf, notOn, pairOf } from '../../lib/markets'
 import { marketText } from '../../lib/marketText'
 import { px } from '../../lib/num'
 import { oneOf, readSaved, save, useSaved } from '../../lib/saved'
+import type { Box } from '../../lib/ticket'
 import { tradePath, type Pick, type TradeLink } from '../../lib/trade'
 import type { Row, Side } from '../../lib/types'
 
@@ -62,7 +64,9 @@ export function Trade() {
   const [typed, setTyped] = useState<PriceLevel[]>(NONE)
   const [full, setFull] = useState(false)
   const [pane, setPane] = useState<'chart' | 'levels'>('chart')
-  const [want, setWant] = useState<{ n: number; side?: Side; price?: number; focus?: boolean } | null>(null)
+  const [want, setWant] = useState<{ n: number; side?: Side; price?: number | string; box?: Box; focus?: boolean } | null>(null)
+  const hands = useRef<Hands | null>(null)
+  const [asking, setAsking] = useState<{ box: Box; name: string } | null>(null)
   const [picked, setPicked] = useState<(Pick & { coin: string }) | null>(null)
 
   const asked = isCoin(param) ? param : (readSaved('trade.coin', isCoin) ?? 'BTC')
@@ -152,7 +156,7 @@ export function Trade() {
     [state?.rows, coin, settled],
   )
   // Under 1024 px the ticket is a sheet, so a side or a price pressed on the page brings it up.
-  const ask = (w: { side?: Side; price?: number; focus?: boolean }) => {
+  const ask = (w: { side?: Side; price?: number | string; box?: Box; focus?: boolean }) => {
     setWant((old) => ({ ...w, n: (old?.n ?? 0) + 1 }))
     setPane('chart')
     setTicket(true)
@@ -208,7 +212,7 @@ export function Trade() {
               </span>
             )}
           </div>
-          <ChartPanel full={full} onFull={setFull} coin={coin} price={market?.px ?? null} slow={markets.slow} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} />
+          <ChartPanel full={full} onFull={setFull} coin={coin} price={market?.px ?? null} slow={markets.slow} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} hands={hands} asking={asking?.name ?? null} onFill={(p) => asking && hands.current?.move(asking.box, p)} onPlus={(price) => ask({ price, box: 'entry0' })} />
         </Panel>
 
         <Panel className="trade-side" label="Levels and setups">
@@ -235,7 +239,7 @@ export function Trade() {
         </Panel>
 
         {state ? (
-          <PlanForm state={state} now={now} coin={pair} mark={market?.px ?? null} onCoin={pickCoin} onLines={setTyped} want={want} open={ticket} onClose={closeTicket} />
+          <PlanForm state={state} now={now} coin={pair} mark={market?.px ?? null} onCoin={pickCoin} onLines={setTyped} want={want} hands={hands} onBox={setAsking} open={ticket} onClose={closeTicket} />
         ) : (
           <Panel className="trade-ticket" label="Ticket">
             {missing}

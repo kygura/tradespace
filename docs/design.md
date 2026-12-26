@@ -60,6 +60,11 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   order waiting comes first, and the page stays under four screens. A level or a live setup pressed opens Trade with it in
   the ticket. Approve asks once more with side, size, account and loss. What the scan and the watch found is on
   Research, Ideas; account modes and the auto-trader's settings are on Agents.
+- **The ticket** (`lib/ticket.ts`, one draft per coin). Its lines on the chart (`PlanLines.tsx`) are dragged by mouse, finger
+  or arrow keys (10 steps, 100 with Shift); Escape puts the draft back. A click on the chart fills the price box he is in,
+  and nothing without one. A ladder is its first and last price, how many and how much bigger the last one is. Up to four
+  targets with a share each; the rest can be left to close by hand and counts for nothing in the gain. A stop reads as a
+  price or a percent, a target as a price or a multiple of the risk. None of it sends anything but the check.
 - **Every market** (`lib/markets.ts`). Hyperliquid's coins and trade.xyz's stocks, indices and commodities are one list. The
   latter go by a plain name with the ticker beside it, in the address as `xyz:SP500` or `SP500`; the journal saves the
   ticker. The picker has Yours, Crypto, Stocks and indices, and Commodities; a star keeps a market in Yours, which starts as
