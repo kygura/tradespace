@@ -193,7 +193,7 @@ the start is not read for touches; gross returns, no fees or funding; raw signal
 are graded only when a verdict answered them.
 
 `RADAR_PUBLISH_GIT=1` also commits each signal as a file to `signals/` as before (one commit per signal on `main`;
-Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreCommand` in `vercel.json`). It is off
+Vercel builds nothing on a push or a merge, `git.deploymentEnabled` in `vercel.json`). It is off
 everywhere, and nothing reads those files: the old folder (to 2026-11-29) was removed from `main` on 2026-12-08 and
 stays in git history; one day of it (2026-11-29, 60 events) is the fixture `test/fixtures/signals-2026-11-29.json`.
 
@@ -647,8 +647,8 @@ positioned for it, `against` when it leans the other way; the `crowdLean` defaul
 Today page shows the stance as a column and one line per narrative on the selected idea. It is a bias on the setup and
 nothing more: it changes no score, stop, size or selection. The scan reads `narratives/` from GitHub when
 `RADAR_GITHUB_TOKEN` is set (fresh every run) or, without a token, when `RADAR_PUBLIC_READ=1` (within the read cache,
-Settings below); otherwise, or when GitHub fails, from the copy deployed with the code; a commit to `narratives/`
-redeploys the Vercel project so that copy stays current. `venues.narratives` says which it read.
+Settings below); otherwise, or when GitHub fails, from the copy deployed with the code, which is as old as
+the last deploy: a commit to `narratives/` publishes nothing by itself. `venues.narratives` says which it read.
 
 ## Settings
 
