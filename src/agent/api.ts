@@ -309,7 +309,9 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
         }
       }
     }
-    await audit(kv, { at: new Date(deps.now?.() ?? Date.now()).toISOString(), key_id: key?.id ?? null, key_name: key?.name ?? null, via, tool: tool.name, args: tool.unlogged ? { id: args.id } : args, ok: status < 400, status, result: tool.unlogged && status < 400 ? {} : out, ms: Date.now() - t0 });
+    // A plain read that worked is logged without its answer: nothing uses it, and it was most of the log's size.
+    const answerKept = status >= 400 || !(tool.readOnly || tool.unlogged);
+    await audit(kv, { at: new Date(deps.now?.() ?? Date.now()).toISOString(), key_id: key?.id ?? null, key_name: key?.name ?? null, via, tool: tool.name, args: tool.unlogged ? { id: args.id } : args, ok: status < 400, status, result: answerKept ? out : {}, ms: Date.now() - t0 });
     return { ok: status < 400, status, body: out };
   }
 
