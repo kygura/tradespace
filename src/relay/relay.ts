@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { InputError } from "../core/risk.ts";
 import { LIVE_STATES, readInbox } from "../desk/inbox-store.ts";
+import { planGate } from "../desk/plan.ts";
 import type { ManualSetup } from "../desk/inbox.ts";
 import { ROSTER_KEY } from "../desk/roster.ts";
 import type { Kv } from "../journal/store.ts";
@@ -97,8 +98,8 @@ export async function readRelay(kv: Kv, after: string | null) {
   const [doc, list, words] = await Promise.all([readInbox(kv), kv.list(RUNS_KEY, RUNS_MAX), names(kv)]);
   const since = after ? afterTime(after, doc.items) : null;
   const newer = (at: string) => since == null || Date.parse(at) > since;
-  // A coin is a market's name; anything else in that field is not served.
-  const live = doc.items.filter((s) => LIVE_STATES.includes(s.state) && /^[A-Z0-9][A-Z0-9:._-]{0,19}$/i.test(s.coin));
+  // A coin is a market's name; anything else in that field is not served. A plan the checker has not passed is not either.
+  const live = doc.items.filter((s) => LIVE_STATES.includes(s.state) && !planGate(s) && /^[A-Z0-9][A-Z0-9:._-]{0,19}$/i.test(s.coin));
   const all = list.filter(isRun);
   const runs = all.filter((r) => newer(r.savedAt)).slice(0, since == null ? RUNS_DEFAULT : RUNS_MAX).map((r): RelayRun => {
     // Cleaned again: the rules or the accounts may have changed since it was saved.

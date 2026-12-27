@@ -35,6 +35,7 @@ import { barTouch, pxAt } from "../verdicts/grade.ts";
 import { hlHourly, type Candles } from "../verdicts/read.ts";
 import { readInbox, typeOfInbox, type ManualSetup, type SetupState } from "./inbox.ts";
 import { SETUPS_KEY, SETUPS_MAX, type SetupEntry, type SetupSource, type SetupStatus } from "./setups.ts";
+import { cameFirst, firstClose, type Waits } from "./plan.ts";
 import type { Side } from "./types.ts";
 
 const H = 3_600_000;
@@ -85,6 +86,8 @@ export type GradeSubject = {
   stop: number;
   tp1: number | null;
   expiresAtMs: number | null;
+  /** A plan that waits for a close: its limit rests from the first one on. */
+  after?: Pick<Waits, "op" | "level" | "tf"> | null;
   /** The routine's p_target on an inbox setup's read, when it gave one. */
   pTarget: number | null;
   againstConsensus: boolean | null;
@@ -189,7 +192,8 @@ export function subjectOfInbox(s: ManualSetup): GradeSubject {
     entry: s.conjecture?.entry0 ?? rung,
     stop: s.stop,
     tp1: num(s.targets[0]),
-    expiresAtMs: s.expiresAt ? Date.parse(s.expiresAt) : null,
+    expiresAtMs: s.plan?.over && s.expiresAt ? Math.min(Date.parse(s.expiresAt), Date.parse(s.plan.over.at)) : s.expiresAt ? Date.parse(s.expiresAt) : null,
+    ...(s.plan?.waits && !cameFirst(s) ? { after: s.plan.waits } : {}),
     pTarget: s.read?.pTarget ?? null,
     againstConsensus: s.read?.againstConsensus ?? null,
     forced: s.timing?.forced === true,
@@ -243,10 +247,11 @@ export function gradeSetup(s: GradeSubject, bars: readonly Bar[] | null, now: nu
   // Fill.
   const limitFill = s.orderType === "limit";
   const entryEnd = s.expiresAtMs ?? s.atMs + ENTRY_WINDOW_H * H;
+  const from = s.after ? firstClose(s.after, bars, s.atMs, now) : s.atMs;
   let fillIdx = -1, fillPx = 0;
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i]!;
-    if (b.t < s.atMs) continue;
+    if (from == null || b.t < from) continue;
     if (b.t >= entryEnd || b.t + H > now) break;
     if (!limitFill) { fillIdx = i; fillPx = b.o; break; }
     if (dir > 0 ? b.l <= s.entry! : b.h >= s.entry!) { fillIdx = i; fillPx = s.entry!; break; }

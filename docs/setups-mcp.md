@@ -88,7 +88,7 @@ went through are dropped; if all are, the entry goes in at market after the live
 ## REST
 
 Same tools over `/api/v1`: `GET/POST /api/v1/inbox`, `GET/PATCH /api/v1/inbox/:id`,
-`POST /api/v1/inbox/:id/{annotate,read,hold,release,arm,cancel,fill,close}`, `POST /api/v1/trades/log`,
+`GET /api/v1/inbox/checks`, `GET /api/v1/inbox/checker`, `POST /api/v1/inbox/:id/{annotate,read,check,hold,release,arm,cancel,fill,close}`, `POST /api/v1/trades/log`,
 `PUT /api/v1/desk-modes`. The desk page uses `/api/inbox...` and `/api/desk-modes` with its session.
 
 ## Propr's rules on bots

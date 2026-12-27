@@ -1,5 +1,6 @@
 // The made-up desk. Every name, price, balance and trade here is invented. Typed against the server's own shapes, so a
 // change there fails the typecheck here; the journal's figures come from its real engine.
+import { checkerScore } from '../../src/desk/plan.ts'
 import type { AskView } from '../src/lib/asks'
 import type { ClosePreview, ExitsPreview, RunningView, TrailPreview } from '../src/lib/orders'
 import { calibrationReport } from '../../src/verdicts/calibration.ts'
@@ -241,9 +242,26 @@ const forced = (): ForcedView => ({
   ),
 })
 
+const boardPlans = (): ManualSetup[] => {
+  const plan = (n: number, over: Partial<ManualSetup> & Pick<ManualSetup, 'coin' | 'side' | 'entries' | 'stop' | 'targets' | 'timeframe' | 'rationale' | 'invalidation'>): ManualSetup => ({
+    id: id(`plan-${n}`), createdAt: ago(3 * H), updatedAt: ago(2 * H), by: `${over.timeframe} reader`, state: 'logged', accounts: [], orderType: 'limit', trigger: null, expiresAt: ahead(5 * D), maxRiskPct: null, minRR: null, tags: ['range edge'], annotations: [],
+    read: null, hold: null, preview: null, needsPreview: false, nearWakeAt: null, decision: null, fired: null, fill: null, close: null, events: [], replaces: [], replacedBy: null, ...over,
+  })
+  const answer = (s: ManualSetup, call: 'keep' | 'drop', objection: string, why: string, past: string): ManualSetup => ({ ...s, check: { at: ago(H), by: 'routine', call, objection, why, past, found: ['Funding is near zero, read an hour ago.', 'Open interest fell 3% over four hours.'], unknown: ['The crowd: its map was 48 minutes old.'], sources: ['https://example.com/a-dated-note'], dataAt: ago(H), on: s, owner: null } })
+  const exits = { from: 'reader', exit: 'owner', waits: null } as const
+  const close = (coin: string, op: 'above' | 'below', d: number, tf: '4h' | '1d') => ({ op, level: at(coin, d), tf, closedAt: null })
+  const was = answer(plan(5, { coin: 'ETH', side: 'long', entries: [at('ETH', -1)], stop: at('ETH', -5), targets: [at('ETH', 5)], timeframe: '4h', state: 'cancelled', createdAt: ago(2 * D), replacedBy: id('plan-2'), rationale: 'The low was swept.', invalidation: 'A close under the low.', plan: { from: 'reader', exit: 'target', condition: 'A close back over the low.', waits: null, over: { at: ago(3 * H), why: `replaced by ${id('plan-2')}` } } }), 'drop', 'The same trigger fired two days ago and lost.', 'Nothing is different this time.', 'Fired 3 times in 90 days: 1 made money, 2 lost.')
+  return [
+    answer(plan(1, { coin: 'BTC', side: 'short', entries: [at('BTC', 4)], stop: at('BTC', 9), targets: [], timeframe: '1w', rationale: 'Price is stretched on this chart and stalled at the top of its range.', invalidation: 'A weekly close over the top.', plan: { ...exits, condition: 'Price comes back to the top of the range.' } }), 'keep', 'Weeks this stretched went further as often as they came back.', 'The stop sits past the range’s edge, so the case stands or fails there.', 'Too few weeks to count: it fired once and lost.'),
+    answer(plan(2, { coin: 'ETH', side: 'long', entries: [at('ETH', -1.5)], stop: at('ETH', -5), targets: [at('ETH', 5)], timeframe: '4h', replaces: [id('plan-5')], rationale: 'The low was swept and two bars closed back over it. Longs were flushed on the way.', invalidation: 'A 4-hour close under the swept low.', plan: { from: 'reader', exit: 'target', condition: 'A bar closes back over the middle of the range.', waits: close('ETH', 'above', 1, '4h') } }), 'drop', 'The same close came twice in the last ten days and both ended at the stop.', 'The entry moved but the trigger is the same one that failed, and open interest hasn’t reset.', 'Fired 4 times in 90 days: 1 made money, 3 lost, −0.42R each on average.'),
+    plan(3, { coin: 'SOL', side: 'short', entries: [at('SOL', 1)], stop: at('SOL', 4), targets: [at('SOL', -5)], timeframe: '4h', checkDue: { at: ago(10 * 60_000), why: 'new' }, rationale: 'Rejected twice at the same high.', invalidation: 'A close over that high.', plan: { from: 'reader', exit: 'target', condition: 'A bar closes back under the high.', waits: close('SOL', 'below', 0.5, '4h') } }),
+    answer(plan(4, { coin: 'BTC', side: 'long', entries: [at('BTC', -1)], stop: at('BTC', -3), targets: [at('BTC', 3)], timeframe: '1h', state: 'armed', rationale: 'Shorts are paying and the flush reset open interest.', invalidation: 'A trade under the flush low.', plan: { from: 'reader', exit: 'target', condition: 'Price comes to the entry.', waits: null } }), 'keep', 'Volume on the bounce is thinner than on the drop.', 'It is thin on every coin at this hour, so it says little.', 'Fired 6 times in 90 days: 4 made money, 2 lost, +0.31R each on average.'),
+    was,
+  ]
+}
 const inbox = (): { items: ManualSetup[]; total: number } => ({
-  total: 1,
-  items: [{
+  total: 6,
+  items: [...boardPlans(), {
     id: id('inbox-1'), createdAt: ago(6 * H), updatedAt: ago(H), by: 'Demo agent', state: 'armed', accounts: [], coin: 'BTC', side: 'long', orderType: 'limit', entries: [at('BTC', -0.6), at('BTC', -1.2)], stop: at('BTC', -2.2), targets: [at('BTC', 1.6), at('BTC', 3.2)], timeframe: '4h', trigger: { op: 'below', level: at('BTC', -0.5) }, expiresAt: ahead(20 * H), maxRiskPct: null, minRR: null,
     rationale: 'The low has held three times.', invalidation: 'A 4h close under the range low.', tags: ['range'], annotations: [], read: null, hold: null, preview: null, needsPreview: false, nearWakeAt: null, decision: null, fired: null, fill: null, close: null, events: [],
     thesisId: id('thesis-btc'), timing: { checks: [{ kind: 'price_vs_level', asset: 'BTC', op: '>', level: at('BTC', -5) }], forced: true },
@@ -545,6 +563,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     }
     case '/api/forced': return empty ? { at: null, coins: {} } : forced()
     case '/api/inbox': return empty ? { items: [], total: 0 } : inbox()
+    case '/api/inbox/checker': return checkerScore(empty ? [] : [...Array.from({ length: 9 }, (_, i) => ({ check: { call: 'keep' as const, objection: '' }, written: { final: true, ungraded: null, fill: null, exit: null, netR: i % 2 ? 1.4 : -1.05, maeR: null, mfeR: null } })), ...Array.from({ length: 4 }, (_, i) => ({ check: { call: 'drop' as const, objection: '' }, written: { final: true, ungraded: null, fill: null, exit: null, netR: i ? -1.05 : 0.9, maeR: null, mfeR: null } }))])
     case '/api/verdicts': return empty ? { since: ago(30 * D), days: 30, counts: { verdicts: 0, signals: 0 }, verdicts: [] } : verdicts()
     case '/api/calibration': return empty ? calibrationReport([], { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW) : calibration()
     case '/api/ai-settings': return { choice: 'auto', api: false, routine: true }

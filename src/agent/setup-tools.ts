@@ -8,7 +8,7 @@ import { NotFound } from "../core/journal.ts";
 import { Refused } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import {
-  ACCOUNT_MODES, addSetup, annotateSetup, AnnotateSchema, armSetup, cancelSetup, changeSetup, CloseSchema, closeSetup,
+  ACCOUNT_MODES, addSetup, isAgentKey, annotateSetup, AnnotateSchema, armSetup, cancelSetup, changeSetup, CloseSchema, closeSetup,
   FillSchema, fillSetup, holdSetup, listInbox, LogTradeSchema, logTrade, newSetup, readInbox, readInboxState,
   readSetupWrite, ReadSchema, releaseSetup, SetupError, setMode, SubmitSchema, submitSetup, updateSetup, UpdateSchema,
   type AccountMode, type ManualSetup,
@@ -16,7 +16,8 @@ import {
 import { readSeries } from "../chain/history.ts";
 import { CONJECTURE_COINS, CONJECTURE_TFS, ConjectureSchema, type Catalog } from "../desk/conjecture.ts";
 import { checkQuote, quoteHosts } from "../desk/conjecture-quote.ts";
-import { inputsOfSetup, listCases, readCases, recallFor, reviewCase } from "../desk/cases.ts";
+import { CheckSchema, checkPacket, writeCheck } from "../desk/plan-store.ts";
+import { inputsOfSetup, listCases, readCases, readChecker, recallFor, reviewCase } from "../desk/cases.ts";
 import { CATALOG_HOURS, inputsOf, readCatalog, REQUESTS, requestOn, sayDifferent, submitConjecture } from "../desk/conjecture-store.ts";
 import { loadEvents } from "../intel/events.ts";
 import { hlCandles } from "../sources/hyperliquid.ts";
@@ -86,7 +87,9 @@ export const SETUP_TOOLS: Tool[] = [
     run: async (a, c) => {
       const [doc, st, modes] = await Promise.all([readInbox(c.kv), readInboxState(c.kv), readModes(c.kv)]);
       const l = listInbox(doc, { ...a, state: a.state ?? "live" }, modes);
-      return { ...l, items: l.items.map(withEdge), desk: st };
+      // A plan nobody armed comes without its history here: a run reads a dozen of them, and setup_get has it all.
+      const slim = (s: ManualSetup) => (isAgentKey(c.caller.keyId) && s.plan && s.state === "logged" ? { ...s, events: undefined, timingState: undefined, annotations: undefined, preview: undefined } : withEdge(s));
+      return { ...l, items: l.items.map(slim), desk: st };
     },
   },
   {
@@ -102,6 +105,35 @@ export const SETUP_TOOLS: Tool[] = [
       if (!s) throw new NotFound(`no setup ${id}`);
       return { ...withEdge(s), past: await recallFor(c.kv, inputsOfSetup(s), { exclude: s.id }) };
     },
+  },
+  {
+    name: "plan_checks",
+    title: "Plans the checker has not answered",
+    description:
+      "The packet for the checker, whose job is to try to kill each new or changed plan of the model's (prompts/routine/checker.md). `plans`: every one without an answer, each with its `key`, levels, trigger and why, the price now, the stop's distance in % and ATR, `past` (the earlier times the same trigger fired at these prices and how the plan would have ended each time, after fees), the crowd when its map is fresh, `unknown` (what could not be read or is over 30 minutes old), and `before`, the objection to the version it replaced. `charts`: the last closed bars of each chart. Empty when nothing is due.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    run: (_a, c) => call(() => checkPacket({ kv: c.kv, now: now(c), candles: (coin, tf, hours) => hlCandles(coin, tf, hours, c.fetch, now(c)) })),
+  },
+  {
+    name: "checker_score",
+    title: "The checker's calls against what happened",
+    description: "Every plan the checker answered that filled as written and ended, kept next to dropped: how many made money, lost, never filled, and the average result in R after fees. Every plan is graded the same way, traded or not. `ready` from 20 finished plans.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    run: (_a, c) => readChecker(c.kv),
+  },
+  {
+    name: "plan_check",
+    title: "Store the checker's answer on a plan",
+    description:
+      "The checker's answer to one plan from plan_checks: call (keep or drop), the strongest objection (on a keep too), why, what the past fires show, what it found, what is unknown, https sources and data_at, the time of the oldest live reading it rests on (over 30 minutes old is refused). It counts for the levels its `key` names: a plan that changed since, or has its answer, is refused. A keep lets the plan go on through every check there was before; a drop makes it wait for the owner. It arms, sizes and sends nothing.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: schema(CheckSchema),
+    run: (a, c) => change(c, idOf(a), (s) => writeCheck(s, a, { now: now(c), by: by(c) })),
   },
   {
     name: "setup_submit",
@@ -270,7 +302,7 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:write",
     readOnly: false,
     inputSchema: idReason,
-    run: (a, c) => change(c, idOf(a), (s) => cancelSetup(s, { now: now(c), by: by(c), reason: reasonOf(a) })),
+    run: (a, c) => change(c, idOf(a), (s) => cancelSetup(s, { now: now(c), by: by(c), reason: reasonOf(a), key: c.caller.keyId })),
   },
   {
     name: "trade_fill",

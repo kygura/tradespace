@@ -463,7 +463,7 @@ describe("agent setup tools", () => {
   test("the routine's key logs a setup without arming it", async () => {
     const kv = new MemoryKv();
     expect(((await tool("setup_submit").run({ ...PLAN }, ctx(kv, ROUTINE_KEY_ID))) as ManualSetup).state).toBe("logged");
-    expect(((await tool("setup_submit").run({ ...PLAN }, ctx(kv, ROUTINE_KEY_ID, { SETUP_ROUTINE_ARMS: "1" }))) as ManualSetup).state).toBe("armed");
+    expect(((await tool("setup_submit").run({ ...PLAN, stop: 98_000 }, ctx(kv, ROUTINE_KEY_ID, { SETUP_ROUTINE_ARMS: "1" }))) as ManualSetup).state).toBe("armed");
   });
   test("errors map to the API's statuses", async () => {
     const kv = new MemoryKv();

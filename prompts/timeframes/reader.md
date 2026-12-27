@@ -30,10 +30,12 @@ No minimum and no maximum. No idea is a normal answer. Never call an idea "with"
 Write this JSON to the answer file, ideas in rank order, best first:
 
 ```json
-{"note":"<one line: what this chart shows>","ideas":[{"coin":"BTC","side":"long","setup":"<its name>","state":"waiting","condition":"<what has to happen first, or why it holds now>","entry":"<price>","stop":"<price>","target":null,"kills":"<what proves it wrong on this chart>","why":"<two lines: the conditions behind it>"}],"signals":["<id>: <does it hold, and its cause>"]}
+{"note":"<one line: what this chart shows>","ideas":[{"coin":"BTC","side":"long","setup":"<its name>","state":"waiting","condition":"<what has to happen first, or why it holds now>","trigger":{"close":"below","level":"<price>"},"entry":"<price>","stop":"<price>","target":null,"kills":"<what proves it wrong on this chart>","why":"<two lines: the conditions behind it>"}],"signals":["<id>: <does it hold, and its cause>"]}
 ```
 
 - `state`: `ready` when it holds now and the entry is at the price, `waiting` when `condition` has to happen first or price has to come to the entry.
+- `trigger`: when what has to happen is a bar of your chart closing `above` or `below` a level, that level; code then watches for the close. When the idea is ready because that close came, the same level: the checker then looks up the earlier times. Null for anything else.
+- Each idea becomes a plan on the board, and a second agent tries to kill every new or changed one. When an idea from `read` still holds, give it again with the same prices: move one only when the chart moved it. An idea you leave out is taken off the board.
 - Prices are numbers. The stop goes behind structure on this chart and at least one ATR of it from the entry.
 - `target`: when `settings.exit` is `owner`, leave it null or give the first level on the way; the exit is the owner's, so never a fixed multiple of the risk. When it is `target`, a real level on this chart.
 - Reward to risk is shown, never a reason to leave an idea out.

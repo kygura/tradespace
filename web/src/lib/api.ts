@@ -6,6 +6,7 @@ import type { VerdictsView } from '../../../src/verdicts/read.ts'
 import type { CalibrationReport, ForcedView, ManualSetup } from './timing'
 import type { FrameView } from '../../../src/desk/frames.ts'
 import type { SetupEntry } from '../../../src/desk/setups.ts'
+import type { CheckerScore } from '../../../src/desk/plan.ts'
 import type { CasesView, CaseView } from '../../../src/desk/cases.ts'
 import type { ChartLevelsView } from '../../../src/desk/chart-levels.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
@@ -249,9 +250,18 @@ export const signalsApi = {
  * the calibration of p_target and the verdicts with their grades. Read only. */
 export const timingApi = {
   forced: () => api<ForcedView>('/api/forced'),
-  inbox: () => api<{ items: ManualSetup[]; total: number }>('/api/inbox?state=all&limit=100'),
+  inbox: () => api<{ items: ManualSetup[]; total: number }>('/api/inbox?state=all&limit=300'),
   calibration: () => api<CalibrationReport>('/api/calibration'),
   verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&days=${days}`),
+}
+
+/** The board (docs/desk.md "The board"): the model's plans in the setups inbox. Arming and dropping are the inbox's own
+ * routes; the desk decides and routes, never the page. */
+export const plansApi = {
+  list: () => timingApi.inbox(),
+  score: () => api<CheckerScore>('/api/inbox/checker'),
+  arm: (id: string) => api<ManualSetup>(`/api/inbox/${encodeURIComponent(id)}/arm`, { method: 'POST', body: {} }),
+  drop: (id: string) => api<ManualSetup>(`/api/inbox/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { reason: 'dropped on the page' } }),
 }
 
 /** The desk's setups log (src/desk/setups.ts), newest first. `account`: a desk account id or a platform. */

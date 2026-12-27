@@ -11,6 +11,7 @@ export interface Section extends Place {
 
 export const RESEARCH = '/research'
 export const THESES = '/research/theses'
+export const PLANS = '/research/plans'
 export const SIMULATE = '/research/simulate'
 export const GOALS = '/journal/goals'
 export const ACCOUNTS = '/accounts'
@@ -26,6 +27,7 @@ export const MENU: readonly Section[] = [
     pages: [
       { to: '/research/regime', label: 'Regime' },
       { to: '/research/ideas', label: 'Ideas' },
+      { to: PLANS, label: 'Plans' },
       { to: THESES, label: 'Theses' },
       { to: SIMULATE, label: 'Simulate' },
     ],

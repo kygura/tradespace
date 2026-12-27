@@ -30,6 +30,7 @@ import type { Conjecture, Ended } from "./conjecture.ts";
 import { GRADED_STATUSES, gradeSetup, ideaOf, subjectOfEntry, subjectOfInbox, type GradeSubject, type SetupGrade } from "./grade.ts";
 import { LIVE_STATES, readInbox, SetupError } from "./inbox-store.ts";
 import type { ManualSetup } from "./inbox.ts";
+import { checkerScore, SCORE_AFTER, type Call, type CheckerScore } from "./plan.ts";
 import { SETUPS_KEY, SETUPS_MAX, type SetupEntry } from "./setups.ts";
 import type { Side } from "./types.ts";
 
@@ -95,6 +96,11 @@ export interface Case {
   /** What the model said was different this time, before the trade, and which cases it was shown. */
   past: { ids: string[]; different: string | null } | null;
   review: { at: string; by: string; text: string; entryId: string | null; /** `after` when it was written */ afterR: number | null } | null;
+  /** The checker's call on it, when it was a plan of the model's (src/desk/plan.ts). */
+  check?: { call: Call; objection: string } | null;
+  /** What it waited for and how long it could fill, kept for when the inbox has dropped it. */
+  waits?: GradeSubject["after"];
+  until?: string | null;
   /** The result is known. */
   done: boolean;
   /** Nothing on it can change any more: later passes skip it. */
@@ -160,8 +166,10 @@ export interface Raw { key: string; id: string; subject: GradeSubject; source: s
 
 const hash = (s: string) => { let h = 0xcbf29ce484222325n; for (const c of s) h = ((h ^ BigInt(c.codePointAt(0)!)) * 0x100000001b3n) & 0xffffffffffffffffn; return h.toString(36).toUpperCase(); };
 const isEntry = (x: unknown): x is SetupEntry => !!x && typeof x === "object" && typeof (x as SetupEntry).id === "string" && typeof (x as SetupEntry).coin === "string";
-/** Over for the desk: nothing waits, rests or runs on it. A setup that is still waiting is no case yet. */
-const isCase = (s: ManualSetup) => !s.replacedBy && !(LIVE_STATES as readonly string[]).includes(s.state);
+/** Over for the desk: nothing waits, rests or runs on it. A setup that is still waiting is no case yet. One a newer version
+ * replaced is the same idea twice, except a plan the checker answered: its call was on those levels, for as long as they stood. A
+ * reader's plan withdrawn before anyone answered it is not one either. */
+const isCase = (s: ManualSetup) => !(s.plan?.from === "reader" && !s.check && s.state === "cancelled") && (!s.replacedBy || (!!s.check && !s.conjecture)) && !(LIVE_STATES as readonly string[]).includes(s.state);
 const running = (s: ManualSetup | null) => !!s && (s.conjecture ? !!s.conjecture.live && s.conjecture.live.phase !== "done" : s.state === "open");
 
 /** Every idea in the inbox and the setups log, oldest first. Pure. */
@@ -285,7 +293,10 @@ export function buildCase(raw: Raw, prev: Case | null, o: { now: number; bars: B
   return {
     id: prev?.id ?? raw.id, at: prev?.at ?? new Date(x.atMs).toISOString(), source: raw.source, coin: x.coin, inputs: raw.inputs, horizonH: x.horizonH, entry: x.entry, stop, target: x.tp1, idea: raw.idea,
     taken, passedWhy, ideas: prev?.ideas ?? [raw.key], written, real, paper, result, parts: c ? partsOf(s!, killTraded) : null, after,
-    past: c?.past ?? prev?.past ?? null, review: prev?.review ?? null, done,
+    past: c?.past ?? prev?.past ?? null, review: prev?.review ?? null,
+    ...(s?.check ? { check: { call: s.check.call, objection: s.check.objection } } : prev?.check ? { check: prev.check } : {}),
+    ...(s?.plan ? { waits: x.after ?? null, until: x.expiresAtMs ? new Date(x.expiresAtMs).toISOString() : null } : prev?.until !== undefined ? { waits: prev.waits, until: prev.until } : {}),
+    done,
     settled: !running(s) && (lost || (done && !!written?.final && (horizonEnd == null || result.how === "time" || now >= horizonEnd))),
   };
 }
@@ -296,7 +307,7 @@ const repeatKey = (c: Pick<Case, "source" | "coin" | "inputs">) => [c.source, c.
 
 export interface CasesDeps { kv: Kv; now: number; candles: Candles; accounts: ReadonlyArray<{ id: string; proprAccountId?: string }> }
 /** One pass: new ideas in, unsettled ones graded again. Reads and writes the record only. */
-export async function runCases(d: CasesDeps): Promise<{ added: number; closed: Case[]; failed: Record<string, string> }> {
+export async function runCases(d: CasesDeps): Promise<{ added: number; closed: Case[]; failed: Record<string, string>; /** The score, on the pass that brings another SCORE_AFTER finished plans. */ due?: CheckerScore }> {
   const { now } = d;
   const [doc, inbox, log, journal] = await Promise.all([readCases(d.kv), readInbox(d.kv), d.kv.list(SETUPS_KEY, SETUPS_MAX), d.kv.get("journal").catch(() => null)]);
   const trades = Array.isArray((journal as { trades?: unknown } | null)?.trades) ? (journal as { trades: Trade[] }).trades : [];
@@ -335,7 +346,7 @@ export async function runCases(d: CasesDeps): Promise<{ added: number; closed: C
     return prev && !r.setup && !r.entries.length ? { ...next, taken: prev.taken, passedWhy: prev.passedWhy, parts: prev.parts, past: prev.past } : next;
   };
   if (!raws.length && !repeats.length) return { added: 0, closed: [], failed };
-  return changeCases(d.kv, now, (items) => {
+  const ran = await changeCases(d.kv, now, (items) => {
     const m = new Map(items.map((c) => [c.id, c]));
     let added = 0;
     const closed: Case[] = [];
@@ -347,15 +358,24 @@ export async function runCases(d: CasesDeps): Promise<{ added: number; closed: C
       m.set(id, next);
     }
     for (const [id, key] of repeats) { const c = m.get(id); if (c && !c.ideas.includes(key)) m.set(id, { ...c, ideas: [...c.ideas, key] }); }
-    return { items: [...m.values()], out: { added, closed, failed } };
+    const all = [...m.values()];
+    return { items: all, out: { added, closed, failed, was: checkerScore(items), score: checkerScore(all) } };
   });
+  const { was, score, ...out } = ran;
+  // Kept apart, so a page or a run reads a few numbers and not the whole record.
+  if (JSON.stringify(was) !== JSON.stringify(score)) await d.kv.set(CHECKER_KEY, score);
+  return { ...out, ...(Math.floor(score.finished / SCORE_AFTER) > Math.floor(was.finished / SCORE_AFTER) ? { due: score } : {}) };
 }
+
+/** The checker's calls against what happened, as the last pass over the record left them. */
+export const CHECKER_KEY = "desk:checker";
+export const readChecker = async (kv: Kv): Promise<CheckerScore> => ((await kv.get(CHECKER_KEY)) as CheckerScore | null) ?? checkerScore([]);
 
 function rawOfCase(c: Case): Raw {
   const at = Date.parse(c.at);
   return {
     key: c.ideas[0]!, id: c.id, source: c.source, inputs: c.inputs, idea: c.idea, setup: null, entries: [], refused: c.passedWhy,
-    subject: { id: c.id, idea: c.id, source: "inbox", type: c.source === "conjecture" ? "conjecture" : "owner", status: "", accountId: null, platform: null, coin: c.coin, side: c.inputs.side, orderType: c.entry == null ? "market" : "limit", atMs: at, entry: c.entry, stop: c.stop, tp1: c.target, expiresAtMs: c.source === "conjecture" ? at + c.horizonH * H : null, horizonH: c.horizonH, pTarget: null, againstConsensus: null, forced: false },
+    subject: { id: c.id, idea: c.id, source: "inbox", type: c.source === "conjecture" ? "conjecture" : "owner", status: "", accountId: null, platform: null, coin: c.coin, side: c.inputs.side, orderType: c.entry == null ? "market" : "limit", atMs: at, entry: c.entry, stop: c.stop, tp1: c.target, ...(c.waits ? { after: c.waits } : {}), expiresAtMs: c.until ? Date.parse(c.until) : c.source === "conjecture" ? at + c.horizonH * H : null, horizonH: c.horizonH, pTarget: null, againstConsensus: null, forced: false },
   };
 }
 

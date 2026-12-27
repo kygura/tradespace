@@ -31,6 +31,7 @@ import { clearOf, edgeOf, marketLine, readMarket } from "../market-read.ts";
 import { withLive } from "./conjecture-store.ts";
 import { typeOfInbox, changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
 import { costsOf } from "./grade.ts";
+import { planGate } from "./plan.ts";
 import { qtyDecimals } from "./risk.ts";
 import { manage, proposeOpen, type DeskCtx, type OpenIn } from "./tools.ts";
 import type { DeskAccount } from "./types.ts";
@@ -237,6 +238,9 @@ async function arm(d: ConjectureDeps, s: ManualSetup, c: Conjecture, mark: numbe
   }
   if (u.act === "move") entry = u.entry;
   if (s.side === "long" ? entry > mark : entry < mark) return wait(`price ${mark} is already through the entry ${r2(entry)}`);
+  // Last, so its confirmation is watched meanwhile: the checker's answer, or the owner's when it says drop.
+  const g = planGate(s);
+  if (g) return wait(g.why);
   if (full) return wait(`the most orders for ${Math.round(d.windowMin / 60)}h have gone out`);
 
   // Marked before anything goes out, so a restart never sends it twice.

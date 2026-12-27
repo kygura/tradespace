@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { AGENT_KEY_PATHS } from "../src/agent/api.ts";
 import { ConjectureSchema } from "../src/desk/conjecture.ts";
 import { checkMarkdown } from "../src/desk/frames.ts";
+import { CheckSchema } from "../src/desk/plan-store.ts";
 import { ReadSchema } from "../src/desk/inbox.ts";
 import { parseRevisionInput } from "../src/thesis/contract.ts";
 import { parseAck } from "../src/verdicts/ack.ts";
@@ -67,6 +68,8 @@ describe("the routine's prompt", () => {
     expect(parseAck(filled(example(file("api"), "## Ack and verdicts")) as Record<string, unknown>).ids).toEqual(["id1"]);
     expect(parseRevisionInput(filled(example(file("api"), "## Thesis")), "agent").addClaims[0]!.kind).toBe("invalidation");
     expect(ReadSchema.safeParse({ id: "S1", ...example(file("setups"), "/read` replaces") }).error).toBeUndefined();
+    const check = (t: string, after: string) => { const x = JSON.parse(JSON.stringify(example(t, after)).replaceAll("<one line>", "one line of why").replaceAll(/<ISO time[^>]*>/g, "2026-12-01T00:00:00Z")) as { checks?: object[] }; return CheckSchema.safeParse({ id: "S1", ...(x.checks?.[0] ?? x) }).error; };
+    expect([check(file("api"), "## Checks"), check(file("checker"), "## Answer")]).toEqual([undefined, undefined]);
     expect(ConjectureSchema.safeParse(filled(example(file("setups"), "3. `POST /api/v1/conjectures`"))).error).toBeUndefined();
   });
 

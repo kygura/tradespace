@@ -59,6 +59,8 @@ const IdeaRead = z.strictObject({
   /** ready: it holds now. waiting: `condition` has to happen first. */
   state: z.enum(["ready", "waiting"]),
   condition: line(300),
+  /** When what has to happen is one of this chart's bars closing over or under a level. Code then watches for it. */
+  trigger: z.strictObject({ close: z.enum(["above", "below"]), level: price }).nullable().optional(),
   entry: price,
   stop: price,
   target: price.nullable().optional(),
@@ -86,6 +88,9 @@ export async function writeRead(kv: Kv, tf: unknown, body: unknown, by: string, 
   await kv.set(readKey(chart), doc);
   return doc;
 }
+
+/** One chart's settings as of the last scan. */
+export const settingsOf = async (kv: Kv, tf: Timeframe) => (await latest(kv)).settings[tf]!;
 
 async function latest(kv: Kv): Promise<Latest> {
   const v = (await kv.get(LATEST_KEY)) as Latest | null;

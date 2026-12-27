@@ -29,7 +29,8 @@ import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { wakeConfig } from "../watch/wake.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
-import { chartPacket, readCharts, READ_MAX_CHARS, writeRead } from "../charts/store.ts";
+import { chartPacket, readCharts, READ_MAX_CHARS, settingsOf, writeRead } from "../charts/store.ts";
+import { filePlans } from "../desk/plan-store.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import type { RateClass } from "./limits.ts";
@@ -285,11 +286,16 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "timeframe_write",
     title: "Store one chart's read",
-    description: `Replaces the last read of one chart: \`note\` (one line), \`ideas\` in rank order (none is a normal answer; no minimum or maximum), each {coin, side, setup, state: ready or waiting, condition, entry, stop, target or null, kills, why}, and \`signals\` (one line per signal read). At most ${READ_MAX_CHARS} characters. A dated note: it arms nothing and places no order.`,
+    description: `Replaces the last read of one chart: \`note\` (one line), \`ideas\` in rank order (none is a normal answer; no minimum or maximum), each {coin, side, setup, state: ready or waiting, condition, trigger ({close: above or below, level} when it waits for a bar of this chart to close there, or is ready because one did, else null), entry, stop, target or null, kills, why}, and \`signals\` (one line per signal read). At most ${READ_MAX_CHARS} characters. Each idea is filed on the board as a plan in the setups inbox, logged and never armed; \`plans\` in the answer says which are new, changed or the same as before. The checker reads the new and changed ones (plan_checks). It places no order.`,
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj({ timeframe: str("The chart."), note: str("One line: what this chart shows."), ideas: { type: "array", items: { type: "object" } }, signals: { type: "array", items: { type: "string" } } }, ["timeframe", "note", "ideas"]),
-    run: ({ timeframe, ...body }, c) => writeRead(c.kv, timeframe, body, "agent", (c.now ?? Date.now)()),
+    run: async ({ timeframe, ...body }, c) => {
+      const now = (c.now ?? Date.now)();
+      const read = await writeRead(c.kv, timeframe, body, "agent", now);
+      const plans = await filePlans(c.kv, read, await settingsOf(c.kv, read.tf), { now, by: `${read.tf} reader`, key: c.caller.keyId });
+      return { ...read, plans };
+    },
   },
   {
     name: "desk_source_write",

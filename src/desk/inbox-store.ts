@@ -55,8 +55,13 @@ export async function changeInbox<T>(kv: Kv, now: number, fn: (doc: InboxDoc) =>
   throw new SetupError("the setups inbox kept changing; retry", "conflict");
 }
 
+/** Finished plans of the chart readers kept here. The trade record keeps what came of each; here they only show a plan's
+ * earlier versions, and the whole document is read each time it moves. */
+export const PLANS_KEPT = 60;
 /** Past INBOX_MAX the oldest finished setups go first; live and open ones are kept. Order kept (newest first). */
-export function capInbox(items: ManualSetup[]): ManualSetup[] {
+export function capInbox(all: ManualSetup[]): ManualSetup[] {
+  let over = 0;
+  const items = all.filter((x) => x.plan?.from !== "reader" || !(x.state === "cancelled" || x.state === "expired") || ++over <= PLANS_KEPT);
   if (items.length <= INBOX_MAX) return items;
   const keep = new Set(items.filter((x) => LIVE_STATES.includes(x.state) || x.state === "open" || (x.conjecture?.live && x.conjecture.live.phase !== "done")).map((x) => x.id));
   const done = items.filter((x) => !keep.has(x.id));

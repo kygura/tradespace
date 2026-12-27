@@ -131,7 +131,8 @@ export function assembleLevels(i: LevelsInput): ChartLevelsView {
   const levels: ChartLevel[] = [];
 
   // Setups: his inbox first, then the desk's log.
-  const inbox = i.inbox.filter((s) => s.coin.toUpperCase() === coin && (LIVE_STATES.includes(s.state) || s.state === "open"));
+  // A reader's plan nobody armed is on the board, not on the chart.
+  const inbox = i.inbox.filter((s) => s.coin.toUpperCase() === coin && !(s.plan?.from === "reader" && s.state === "logged") && (LIVE_STATES.includes(s.state) || s.state === "open"));
   const inboxIds = new Set(inbox.map((s) => s.id));
   for (const s of inbox) {
     const x = inboxSetup(s);

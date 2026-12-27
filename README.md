@@ -441,6 +441,8 @@ They act on the store the environment names, so run them on the server for produ
 | `verdicts_list` | `GET /api/v1/verdicts?graded=1&days=&brief=1` | journal:read |
 | `setups_inbox`, `setup_get` | `GET /api/v1/inbox?state=live`, `GET /api/v1/inbox/:id` | journal:read |
 | `setup_submit`, `setup_update` | `POST /api/v1/inbox`, `PATCH /api/v1/inbox/:id` | journal:write |
+| `plan_checks`, `checker_score` | `GET /api/v1/inbox/checks`, `GET /api/v1/inbox/checker` | journal:read |
+| `plan_check` | `POST /api/v1/inbox/:id/check` | journal:write |
 | `setup_annotate`, `setup_read` | `POST /api/v1/inbox/:id/annotate`, `/read` | journal:write |
 | `setup_hold`, `setup_release`, `setup_arm`, `setup_cancel` | `POST /api/v1/inbox/:id/hold` (`release`, `arm`, `cancel`) | journal:write |
 | `conjecture_catalog`, `conjecture_submit`, `conjecture_different`, `conjecture_request` (docs/conjecture.md) | `GET /api/v1/conjectures/:coin`, `POST /api/v1/conjectures`, `POST /api/v1/conjectures/:id/different`, `POST /api/v1/conjectures/:id/request` | journal:read, journal:write |
