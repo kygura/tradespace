@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react'
 import { makeKey } from '../../../lib/agentKey'
 import { KINDS, type Kind } from '../../../lib/agents'
 import { agentKeys, errText } from '../../../lib/api'
+import { useHold } from '../../../lib/build'
 import { copyText } from '../../../lib/said'
 import { Button } from '../Button'
 import { Panel, PanelHeader } from '../Panel'
@@ -21,6 +22,8 @@ export function Connect({ accounts, accountsError, onMade, none }: { accounts: A
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [made, setMade] = useState<{ key: string; name: string } | null>(null)
+  // It isn't shown again, and he may be away pasting it.
+  useHold(!!made)
   const trades = kind === 'trade'
   const address = `${location.origin}/api/mcp`
 

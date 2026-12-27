@@ -1,5 +1,6 @@
 // What is working without the page: orders the server works over time, the ones resting at the exchange, and what waits
 // for his OK. Pausing or stopping only takes orders off, so that acts at once. Everything else asks first.
+import { useHold } from '../../../lib/build'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { proprApi } from '../../../lib/api'
@@ -169,6 +170,7 @@ function Resting({ o, account, orders, refetch }: { o: RestingOrder; account: st
   const proposals = useProposals()
   const navigate = useNavigate()
   const [changing, setChanging] = useState(false)
+  useHold(changing)
   const at = o.price ?? o.trigger
   const [to, setTo] = useState(at == null ? '' : String(at))
   const side: Side = o.position_side === 'short' ? 'short' : 'long'

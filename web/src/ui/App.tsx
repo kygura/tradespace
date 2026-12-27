@@ -4,6 +4,7 @@ import { AppShell, ErrorBlock, ErrorBoundary, OfflineBlock, PageContainer, Skele
 import { ACCOUNTS, AGENTS, GOALS, RESEARCH, SIMULATE, THESES, movedTo } from '../lib/places'
 import { DeskProvider, useDesk } from '../lib/desk'
 import type { DeskState } from '../lib/types'
+import { NewBuild } from './components/NewBuild'
 import { Login } from './pages/Login'
 import { Trade } from './pages/Trade'
 import { Today } from './pages/Today'
@@ -118,6 +119,7 @@ export default function App() {
       <BrowserRouter>
         <DeskProvider>
           <Root />
+          <NewBuild />
         </DeskProvider>
       </BrowserRouter>
     </ErrorBoundary>

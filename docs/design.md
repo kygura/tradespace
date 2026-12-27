@@ -96,6 +96,10 @@ get no louder than the theme allows, and that no component brings its own colour
 
 ## As an app
 
+An open page or the installed app moves to a newly published site by itself (`web/src/lib/build.ts`). It looks every five
+minutes and reloads only on coming back to the front or changing page. It never does over a field being filled in, a
+ticket, a sheet, a write not answered yet or a new agent key. Use `useHold` for anything else a reload would lose.
+
 Chrome on Android installs the site from the account menu ("Install app", shown only while Chrome offers it). It opens on
 Today, without the browser's bar. `web/public/manifest.webmanifest` names it, and its `id` never changes: a new one would be a
 second app. `web/public/sw.js` is written by hand and stores nothing: no page, nothing from `/api` and no press. With no

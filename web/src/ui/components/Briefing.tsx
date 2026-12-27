@@ -11,6 +11,7 @@ import { useMarkets } from '../../lib/live'
 import { ago, fmt, pct, px, signClass, spaced, usdCompact } from '../../lib/num'
 import { leanOf, plainWords, sizeWords, wrongWords } from '../../lib/words'
 import { STANCE_TEXT, openMarks } from '../../lib/thesis'
+import { marketRead } from '../../lib/today'
 import { tradePath } from '../../lib/trade'
 import { Button } from './Button'
 import { DataTable, type Column } from './DataTable'
@@ -25,8 +26,6 @@ import { Spark } from './charts/Spark'
 // Briefing: the read of the market in one sentence, the higher and the lower time frame kept apart, and his coins.
 
 const NAMES = { htf: 'Higher time frame', ltf: 'Lower time frame' } as const
-/** The scan rewrites the read every 4 hours at most (vercel.json, schedules.scan), with an hour to finish. */
-const DUE_MS = 5 * 3_600_000
 /** Coins in the table, and in a window tall enough for more; the chart's list has them all. */
 const COINS = 8
 const COINS_TALL = 16
@@ -38,15 +37,13 @@ export function Briefing() {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const regime = today?.runs[0]?.report?.regime ?? null
-  const asOf = regime?.asOf ?? state?.regime?.asOf
-  const headline = regime?.stance?.text ?? regime?.headline ?? state?.regime?.headline
+  const { headline, at, late } = marketRead(today, state, Date.now())
   const risk = regime?.changeRisk
   const written = (frames.data ?? []).filter((f) => f.doc)
-  const late = !!asOf && Date.now() - Date.parse(asOf) > DUE_MS
   return (
     <Panel>
       <PanelHeader title="Briefing">
-        {asOf && (late ? <Tag tone="amber">Read {ago(asOf)}, due again</Tag> : <span className="text-text-secondary">Read {ago(asOf)}</span>)}
+        {at && (late ? <Tag tone="amber">Read {ago(at)}, due again</Tag> : <span className="text-text-secondary">Read {ago(at)}</span>)}
         {written.length > 0 && (
           <button ref={button} type="button" className="btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
             Full note
