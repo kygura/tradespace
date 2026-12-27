@@ -4,12 +4,15 @@ import { bucketBounds, bucketIndex, clustersOf, estimateMap, liqPx } from "../sr
 import { crowdOf, movesOf, nyOffset, pctChange, priorSessionClose, pushRing, sessionOf, zoneRead } from "../src/watch/measure.ts";
 import { rollEvents, signalPath, writeSignal } from "../src/watch/publish.ts";
 import { tick } from "../src/watch/run.ts";
+import { addLine, LINES_KEY, readLines, removeLine } from "../src/watch/lines.ts";
 import { setupZones, type ZoneSetup } from "../src/watch/zones.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
-import { coinCandidates, dedupe, TRIGGERS } from "../src/watch/triggers.ts";
+import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "../src/watch/triggers.ts";
 import { emptyWatchState, type CoinRaw, type CoinSnapshot, type RadarEvent, type Zone } from "../src/watch/types.ts";
 import { DEFAULT_ROUTINE_URL, isQuiet, queueWake, routineTarget, wake, wakeConfig, wakeText, withDeskPicture } from "../src/watch/wake.ts";
-import { MemoryKv } from "../src/journal/store.ts";
+import { Journal, MemoryKv } from "../src/journal/store.ts";
+import { createApp } from "../src/journal/app.ts";
+import { KeyStore } from "../src/core/auth.ts";
 import { appendItems, deskItem, readQueue, toQueued } from "../src/watch/queue.ts";
 import { marketsOf, sessionCoins } from "../src/watch/assets.ts";
 
@@ -525,6 +528,58 @@ describe("wake", () => {
 });
 
 describe("zones file and publishing", () => {
+  describe("price lines", () => {
+    const assets = [{ symbol: "BTC", hl: "BTC" }, { symbol: "NVDA", hl: "xyz:NVDA" }];
+    const add = { coin: "btc", price: 66_000, when: "close_above", timeframe: "1d", label: "my marker" };
+
+    test("a line fires once per closed bar beyond it, and not for a bar that closed before it was set", () => {
+      const st = emptyWatchState();
+      const end = Date.UTC(2026, 10, 23);
+      const bars = Array.from({ length: 24 }, (_, i) => bar(end - 24 * H + i * H, 65_000, 66_500, 64_800, i === 23 ? 66_300 : 65_500));
+      const closed = lastClosed(bars, end + 5 * M);
+      expect(closed["1d"]!.c).toBe(66_300);
+      const line = (setAt: number) => [{ id: "L1", coin: "BTC", label: "my marker", px: 66_000, when: "close_above" as const, tf: "1d" as const, setAt: new Date(setAt).toISOString(), validUntil: new Date(end + 9 * 24 * H).toISOString() }];
+      expect(dedupe(lineCandidates(line(end - H), "BTC", closed), st, end + 5 * M)).toMatchObject([{ kind: "line_close", severity: "high" }]);
+      expect(dedupe(lineCandidates(line(end - H), "BTC", lastClosed(bars, end + 10 * M)), st, end + 10 * M)).toEqual([]);
+      expect(lineCandidates(line(end + M), "BTC", closed)).toEqual([]);
+      expect(lastClosed(bars, end + 45 * M)["1d"]).toBeNull();
+    });
+
+    test("the store starts with none; one is added, renewed, removed and ends on its date", async () => {
+      const kv = new MemoryKv();
+      expect(await readLines(kv, T0)).toEqual([]);
+      const l = await addLine(kv, add, assets, T0);
+      expect(l).toMatchObject({ coin: "BTC", px: 66_000, tf: "1d", setAt: new Date(T0).toISOString(), validUntil: new Date(T0 + 30 * 24 * H).toISOString() });
+      expect((await addLine(kv, { ...add, expires_in_days: 2 }, assets, T0 + H)).id).toBe(l.id);
+      expect(await readLines(kv, T0 + H)).toHaveLength(1);
+      expect(await readLines(kv, T0 + H + 48 * H)).toEqual([]);
+      const n = await addLine(kv, { ...add, coin: "xyz:NVDA" }, assets, T0 + H);
+      expect(n.coin).toBe("NVDA");
+      expect((await removeLine(kv, l.id, T0 + H))!.id).toBe(l.id);
+      expect(await removeLine(kv, l.id, T0 + H)).toBeNull();
+      expect(((await kv.getVersioned(LINES_KEY)).value as { lines: unknown[] }).lines).toHaveLength(1);
+    });
+
+    test("a coin the watch doesn't follow, a bad price, side, timeframe or end is refused", async () => {
+      for (const bad of [{ coin: "NOPE" }, { price: 0 }, { price: "1" }, { when: "touch" }, { timeframe: "1w" }, { expires_in_days: 0 }]) await expect(addLine(new MemoryKv(), { ...add, ...bad }, assets, T0)).rejects.toThrow(Object.keys(bad)[0]!);
+    });
+
+    test("over the API: add, list, remove; the routine's key can't", async () => {
+      const kv = new MemoryKv();
+      const KEY = "k".repeat(40);
+      const token = (await new KeyStore(kv).create("t", ["journal:read", "journal:write"])).key;
+      const app = createApp({ env: { AGENT_KEY: KEY }, journal: new Journal(kv), agent: { editor: null, now: () => T0 } });
+      const call = (method: string, path: string, json?: unknown, key = token) => app(new Request(`http://x/api/v1/lines${path}`, { method, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, ...(json ? { body: JSON.stringify(json) } : {}) }));
+      const made = await call("POST", "", add);
+      expect(made.status).toBe(201);
+      const { line } = (await made.json()) as { line: { id: string } };
+      expect(((await (await call("GET", "")).json()) as { lines: unknown[] }).lines).toEqual([line]);
+      expect((await call("POST", "", add, KEY)).status).toBe(403);
+      expect((await call("DELETE", `/${line.id}`)).status).toBe(200);
+      expect((await call("DELETE", `/${line.id}`)).status).toBe(404);
+    });
+  });
+
   test("zones are the entries of the setups live in the inbox now: an ended, finished or undated one gives none", () => {
     const at = new Date(T0).toISOString();
     const s = (id: string, over: Partial<ZoneSetup> = {}): ZoneSetup => ({ id, state: "armed", coin: "BTC", side: "short", entries: [103, 101], trigger: null, timeframe: "4h", createdAt: at, expiresAt: new Date(T0 + H).toISOString(), ...over });

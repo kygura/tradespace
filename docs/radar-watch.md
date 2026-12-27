@@ -513,6 +513,7 @@ as a share of the coin's daily ATR. 0.03 is 33 points of APR over or under resti
 | `move_2sigma` | last 15m or 1h bar at `moveZ` (3σ) of its own recent moves (equities by session, above) | high at `moveHighZ` (5σ) **and**, for every coin but BTC and `XYZ100`, the same bar's residual vs its market at `moveResidHighZ` (4σ, same sign); medium needs `moveResidZ` (2.4σ); below it the move is low (the market carried it: one BTC event, not one per coin); without a residual, medium at most. Cuts set from the replay below | 1 h |
 | `crowded_asymmetry` | HL funding at the `crowdFundingPctile` (99th) of its 7 days and `crowdFundingZ` (5σ), at least `crowdMinLean` (0.06) from resting; CEX OI at the `crowdOiPctile` (95th) of its 7 days; the 24h move in the crowd's direction at most `crowdMaxFollowZ` (0.5σ). Side against the crowd. hypertrade read 30 days of both | medium | 24 h |
 | `liq_burst` | OKX liquidations in 1h of `liqOiShare` (0.1%) of the coin's Hyperliquid OI, never under $100K, `liqOneSided` (80%) one side | medium | 2 h |
+| `line_close` | a closed 1h/4h/1d bar beyond a price line that stands | high | once per bar |
 | `level_sweep` | the scan's level sweep on a closed bar. Facts also carry what it cleared (below) | medium | once per bar |
 | `range_break` | a closed 1h bar closes outside the high or low of the 24 closed 1h bars before it (ported from propr-desk's volatility wake; its other half, a bar's range in ATRs, is `move_2sigma`). Side: the break's direction | medium | once per bar |
 | `breadth` | the hourly breadth sweep flagged a market outside `radar/assets.json` (above) | low (never wakes) | each flag once per market per UTC day |
@@ -682,7 +683,12 @@ gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
 **Zones** are not a file. Each tick reads the inbox and takes the span of the entries (or the trigger level) of every
 setup that is `logged`, `armed` or `held` and not past its expiry; `side` is the setup's side. Each carries when its
 levels were set, its timeframe and its expiry. No live setup, no zone. `radar/zones.json`, the committed copy this
-replaced, with its orders and lines, is gone (27 Dec 2026), and nothing fires `line_close` any more.
+replaced, is gone (27 Dec 2026).
+
+**Price lines** are not a file either. They live in the desk store (`watch:lines`, `src/watch/lines.ts`), each with its
+coin, price, side, timeframe, the date it was set and the date it ends (30 days unless given). `line_add` and
+`line_remove` (`POST /api/v1/lines`, `DELETE /api/v1/lines/<id>`) change them, with a key that may write the journal.
+The store starts with none, and only bars that close after a line was set count.
 
 **`radar/config.json`**: any key left out keeps its default; values outside a sane range are dropped and named.
 

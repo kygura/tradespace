@@ -25,6 +25,9 @@ export type Zone = {
   validUntil?: string;
 };
 
+/** A price line he drew (src/watch/lines.ts): a closed bar beyond it alerts. */
+export type Line = { id: string; coin: string; label: string; px: number; when: "close_above" | "close_below"; tf: "1h" | "4h" | "1d"; setAt: string; validUntil: string };
+
 /** Everything one tick fetched for a coin. Nulls are venues that did not answer. */
 export type CoinRaw = {
   coin: string;

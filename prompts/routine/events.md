@@ -9,6 +9,7 @@ These have an `event` and a `snapshot` (price, ATR, funding, OI change, liquidat
 - `breadth` (low): a market outside the watch list. `facts.flags`: mover, volume, oi_cap, listing, rank; numbers in `facts.market`; no snapshot; `xyz:` names are trade.xyz. Skim as a group; one-line passes are fine.
 - `novelty`: a daily bar beyond the market's whole Hyperliquid history. `facts.features`: `ret(7)`, `rv5to60`, `vol_x`, `funding_apr(7)`, `funding_z90`, each with value, min and max; `facts.bar` is the UTC day. Context, not a direction.
 - `range_break`: a closed 1h bar outside the prior 24h range (`facts.rangeHigh`, `facts.rangeLow`, `facts.bar`). Read the sweep, OI and funding to call breakout or trap.
+- `line_close`: a bar closed beyond a price line the owner drew (`facts.line`, with its date). Report it. It is an alert the owner asked for, not a level to trade from.
 - `oi_drop`: `facts.flushed` is the side flushed (null when unknown), `facts.pricePct` the move.
 - `snapshot.fundingOiBuild`: one side pays funding and adds OI while price goes against it (`crowd` short or long; `degraded` when a leg was unread). A fact, not a rule.
 - `snapshot.trap`, or `facts.trap` on `move_2sigma` and `crowded_asymmetry`: the 24h trap score, 0 to 100; higher means more of the move rests on positioning that can unwind. A fact, not a rule.

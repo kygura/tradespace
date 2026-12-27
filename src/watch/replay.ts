@@ -28,6 +28,7 @@ export const NOT_REPLAYED: Array<{ kinds: string; why: string }> = [
   { kinds: "oi_drop, crowded_asymmetry", why: "HL has no OI history" },
   { kinds: "funding_spread, liq_burst", why: "need CEX funding and OKX liquidations, which have no history here" },
   { kinds: "edge, sweep_a/b/c/abc", why: "zones are the setups live in the inbox today, not history" },
+  { kinds: "line_close", why: "the lines standing today are not history" },
   { kinds: "narrative_crowded", why: "needs narratives, long/short and funding agreement as of then" },
 ];
 

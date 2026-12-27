@@ -423,6 +423,9 @@ They act on the store the environment names, so run them on the server for produ
 | `signals_ack` | `POST /api/v1/signals/ack` `{ids:[...], verdicts?:{<id>:{verdict,side,kill,target?,reason}}}` | journal:write |
 | `relay_save` | `POST /api/v1/relay` `{summary}` | journal:write |
 | `macro_read` | `GET /api/v1/macro?fresh=1` | journal:read |
+| `lines_list` | `GET /api/v1/lines` | journal:read |
+| `line_add` | `POST /api/v1/lines` `{coin, price, when: close_above\|close_below, timeframe: 1h\|4h\|1d, label?, expires_in_days?}` | journal:write |
+| `line_remove` | `DELETE /api/v1/lines/:id` | journal:write |
 | `goals_list` | `GET /api/v1/goals` | journal:read |
 | `goal_read` | `GET /api/v1/goals/:id` | journal:read |
 | `goal_create` | `POST /api/v1/goals` `{title, statement?}` | journal:write |

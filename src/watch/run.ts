@@ -4,13 +4,13 @@ import { FACTOR_COIN, measure, pushHourly, pushRing } from "./measure.ts";
 import { forcedOf, pickClusters } from "./forced.ts";
 import { stepSweep } from "./sweep.ts";
 import type { CalEvent } from "../intel/events.ts";
-import { coinCandidates, dedupe, rangeBreakCandidates } from "./triggers.ts";
+import { coinCandidates, dedupe, lastClosed, lineCandidates, rangeBreakCandidates } from "./triggers.ts";
 import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
 import { defaultConfig, type RadarConfig } from "./config.ts";
 import { narrativeCandidates, tagEvent, type Narrative } from "./narratives.ts";
 import { pricedInLookup } from "./priced-in.ts";
 import { fundingLean, ratioZ } from "./units.ts";
-import type { CoinRaw, CoinSnapshot, MeasuredLiq, RadarEvent, WatchState, Zone } from "./types.ts";
+import type { CoinRaw, CoinSnapshot, Line, MeasuredLiq, RadarEvent, WatchState, Zone } from "./types.ts";
 
 export type Tick = { generatedAt: string; coins: Record<string, CoinSnapshot>; events: RadarEvent[]; state: WatchState };
 
@@ -26,6 +26,8 @@ export type TickOptions = {
   factors?: Record<string, string | null>;
   /** Coins whose bar z is read by US session (assets.ts sessionCoins: the equities); none when absent. */
   session?: string[];
+  /** The price lines that stand now (src/watch/lines.ts). */
+  lines?: Line[];
   /** The event calendar: expiries and unlocks on it feed the trapped-side map (src/watch/forced.ts). */
   events?: CalEvent[];
   /** The measured liquidation maps the stops loop last published in this process (src/stops/loop.ts), one per coin.
@@ -77,6 +79,7 @@ export function tick(raws: CoinRaw[], zones: Zone[], prev: WatchState, now: numb
     coins[raw.coin] = snap;
     cands.push(
       ...coinCandidates(snap, done, state, cfg.triggers),
+      ...lineCandidates(opts.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)),
       ...rangeBreakCandidates(raw.coin, raw.bars1h, now),
       ...narrativeCandidates(snap, narratives, now, cfg.narratives),
     );

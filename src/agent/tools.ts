@@ -18,6 +18,8 @@ import { loadEvents } from "../intel/events.ts";
 import { isOutlierKind, windowsNow } from "../intel/windows.ts";
 import { readQueue } from "../watch/queue.ts";
 import { goalService } from "../goals/service.ts";
+import { addLine, LINE_DAYS, LINE_DAYS_MAX, LINE_TFS, LINE_WHEN, readLines, removeLine } from "../watch/lines.ts";
+import { loadAssets } from "../watch/assets.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_STATUSES, OP_NAMES, WRITE_KINDS } from "../goals/contract.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
@@ -401,6 +403,48 @@ const BARE_TOOLS: Tool[] = [
       const now = c.now?.() ?? Date.now();
       const [{ events, note }, signals] = await Promise.all([loadEvents(c.env, c.fetch ?? fetch), readQueue(c.kv).then((q) => q.queue.items.filter((x) => isOutlierKind(x.kind)), () => [])]);
       return { ...windowsNow(now, { events, signals }), calendar: note };
+    },
+  },
+  {
+    name: "lines_list",
+    title: "List price lines",
+    description: "The price lines he drew that still stand: {id, coin, px, when, tf, label, setAt, validUntil}. The watch alerts (a high `line_close`) each time a bar of that timeframe closes beyond one.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: async (_a, c) => ({ lines: await readLines(c.kv, c.now?.() ?? Date.now()) }),
+  },
+  {
+    name: "line_add",
+    title: "Add a price line",
+    description: "Alert him when a coin closes above or below a price he gives. Use only a price he gave, never one of your own. The same line again renews it. An alert, never an order. It needs a coin the watch follows.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        coin: str("The coin, e.g. BTC."),
+        price: num("The price of the line."),
+        when: { type: "string", enum: [...LINE_WHEN], description: "Which side a close must be on to alert." },
+        timeframe: { type: "string", enum: [...LINE_TFS], description: "The bar whose close counts." },
+        label: str("What the line is, in his words, up to 120 characters."),
+        expires_in_days: num(`Days until it ends, at most ${LINE_DAYS_MAX}. Left out: ${LINE_DAYS}.`),
+      },
+      ["coin", "price", "when", "timeframe"],
+    ),
+    run: async (a, c) => ({ line: await addLine(c.kv, a, await loadAssets(c.env, c.fetch ?? fetch), c.now?.() ?? Date.now()) }),
+    statusOf: () => 201,
+  },
+  {
+    name: "line_remove",
+    title: "Remove a price line",
+    description: "Take one of his price lines off, by its id (lines_list).",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ id: str("The line id.") }, ["id"]),
+    run: async (a, c) => {
+      const line = await removeLine(c.kv, String(a.id ?? ""), c.now?.() ?? Date.now());
+      if (!line) throw new NotFound(`no line ${String(a.id ?? "")}`);
+      return { removed: line };
     },
   },
   {
