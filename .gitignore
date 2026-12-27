@@ -6,3 +6,6 @@ out/
 data/
 vercel-static/
 .eval/
+# Pictures of the page stay out of main: every deploy uploads what main holds.
+docs/redesign/
+docs/screenshots/
