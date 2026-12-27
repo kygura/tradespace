@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The Export Controls Modernization Act becomes law, signed or without a signature, by Jan 2 2027",
   "expectedBy": "2027-01-02",
-  "odds": 0.72,
+  "odds": 0.88,
   "assets": [
     {
       "symbol": "NVDA",
@@ -50,6 +50,11 @@
       "at": "2026-12-27T04:15:00Z",
       "odds": 0.72,
       "note": "04:05Z radar wake (NVDA funding_extreme): no report of a signature found in one search; press through Dec 26 says Trump will sign. Polymarket: veto 6.9% ($154K volume), signature by Dec 31 about 61% (thin), down from about 70% on Dec 25, so the date is still the open risk. NVDA 141.1 (HL xyz), little changed. The negative funding behind the wake lasted two hours and is back at +5.5% APR. Odds 0.75 to 0.72."
+    },
+    {
+      "at": "2026-12-27T22:13:00Z",
+      "odds": 0.88,
+      "note": "22:10Z radar wake (NVDA move, range_break, funding_extreme): the first tell fired again, the other way on the signature. Trump said on Truth Social he will not sign the bill but will let it become law without his signature (Axios, 21:49Z; Reuters, 21:54Z; AP and NBC, Dec 27, read through search and headlines). AP puts it into law on Jan 1. A text to Republican lawmakers warns of a Chinese attack on Taiwan (Axios, WSJ headline). Polymarket: veto about 10.6% ($276K volume), up from 6.9%; no signature by Jan 8 88%. NVDA (HL xyz) went from 141.8 to 144.34 from 21:25Z and was 143.1 at 22:11Z, up on news that should weigh on it by this file's own reading, so the law itself looks priced. HL funding peaked near +133% APR and is about +42 to +48%. Open risk: a change of mind before Jan 1. Odds 0.72 to 0.88."
     }
   ]
 }
