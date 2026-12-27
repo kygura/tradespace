@@ -214,6 +214,14 @@ export type ProprProposal = ProprScanProposal | ProprAgentProposal | ProprEngine
 /** An account's mode (src/engine/modes.ts): an account with none stored is dry. */
 export type AccountMode = 'dry' | 'approve' | 'auto'
 
+/** Who does Claude's work on the desk (src/ask/backend.ts), and what the server has set up for it. */
+export type AiChoice = 'auto' | 'routine' | 'api'
+export type AiSettings = { choice: AiChoice; api: boolean; routine: boolean }
+export const aiSettings = {
+  get: () => api<AiSettings>('/api/ai-settings'),
+  set: (choice: AiChoice) => api<AiSettings>('/api/ai-settings', { method: 'PUT', body: { choice } }),
+}
+
 export const proprApi = {
   proposals: () => api<{ modes: Record<string, AccountMode>; items: ProprProposal[] }>('/api/propr/proposals'),
   /** The accounts the desk sizes for (keyless list): id and label. */

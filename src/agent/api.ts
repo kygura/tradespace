@@ -3,6 +3,7 @@
 // Mounted by src/journal/app.ts ahead of the desk's own password session.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { KeyStore, audit, type KeyView } from "../core/auth.ts";
+import type { AiChoice } from "../ask/backend.ts";
 import { claudeEditor, type EditFn } from "../core/editor.ts";
 import { AgentJournal, NotFound, type EditLater } from "../core/journal.ts";
 import { Refused, sessionEndSweep } from "../core/propr.ts";
@@ -37,6 +38,8 @@ export type AgentDeps = {
   asks?: AskService;
   /** Sends a saved entry's raw text to the routine's edit pass, when there is no editor here. */
   editLater?: EditLater | null;
+  /** The owner's setting for who edits (src/ask/backend.ts). */
+  aiChoice?: () => Promise<AiChoice>;
   /** The monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent off the monolith. */
   stale?: () => string | null;
   /** The sector baskets' read (src/watch/sectors-run.ts sectorsRead), where this process runs the watch. */
@@ -242,7 +245,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
   const { env, kv } = deps;
   const keys = new KeyStore(kv);
   const editor = deps.editor === undefined ? claudeEditor(env, kv) : deps.editor;
-  const journal = new AgentJournal(kv, editor, deps.now ?? Date.now, deps.editLater ?? null);
+  const journal = new AgentJournal(kv, editor, deps.now ?? Date.now, deps.editLater ?? null, deps.aiChoice);
 
   async function invoke(tool: Tool, args: Record<string, unknown>, key: KeyView | null, via: "rest" | "mcp" | "cron") {
     const t0 = Date.now();

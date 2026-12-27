@@ -3,7 +3,7 @@ import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { apiError } from "../src/research/claude.ts";
-import { aiBackend, outOfCredit } from "../src/ask/backend.ts";
+import { aiPlan, outOfCredit } from "../src/ask/backend.ts";
 import { askDue } from "../src/ask/schedule.ts";
 import { ASKS_PER_HOUR, ASK_WAIT_MS, NEVER, cleanSources, type AskView } from "../src/ask/service.ts";
 import { claudeEditor } from "../src/core/editor.ts";
@@ -53,17 +53,61 @@ const REVIEW = { findings: [{ title: "Stops held", detail: "Every loss was the p
 
 describe("who answers", () => {
   test("the API with a key, the routine without one", () => {
-    expect(aiBackend(ON)).toBe("routine");
-    expect(aiBackend({ ...ON, ANTHROPIC_API_KEY: "a" })).toBe("api");
-    expect(aiBackend({ ANTHROPIC_API_KEY: "a" })).toBe("api");
-    expect(aiBackend({})).toBe("off");
-    expect(aiBackend({ CLAUDE_ROUTINE_TOKEN: "t" })).toBe("off");
-    expect(aiBackend({ AGENT_KEY: KEY })).toBe("off");
+    expect(aiPlan(ON, "auto").first).toBe("routine");
+    expect(aiPlan({ ...ON, ANTHROPIC_API_KEY: "a" }, "auto").first).toBe("api");
+    expect(aiPlan({ ANTHROPIC_API_KEY: "a" }, "auto").first).toBe("api");
+    expect(aiPlan({}, "auto").first).toBe("off");
+    expect(aiPlan({ CLAUDE_ROUTINE_TOKEN: "t" }, "auto").first).toBe("off");
+    expect(aiPlan({ AGENT_KEY: KEY }, "auto").first).toBe("off");
   });
   test("off: every page is told so and nothing is fired", async () => {
     const s = setup({ env: { CLAUDE_ROUTINE_TOKEN: "" } });
     for (const p of ["/api/branches/chat", "/api/research/review", "/api/screenshot"]) expect((await s.post(p, turn("x"))).status).toBe(503);
     expect(s.fired).toEqual([]);
+  });
+});
+
+describe("the setting", () => {
+  const BOTH = { ANTHROPIC_API_KEY: "a" };
+  const put = (s: ReturnType<typeof setup>, choice: unknown) => s.call("/api/ai-settings", { method: "PUT", body: JSON.stringify({ choice }) });
+  test("API first unless he says otherwise; anything else is refused; the store is only touched by a valid one", async () => {
+    const s = setup({ env: BOTH });
+    expect((await s.call("/api/ai-settings")).body).toEqual({ choice: "auto", api: true, routine: true });
+    for (const bad of ["off", "", null, 1]) expect((await put(s, bad)).status).toBe(400);
+    expect(await s.journal.kv.get("ai:choice")).toBeNull();
+    expect((await put(s, "routine")).body.choice).toBe("routine");
+    expect((await s.call("/api/ai-settings")).body.choice).toBe("routine");
+  });
+  test("routine only: the API isn't called though there is a key, from the next request on", async () => {
+    let calls = 0;
+    const s = setup({ env: BOTH, api: () => (calls++, Promise.reject(new Error("called"))), http: (async () => (calls++, new Response("", { status: 500 }))) as unknown as typeof fetch });
+    await put(s, "routine");
+    expect((await s.post("/api/branches/chat", turn("x"))).status).toBe(202);
+    const made = await s.call("/api/v1/journal", { method: "POST", headers: { authorization: `Bearer ${(await new KeyStore(s.journal.kv).create("w", ["journal:read", "journal:write"])).key}`, "content-type": "application/json" }, body: JSON.stringify({ kind: "lesson", raw: "x y" }) });
+    expect(made.body.entry.edit.state).toBe("running");
+    expect(calls).toBe(0);
+  });
+  test("API only: no credits is an error and the routine is never started; no key is off", async () => {
+    const http = (async () => Response.json({ type: "error", error: { type: "billing_error", message: "pay" } }, { status: 402 })) as unknown as typeof fetch;
+    const s = setup({ env: BOTH, api: () => Promise.reject(BROKE()), http });
+    await put(s, "api");
+    expect((await s.post("/api/branches/chat", turn("x"))).status).toBe(502);
+    const saved = await s.post("/api/plans", { account: "propr", pair: "ETH", side: "long", ladder: [{ price: 1850, size: 1 }], stop: 1810, target: 1940 });
+    expect((await s.post(`/api/plans/${(saved.body.plan ?? saved.body.state.plans[0]).id}/research`, {})).status).toBe(502);
+    const made = await s.call("/api/v1/journal", { method: "POST", headers: { authorization: `Bearer ${(await new KeyStore(s.journal.kv).create("w", ["journal:read", "journal:write"])).key}`, "content-type": "application/json" }, body: JSON.stringify({ kind: "lesson", raw: "x y" }) });
+    expect(made.body.edit_error).toContain("402");
+    expect(s.fired).toEqual([]);
+    const bare = setup();
+    await put(bare, "api");
+    const r = await bare.post("/api/branches/chat", turn("x"));
+    expect(r.status).toBe(503);
+    expect(r.body.error).toContain("only the API");
+    expect((await bare.call("/api/state")).body.vision).toBe(false);
+  });
+  test("an agent key can't change it", async () => {
+    const s = setup({ env: { APP_PASSWORD: "pw" } });
+    expect((await s.call("/api/ai-settings", { method: "PUT", headers: { authorization: `Bearer ${KEY}` }, body: JSON.stringify({ choice: "api" }) })).status).toBe(401);
+    expect(await s.journal.kv.get("ai:choice")).toBeNull();
   });
 });
 

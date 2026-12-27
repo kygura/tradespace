@@ -277,7 +277,9 @@ Every note, review, plan research, regime thesis, goal and Simulate answer, scre
 the Anthropic API when `ANTHROPIC_API_KEY` is set. With no key, or when the API refuses because the account has no credits
 left, the Claude routine does it instead: the server writes the question down and starts the routine once, the routine reads it, answers over `/api/v1/asks/:id` with `AGENT_KEY`, and the page shows running, then the answer, or
 that it failed or was never answered (`src/ask`, docs/routine.md "Questions from the desk"). Any
-other API error stays an error. No setting chooses between the two.
+other API error stays an error. That is the default; Agents, "How Claude
+answers", can also keep it to the routine only or the API only. It is stored on the server (`ai:choice`, `/api/ai-settings`)
+and holds from the next request, with no redeploy.
 
 ### Research
 

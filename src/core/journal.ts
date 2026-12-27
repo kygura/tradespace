@@ -3,7 +3,7 @@
 // cleans the text; `raw` always keeps what was sent. Before a new entry is saved, near-duplicates are looked for, and
 // the caller can append to or merge into the match instead.
 import { randomBytes } from "node:crypto";
-import { outOfCredit } from "../ask/backend.ts";
+import { outOfCredit, type AiChoice } from "../ask/backend.ts";
 import type { Kv } from "../journal/store.ts";
 import type { EditFn, EditRequest, EditResult } from "./editor.ts";
 import { InputError } from "./risk.ts";
@@ -152,6 +152,8 @@ export class AgentJournal {
     readonly editor: EditFn | null = null,
     readonly clock: () => number = Date.now,
     readonly later: EditLater | null = null,
+    /** The owner's setting (src/ask/backend.ts): the API, the routine, or the API first. */
+    readonly choice: () => Promise<AiChoice> = async () => "auto",
   ) {}
 
   async all(): Promise<Entry[]> {
@@ -186,12 +188,15 @@ export class AgentJournal {
 
   async #edit(x: Parameters<EditFn>[0], want: boolean): Promise<{ title: string; body: string; model: string | null; warnings: string[]; error?: string; later?: EditRequest }> {
     if (!want) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [] };
-    if (!this.editor) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], ...(this.later ? { later: x } : { error: "edit pass off, saved the raw text" }) };
+    const choice = await this.choice();
+    const editor = choice === "routine" ? null : this.editor;
+    const later = choice === "api" ? null : this.later;
+    if (!editor) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], ...(later ? { later: x } : { error: "edit pass off, saved the raw text" }) };
     try {
-      const r = await this.editor(x);
+      const r = await editor(x);
       return { title: r.title, body: r.body, model: r.model, warnings: r.warnings };
     } catch (e) {
-      if (this.later && outOfCredit(e)) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], later: x };
+      if (later && outOfCredit(e)) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], later: x };
       return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], error: `${e instanceof Error ? e.message : String(e)}; saved the raw text` };
     }
   }

@@ -546,6 +546,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/inbox': return empty ? { items: [], total: 0 } : inbox()
     case '/api/verdicts': return empty ? { since: ago(30 * D), days: 30, counts: { verdicts: 0, signals: 0 }, verdicts: [] } : verdicts()
     case '/api/calibration': return empty ? calibrationReport([], { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW) : calibration()
+    case '/api/ai-settings': return { choice: 'auto', api: false, routine: true }
     case '/api/propr/proposals': return { modes: { [ONE]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
     case '/api/orders/running': return running(empty)
     case '/api/orders/types': return { types: ['Limit', 'Ladder', 'Market', 'Stop entry', 'TWAP', 'VWAP', 'POV', 'Chase', 'Iceberg', 'Swarm', 'Trailing stop'].map((label, i) => ({ id: label === 'Trailing stop' ? 'trail' : label === 'Stop entry' ? 'stop' : label.toLowerCase(), label, available: i < 3 || !old, ...(i < 2 && !old ? { post_only: true } : {}), ...(i > 2 && old ? { why: 'Not switched on yet' } : {}) })) }

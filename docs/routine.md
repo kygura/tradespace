@@ -64,7 +64,8 @@ reach the routine as low `idea_below_bar` items (and the Today page), and the wa
 
 Notes, reviews, plan research, the regime thesis, goal and Simulate chat, screenshots and journal edits go to the Anthropic
 API when `ANTHROPIC_API_KEY` is set. With no key, or when the API refuses because the account has no credits left, they come
-here, one path for all of it (`src/ask`). No setting chooses; every other API error stays an error (`src/ask/backend.ts`).
+here, one path for all of it (`src/ask`). Every other API error stays an error (`src/ask/backend.ts`). The setting on Agents, "How Claude answers"
+(`ai:choice` in the store), can keep it to the routine only or the API only; the CLIs use the API whatever it says.
 
 1. A button, or the schedule, makes a question. The server gathers what it is about, keeps it under `ask:<id>` and fires the
    routine once with `ask <id> <kind>`. The text holds nothing private.

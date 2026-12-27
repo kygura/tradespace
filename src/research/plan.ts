@@ -7,7 +7,7 @@
 // be tried once more (two attempts in all). A "running" one older than 6 minutes counts as failed (the request died).
 // Same machinery as the note (src/research/note.ts): streamed call, web search, structured output with the two-call
 // fallback, and only URLs that came back from the search kept as sources.
-import { apiKey, canAsk, outOfCredit } from "../ask/backend.ts";
+import { apiKey, outOfCredit } from "../ask/backend.ts";
 import { regimeFit } from "../journal/regime.ts";
 import { thesisStale, type Thesis } from "../journal/thesis.ts";
 import { userTheses } from "../thesis/legacy.ts";
@@ -270,7 +270,7 @@ export function finishPlan(id: string, started: string | null, journal: Research
 
 /** Claim the plan (status running), research it, write the result (done) or the reason (failed). The Claude call runs
  * outside the journal's change chain, so the desk keeps working while it runs. */
-export async function researchPlan(id: string, deps: ResearchDeps, now = Date.now()): Promise<PlanResearchOutcome> {
+export async function researchPlan(id: string, deps: ResearchDeps & { /** The routine may take over. */ fallback?: boolean }, now = Date.now()): Promise<PlanResearchOutcome> {
   const claim = await claimPlan(id, deps.journal, now);
   if (claim.kind !== "claimed") return claim;
   const claimed = claim.plan;
@@ -285,7 +285,7 @@ export async function researchPlan(id: string, deps: ResearchDeps, now = Date.no
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     // Nothing was tried when the account can't pay: the routine takes this attempt over (src/journal/app.ts).
-    const handOver = outOfCredit(e) && canAsk(deps.env);
+    const handOver = !!deps.fallback && outOfCredit(e);
     const plan = await finish({ error, uncounted: handOver }).catch(() => null);
     return { kind: "failed", plan, error, handOver };
   }
