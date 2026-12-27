@@ -21,7 +21,8 @@ import type { Hands } from '../charts/PlanLines'
 import type { AcctId, DeskState, GateResponse, PlanChecks, PlanMath, Side } from '../../../lib/types'
 import { crossing } from '../../../lib/slippage'
 import { ordersApi, placedText } from '../../../lib/orders'
-import { useVisiblePoll } from '../../../lib/hooks'
+import { useHold } from '../../../lib/build'
+import { useMedia, useVisiblePoll } from '../../../lib/hooks'
 import { useProposals } from '../../../lib/proposals'
 import { TYPE_INFO, orderBody, postOnlyFills, sendAccounts, startAlgo, whyNotSend } from '../../../lib/send'
 import { Advanced, AlsoOn, RightAway, type Other } from './TicketParts'
@@ -253,6 +254,9 @@ export function PlanForm({
   const [over, setOver] = useState(false)
   // The plan just saved, whose research lands under the numbers (docs/research-spec.md, research per plan).
   const [saved, setSaved] = useState<{ id: string; pair: string; side: Side } | null>(null)
+  // Nothing reloads the page over a ticket with something in it, one that is up on a phone, or a plan just saved.
+  const beside = useMedia('(min-width: 1024px)')
+  useHold(!isBlank(f) || !!line || !!shot || !!saved || busy || (open && !beside))
   const seq = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [lineLost, setLineLost] = useState(false)

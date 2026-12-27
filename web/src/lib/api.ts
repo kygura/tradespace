@@ -10,6 +10,7 @@ import type { CasesView, CaseView } from '../../../src/desk/cases.ts'
 import type { ChartLevelsView } from '../../../src/desk/chart-levels.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
 import { plainReasons } from '../../../src/engine/words.ts'
+import { holdFor } from './build'
 import { serverText } from './errors'
 import { withFingerprint } from './fingerprint'
 import { OLD_STATUS, setupRows, type SetupRow, type SetupState } from './setups'
@@ -34,11 +35,17 @@ export function setSignedOutHandler(fn: (() => void) | null) {
   onSignedOut = fn
 }
 
-export async function api<T>(path: string, opts: { method?: string; body?: unknown; form?: FormData } = {}): Promise<T> {
+type Opts = { method?: string; body?: unknown; form?: FormData }
+const methodOf = (o: Opts) => o.method ?? (o.body !== undefined || o.form ? 'POST' : 'GET')
+
+/** Anything but a plain read keeps the page from moving to a new build until it is answered (lib/build.ts). */
+export const api = <T>(path: string, opts: Opts = {}): Promise<T> => (methodOf(opts) === 'GET' ? send<T>(path, opts) : holdFor(() => send<T>(path, opts)))
+
+async function send<T>(path: string, opts: Opts): Promise<T> {
   let r: Response
   try {
     r = await fetch(path, {
-      method: opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET'),
+      method: methodOf(opts),
       credentials: 'same-origin',
       headers: opts.form ? undefined : { 'content-type': 'application/json' },
       body: opts.form ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
@@ -70,9 +77,8 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
 
 /** Posts that only work something out and save nothing. */
 const READ_POSTS = ['/api/plans/check', '/api/branches/']
-function isWrite(path: string, opts: { method?: string; body?: unknown; form?: FormData }): boolean {
-  const method = opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET')
-  return method !== 'GET' && !READ_POSTS.some((p) => path.startsWith(p))
+function isWrite(path: string, opts: Opts): boolean {
+  return methodOf(opts) !== 'GET' && !READ_POSTS.some((p) => path.startsWith(p))
 }
 
 export { errText } from './errors'

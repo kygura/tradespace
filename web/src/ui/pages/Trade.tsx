@@ -19,6 +19,7 @@ import { CoinPicker } from '../components/trade/Markets'
 import { oldRead } from '../../lib/accountLine'
 import { type ChartLevelsView } from '../../lib/api'
 import { contextLines, entryLines, pickSetup, setupLines, type PriceLevel } from '../../lib/chart-levels'
+import { useHold } from '../../lib/build'
 import { noteCoin, useCoins } from '../../lib/coins'
 import { INTERVALS } from '../../lib/hl'
 import { useDesk } from '../../lib/desk'
@@ -180,6 +181,7 @@ export function Trade() {
     [held?.id, row?.entry, at.stop, at.target],
   )
   const changed = !!held && !!mine?.dropped && (at.stop !== held.stop || at.target !== held.target)
+  useHold(changed)
   // While he types a new trade, the one that is on stays on the chart in grey.
   const under = useMemo<PriceLevel[]>(() => {
     const on = typed.length ? state?.rows.find((r) => r.status === 'open' && isHere(r.pair)) : null

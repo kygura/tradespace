@@ -1,6 +1,6 @@
 // The desk's client state: the session, /api/state (polled once a minute while the tab is visible, never while
-// hidden; every 15 s while a plan's research runs, for at most 25 minutes) and /api/today (read when Today opens, at
-// most every 5 minutes, or on Refresh). Every write returns the new state, which replaces this one; nothing is
+// hidden; every 15 s while a plan's research runs, for at most 25 minutes) and /api/today (from when a page
+// first asks for it, read again with the state once it is 5 minutes old, or on Read again). Every write returns the new state, which replaces this one; nothing is
 // re-fetched after a write, except after plan research, which may answer without one.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, errText, plans as plansApi, setSignedOutHandler } from './api'
@@ -8,6 +8,7 @@ import { anyResearchRunning, planResearchError, RESEARCH_POLL_MS, shouldPollRese
 import { openAccounts } from './accountLine'
 import { SLOW_MS } from './connection'
 import { oneOf, useSaved } from './saved'
+import { ScanReads } from './today'
 import type { AcctId, DeskState, Side, TodayFeed } from './types'
 
 export type Session = 'checking' | 'in' | 'out' | 'unreachable'
@@ -75,7 +76,6 @@ export function useDesk(): Desk {
 const STATE_POLL_MS = 60_000
 /** After a failed read of the state, how long until the next tries; after those the minute poll carries on alone. */
 export const STATE_RETRY_MS = [2_000, 5_000, 15_000] as const
-const TODAY_MAX_AGE_MS = 5 * 60_000
 
 export function DeskProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>('checking')
@@ -97,10 +97,10 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [researchMessage, setResearchMessage] = useState<Record<string, string>>({})
   const [pollEpoch, setPollEpoch] = useState(0)
   const pollSince = useRef<number | null>(null)
-  const todayAt = useRef(0)
+  const [scan] = useState(() => new ScanReads())
+  const settingsSaved = useRef(0)
   const retries = useRef(0)
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const todayBusy = useRef(false)
 
   const checkSession = useCallback(() => {
     setSession('checking')
@@ -172,12 +172,37 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
 
-  // Once a minute while the page is in front; at once when it comes back.
+  const readToday = useCallback(() => {
+    const saves = settingsSaved.current
+    setTodayLoading(true)
+    api<TodayFeed>('/api/today')
+      .then(
+        (t) => {
+          scan.done(true)
+          // Settings saved while this was on its way are newer than the ones in it.
+          setToday((was) => (was && saves !== settingsSaved.current ? { ...t, settings: was.settings } : t))
+          setTodayError(null)
+        },
+        (e: unknown) => {
+          scan.done(false)
+          setTodayError(errText(e))
+        },
+      )
+      .finally(() => setTodayLoading(false))
+  }, [scan])
+  const loadToday = useCallback((force = false) => void (scan.ask(Date.now(), force) && readToday()), [scan, readToday])
+
+  // Once a minute while the page is in front; at once when it comes back. The scan with it, once a page has asked for it
+  // and what it holds is over its age.
   useEffect(() => {
     if (session !== 'in') return
     void refresh()
-    const timer = setInterval(() => document.visibilityState === 'visible' && void refresh(), STATE_POLL_MS)
-    const onVis = () => document.visibilityState === 'visible' && void refresh()
+    const onVis = () => {
+      if (document.visibilityState !== 'visible') return
+      void refresh()
+      if (scan.again(Date.now())) readToday()
+    }
+    const timer = setInterval(onVis, STATE_POLL_MS)
     document.addEventListener('visibilitychange', onVis)
     return () => {
       retries.current = 0
@@ -185,7 +210,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [session, refresh, stopRetry])
+  }, [session, refresh, stopRetry, scan, readToday])
 
   // Plan research: while a plan's research runs (here or in another tab), read the state every 15 s so the result
   // lands, and stop after 25 minutes or when none is running. No polling otherwise.
@@ -235,29 +260,6 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     [refresh, setState],
   )
 
-  const loadToday = useCallback((force = false) => {
-    if (todayBusy.current || (!force && Date.now() - todayAt.current < TODAY_MAX_AGE_MS)) return
-    todayBusy.current = true
-    todayAt.current = Date.now()
-    setTodayLoading(true)
-    api<TodayFeed>('/api/today')
-      .then(
-        (t) => {
-          setToday(t)
-          setTodayError(null)
-        },
-        (e: unknown) => {
-          // A failed read doesn't count: opening Today again asks again.
-          todayAt.current = 0
-          setTodayError(errText(e))
-        },
-      )
-      .finally(() => {
-        todayBusy.current = false
-        setTodayLoading(false)
-      })
-  }, [])
-
   // The one last chosen may have closed since.
   const account = state && !openAccounts(state).includes(picked) ? openAccounts(state)[0]! : picked
 
@@ -278,7 +280,10 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       todayError,
       todayLoading,
       loadToday,
-      setTodaySettings: (settings) => setToday((t) => ({ runs: t?.runs ?? [], source: t?.source ?? 'none', settings })),
+      setTodaySettings: (settings) => {
+        settingsSaved.current++
+        setToday((t) => ({ runs: t?.runs ?? [], source: t?.source ?? 'none', settings }))
+      },
       account,
       setAccount,
       handoff,
@@ -288,7 +293,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
         await api('/api/logout', { method: 'POST' }).catch(() => {})
         setStateRaw(null)
         setToday(null)
-        todayAt.current = 0
+        scan.signedOut()
         // With no password set the server lets everyone in, so there is nothing to sign out of.
         checkSession()
       },
