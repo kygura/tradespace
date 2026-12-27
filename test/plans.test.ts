@@ -8,6 +8,7 @@ import { armSetup, cancelSetup, changeSetup, INBOX_KEY, newSetup, readInbox, sub
 import { checkerScore, closesOf, planGate, planKey, samePlan, SCORE_AFTER } from "../src/desk/plan.ts";
 import { checkPacket, filePlans, pastFires, writeCheck } from "../src/desk/plan-store.ts";
 import { ROUTINE_KEY_ID } from "../src/agent/env-key.ts";
+import { subjectOfInbox } from "../src/desk/grade.ts";
 import { DEFAULT_GUARDS, type DeskCtx } from "../src/desk/tools.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { FORCED_KEY } from "../src/watch/forced-store.ts";
@@ -229,6 +230,19 @@ describe("the packet", () => {
     expect(p).toMatchObject({ what: "a 4h close above 100", times: 2, made_money: 1, lost: 1 });
     expect(p.latest.map((x) => x.result)).toEqual(["hit its target", "hit its stop"]);
     expect(closesOf("4h", history(), NOW).every((x) => new Date(x.at).getUTCHours() % 4 === 0)).toBe(true);
+  });
+
+  test("a ready plan keeps the trigger that came: no wait, the same plan as before the close, and its own close is not its past", async () => {
+    const kv = new MemoryKv();
+    await file(kv, [idea()], "4h", start + 124 * H);
+    const before = (await items(kv))[0]!;
+    expect((await file(kv, [idea({ state: "ready" })], "4h", start + 124 * H)).map((x) => x.is)).toEqual(["same"]);
+    const other = new MemoryKv();
+    await file(other, [idea({ state: "ready" })], "4h", start + 124 * H);
+    const s = (await items(other))[0]!;
+    expect([s.plan!.waits!.closedAt, planKey(s)]).toEqual([s.createdAt, planKey(before)]);
+    expect(subjectOfInbox(s).after).toBeUndefined();
+    expect(pastFires(s, history(), NOW)).toMatchObject({ what: "a 4h close above 100", times: 1, made_money: 1, lost: 0 });
   });
 
   test("holds only plans with no answer, and an old reading is unknown, not given", async () => {

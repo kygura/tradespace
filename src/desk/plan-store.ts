@@ -20,7 +20,7 @@ import type { Bar } from "../types.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { gradeSetup, HORIZON_BARS_DEFAULT, subjectOfInbox } from "./grade.ts";
 import { blankSetup, changeInbox, LIVE_STATES, planOver, readInbox, SetupError, withEvent, type ManualSetup } from "./inbox.ts";
-import { beyond, CALLS, closesOf, FRESH_MIN, levelsOf, planKey, samePlan } from "./plan.ts";
+import { beyond, CALLS, cameFirst, closesOf, FRESH_MIN, levelsOf, planKey, samePlan } from "./plan.ts";
 
 const H = 3_600_000;
 const iso = (t: number) => new Date(t).toISOString();
@@ -40,7 +40,7 @@ function planOf(i: ReadIdea, tf: Timeframe, exit: "target" | "owner", o: { now: 
     expiresAt: iso(o.now + lifeH * H), rationale: i.why, invalidation: i.kills, tags: [i.setup.toLowerCase()], submitKey: o.key,
     // Sized when it is armed: nobody trades a plan that is only on the board.
     needsPreview: false,
-    plan: { from: "reader", exit, condition: i.condition, waits: i.state === "waiting" && i.trigger ? { op: i.trigger.close, level: i.trigger.level, tf, closedAt: null } : null },
+    plan: { from: "reader", exit, condition: i.condition, waits: i.trigger ? { op: i.trigger.close, level: i.trigger.level, tf, closedAt: i.state === "ready" ? at : null } : null },
     checkDue: { at, why: "new" },
   };
 }
@@ -120,6 +120,11 @@ export function pastFires(s: ManualSetup, bars: readonly Bar[], now: number): Pa
     if (b.t + H <= now && (long ? was > entry && b.l <= entry : was < entry && b.h >= entry)) at.push(b.t);
   }
   const lifeMs = s.expiresAt ? Date.parse(s.expiresAt) - Date.parse(s.createdAt) : LIFE_H.min * H;
+  // One written after its close came: that close is this plan, not its past.
+  if (cameFirst(s)) {
+    while (at.length && at.at(-1)! > Date.parse(s.createdAt)) at.pop();
+    at.pop();
+  }
   const latest: PastFires["latest"] = [], rs: number[] = [];
   let busy = 0, notFilled = 0, open = 0, made = 0;
   for (const t of at) {
@@ -176,7 +181,7 @@ export async function checkPacket(d: PacketDeps) {
     const old = (s.replaces ?? []).map((id) => byId.get(id)).find((x) => x?.check);
     return {
       id: s.id, key: planKey(s), due: { at: s.checkDue!.at, why: s.checkDue!.why }, from: s.plan?.from ?? null, coin: s.coin, side: s.side, chart: tf, setup: s.tags.join(", "),
-      entries: s.entries, stop: s.stop, targets: s.targets, exit: s.plan?.exit ?? "target", waits_for: s.plan?.waits ? { close: s.plan.waits.op, level: s.plan.waits.level, closed_at: s.plan.waits.closedAt } : null, timing: s.timing ?? null,
+      entries: s.entries, stop: s.stop, targets: s.targets, exit: s.plan?.exit ?? "target", waits_for: s.plan?.waits ? { close: s.plan.waits.op, level: s.plan.waits.level, closed_at: cameFirst(s) ? "before it was written" : s.plan.waits.closedAt } : null, timing: s.timing ?? null,
       condition: s.plan?.condition ?? null, why: s.rationale, kills: s.invalidation, written_at: s.createdAt, expires_at: s.expiresAt,
       price: px == null ? null : { px, at: iso(now) },
       stop_pct: entry ? round((Math.abs(entry - s.stop) / entry) * 100, 2) : null, stop_atr: entry && a ? round(Math.abs(entry - s.stop) / a, 2) : null, reward_to_risk: entry && s.targets[0] != null ? round(Math.abs(s.targets[0] - entry) / Math.abs(entry - s.stop), 2) : null,

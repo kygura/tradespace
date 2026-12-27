@@ -35,7 +35,7 @@ import { barTouch, pxAt } from "../verdicts/grade.ts";
 import { hlHourly, type Candles } from "../verdicts/read.ts";
 import { readInbox, typeOfInbox, type ManualSetup, type SetupState } from "./inbox.ts";
 import { SETUPS_KEY, SETUPS_MAX, type SetupEntry, type SetupSource, type SetupStatus } from "./setups.ts";
-import { firstClose, type Waits } from "./plan.ts";
+import { cameFirst, firstClose, type Waits } from "./plan.ts";
 import type { Side } from "./types.ts";
 
 const H = 3_600_000;
@@ -193,7 +193,7 @@ export function subjectOfInbox(s: ManualSetup): GradeSubject {
     stop: s.stop,
     tp1: num(s.targets[0]),
     expiresAtMs: s.plan?.over && s.expiresAt ? Math.min(Date.parse(s.expiresAt), Date.parse(s.plan.over.at)) : s.expiresAt ? Date.parse(s.expiresAt) : null,
-    ...(s.plan?.waits ? { after: s.plan.waits } : {}),
+    ...(s.plan?.waits && !cameFirst(s) ? { after: s.plan.waits } : {}),
     pTarget: s.read?.pTarget ?? null,
     againstConsensus: s.read?.againstConsensus ?? null,
     forced: s.timing?.forced === true,

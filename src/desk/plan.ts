@@ -27,7 +27,8 @@ export const FRESH_MIN = 30;
 /** Finished plans before the checker's calls are compared with what happened. */
 export const SCORE_AFTER = 20;
 
-/** The trigger a plan waits for: a bar of `tf` closing over or under a level. `closedAt`: when one first did, set by code. */
+/** The trigger a plan waits for: a bar of `tf` closing over or under a level. `closedAt`: when one first did, set by code; the plan's own time
+ * when it was written after the close. */
 export interface Waits { op: "above" | "below"; level: number; tf: Timeframe; closedAt: string | null }
 export interface PlanInfo {
   /** reader: a chart's read; run: the main run's own; conjecture: the model's own trade. */
@@ -64,6 +65,9 @@ export interface PlanCheck {
   /** The owner armed it anyway. */
   owner?: { at: string } | null;
 }
+
+/** The close it names had come before it was written: its limit may rest from the start. */
+export const cameFirst = (s: Pick<ManualSetup, "createdAt"> & { plan?: PlanInfo | null }): boolean => !!s.plan?.waits?.closedAt && s.plan.waits.closedAt <= s.createdAt;
 
 export type Levels = Pick<ManualSetup, "coin" | "side" | "entries" | "stop" | "targets" | "timeframe" | "trigger"> & { plan?: PlanInfo | null };
 export const levelsOf = (s: Levels): Levels => ({ coin: s.coin, side: s.side, entries: s.entries, stop: s.stop, targets: s.targets, timeframe: s.timeframe ?? null, trigger: s.trigger ?? null, plan: s.plan ?? null });
