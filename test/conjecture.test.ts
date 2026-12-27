@@ -7,8 +7,10 @@ import { buildCatalog, ConjectureSchema, findLevel, judge, restingUpkeep, traile
 import { checkQuote, quoteHosts } from "../src/desk/conjecture-quote.ts";
 import { CASES_KEY, inputsOfSetup, readCases, runCases, type Case } from "../src/desk/cases.ts";
 import { inputsOf, requestOn, sayDifferent, submitConjecture } from "../src/desk/conjecture-store.ts";
+import { planKey } from "../src/desk/plan.ts";
+import { writeCheck } from "../src/desk/plan-store.ts";
 import { paperR, runConjectures, positionOps, type ConjectureDeps } from "../src/desk/conjecture-run.ts";
-import { changeSetup, readInbox, submitSetup, newSetup, updateSetup, cancelSetup, readSetupWrite, setMode } from "../src/desk/inbox.ts";
+import { armSetup, changeSetup, readInbox, submitSetup, newSetup, updateSetup, cancelSetup, readSetupWrite, setMode } from "../src/desk/inbox.ts";
 import { runInbox, inboxCfg } from "../src/desk/inbox-run.ts";
 import { rulesDecider, rulesCfg } from "../src/desk/decider.ts";
 import { timingPass, type TimingView } from "../src/desk/timing.ts";
@@ -306,7 +308,14 @@ async function desk(o: { live?: boolean } = {}) {
     const at = iso(NOW);
     return { doc: { ...dd, theses: [{ thesis: { id: "th_btc", subject: { kind: "asset", key: "BTC" }, status: "open", stance: "long", headRev: 1, createdAt: at, updatedAt: at }, revisions: [], claims: [], evidence: [] } as never] }, value: null } as never;
   });
-  const submit = (x: object = LONG) => submitConjecture(kv, x, { now, by: "routine", catalog: async () => cat({ now, mark, crowd, chain: doc, net }), quote: async () => ({ ok: false, why: "" }) });
+  // Each accepted one gets the checker's keep, as a run brings it; test/plans.test.ts holds what happens without it.
+  const submit = async (x: object = LONG, call: "keep" | "drop" | null = "keep") => {
+    const r = await send(x);
+    if (!r.accepted || !call) return r;
+    const answer = { id: r.setup.id, key: planKey(r.setup), call, objection: "the same low broke in June", why: "it has not been tested since", past: "fired once", data_at: iso(now) };
+    return { ...r, setup: await changeSetup(kv, r.setup.id, now, (s) => writeCheck(s, answer, { now, by: "routine" })) };
+  };
+  const send = (x: object) => submitConjecture(kv, x, { now, by: "routine", catalog: async () => cat({ now, mark, crowd, chain: doc, net }), quote: async () => ({ ok: false, why: "" }) });
   const timing = (id: string, state: TimingView["state"], status: "supported" | "contradicted" | "unknown" = "contradicted", over: Partial<TimingView> = {}) =>
     changeSetup(kv, id, now, (s) => ({ ...s, needsPreview: false, timingState: { state, at: iso(now), since: iso(now), reason: `is ${state}`, thesis: { id: "th_btc", status: "open", stance: "long", invalidationTriggered: false }, checks: (s.timing?.checks ?? []).map((check) => ({ check, status, value: 1, away: null })), forced: null, ...over } }));
   const get = async (id: string) => (await readInbox(kv)).items.find((s) => s.id === id)!;
@@ -326,6 +335,23 @@ async function rested(o: { live?: boolean } = {}): Promise<{ k: Desk; id: string
   await k.run();
   return { k, id: r.setup.id };
 }
+
+describe("the checker's answer", () => {
+  test("none, or a drop, places nothing and still notes the confirmation; the owner's yes lets it go on", async () => {
+    for (const call of [null, "drop"] as const) {
+      const k = await desk();
+      const r = await k.submit(LONG, call);
+      if (!r.accepted) throw new Error(r.refusals.join());
+      await k.timing(r.setup.id, "armed");
+      await k.run();
+      expect([(await k.get(r.setup.id)).conjecture!.live ?? null, k.intents.length]).toEqual([null, 0]);
+      if (!call) continue;
+      await changeSetup(k.kv, r.setup.id, NOW, (s) => armSetup(s, { now: NOW, by: "you", key: "owner" }));
+      await k.run();
+      expect((await k.get(r.setup.id)).conjecture!.live).toBeTruthy();
+    }
+  });
+});
 
 describe("submitting", () => {
   let k: Desk;

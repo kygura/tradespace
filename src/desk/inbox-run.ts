@@ -29,9 +29,12 @@ import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type
 import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
 import {
   typeOfInbox,
-  changeInbox, deadBy, freshRead, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, readUnlocks, rrOf, triggerMet, triggerOf,
+  changeInbox, deadBy, freshRead, planOver, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, readUnlocks, rrOf, triggerMet, triggerOf,
   type AccountMode, type AccountView, type ManualSetup,
 } from "./inbox.ts";
+import { barOpen } from "../charts/settings.ts";
+import type { Bar } from "../types.ts";
+import { firstClose, planGate, FRESH_MIN } from "./plan.ts";
 import { room } from "./risk.ts";
 import { isOrphan, loggedFor, ROUTING, whileRouting } from "./routing.ts";
 import { readModes } from "../engine/modes.ts";
@@ -96,6 +99,8 @@ export interface InboxDeps {
   /** The high and low a coin traded from `from` to now (hlRange below); null when unreachable. Absent: only the live
    * mid is checked against a setup's stop and invalidation level. */
   range?: (coin: string, from: number, now: number) => Promise<{ hi: number; lo: number } | null>;
+  /** A coin's 1h bars since `from`, for a plan that waits for a close. Absent or failing: it keeps waiting. */
+  bars?: (coin: string, from: number, now: number) => Promise<Bar[]>;
   /** `--once`: read and decide nothing, write nothing. */
   inspect?: boolean;
   /** Dry desk: each preview also goes to the setups log (status dry), so a setup posted to the inbox shows with the
@@ -246,6 +251,9 @@ async function commit(d: InboxDeps, id: string, seen: string, fn: (s: ManualSetu
 
 const ev = (s: ManualSetup, at: string, what: string): ManualSetup => ({ ...s, updatedAt: at, events: [...s.events, { at, by: "desk", what: what.slice(0, 300) }].slice(-60) });
 
+/** How long the run that wrote a plan has to bring the checker's answer: past it, its data would be unknown anyway. */
+export const CHECK_LATE_MIN = FRESH_MIN;
+
 const lastStateWrite = new WeakMap<Kv, number>();
 /** The last review wake, as this process last read or wrote it in desk:inbox:state. Only the desk loop writes that key,
  * so it is read once per process (per store) and then kept here: no GET on every pass. */
@@ -253,6 +261,23 @@ const reviewWakeSeen = new WeakMap<Kv, string | null>();
 
 /** The "waiting for trigger" line once per setup and reason, not every poll. */
 const waitingSaid = new Map<string, string>();
+
+/** The bar a plan's trigger was last looked for on, so its candles are read once a bar. */
+const lookedAt = new Map<string, number>();
+/** The first close beyond a plan's trigger since it was written, when a bar has closed since the last look. */
+async function triggerClosed(d: InboxDeps, s: ManualSetup, now: number): Promise<string | null> {
+  const w = s.plan?.waits;
+  if (!w || w.closedAt || !d.bars) return null;
+  const from = levelsSince(s), bar = barOpen(w.tf, now);
+  if (bar <= from || lookedAt.get(`${s.id}:${w.level}`) === bar) return null;
+  const bars = await d.bars(s.coin, from, now).catch(() => null);
+  // The last bar must be there: a feed a bar behind is looked at again on the next pass.
+  if (!bars?.length || bars.at(-1)!.t + 3_600_000 < bar) return null;
+  if (lookedAt.size > 500) lookedAt.clear();
+  lookedAt.set(`${s.id}:${w.level}`, bar);
+  const at = firstClose(w, bars, from, now);
+  return at == null ? null : iso(at);
+}
 
 /** One pass. Returns journal lines. Never throws for one setup's failure. */
 export async function runInbox(d: InboxDeps, mids: Record<string, number>): Promise<string[]> {
@@ -285,7 +310,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       const dead = await deadNow(d, s, mids[s.coin], now);
       if (dead) {
         const what = `retired: ${dead.why} ${dead.level} traded (${s.side === "long" ? "low" : "high"} ${dead.price}) before entry`;
-        if (!d.inspect && (await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "cancelled", retired: { at, ...dead } }, at, what)))) out.push(`setup ${s.id} ${what}`);
+        if (!d.inspect && (await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "cancelled", retired: { at, ...dead }, ...planOver(x, at, what) }, at, what)))) out.push(`setup ${s.id} ${what}`);
         else if (d.inspect) out.push(`setup ${s.id} would be ${what} (inspect)`);
         continue;
       }
@@ -299,12 +324,26 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         out.push(`setup ${s.id} previewed: ${lines.join(" || ").slice(0, 300)}`);
         continue; // the next poll acts on the version just written
       }
+      const closed = d.inspect ? null : await triggerClosed(d, s, now);
+      if (closed) {
+        const w = s.plan!.waits!;
+        if (await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, plan: { ...x.plan!, waits: { ...w, closedAt: closed } }, levelsAt: closed }, at, `its trigger came: a ${w.tf} close ${w.op} ${w.level} at ${closed.slice(0, 16)}Z`))) out.push(`plan ${s.id}: a ${w.tf} bar closed ${w.op} ${w.level}`);
+        continue;
+      }
       if (s.state !== "armed") continue;
       // A conjecture has its own pass (conjecture-run.ts): no price trigger and no decider.
       if (s.conjecture) continue;
       // The timing layer (src/desk/timing.ts): stale never goes on; armed waits for its trigger and never reaches the
       // decider, though the price may already be there.
       if (s.timingState?.state === "stale") continue;
+      // A plan of the model's waits for the checker's answer, for the owner when it says drop, and for its own close.
+      const w = s.plan?.waits;
+      const back = planGate(s)?.why ?? (w && !w.closedAt ? `no ${w.tf} close ${w.op} ${w.level} yet` : null);
+      if (back) {
+        if (waitingSaid.get(s.id) !== back) out.push(`plan ${s.id} waits: ${back}`.slice(0, 300));
+        waitingSaid.set(s.id, back);
+        continue;
+      }
       const mid = mids[s.coin] ?? 0;
       if (!(mid > 0)) continue;
       const trig = triggerOf(s);
@@ -401,8 +440,20 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
   }
 
   if (d.inspect) return out;
-  // cadence wake for the routine, any hour; nothing live, nothing to review (the scan's own wake covers new ideas)
-  const live = doc.items.filter((x) => LIVE_STATES.includes(x.state) || x.state === "open");
+  // The run that wrote a plan has it checked. One still unanswered after CHECK_LATE_MIN gets one wake, then none.
+  const late = doc.items.filter((x) => LIVE_STATES.includes(x.state) && x.checkDue && !x.checkDue.wokeAt && now - Date.parse(x.checkDue.at) >= CHECK_LATE_MIN * 60_000);
+  if (late.length) {
+    const ok = await d.wake({
+      id: `plan-check-${now}`, severity: "high",
+      text: `${late.length} plan${late.length === 1 ? "" : "s"} without the checker's answer: ${late.slice(0, 12).map((x) => `${x.id} ${x.side} ${x.coin}`).join("; ")}. Run the checker once (prompts/routine/setups.md, "The checker").`,
+      detail: { type: "plan_check", setups: late.map((x) => x.id) },
+    }).catch(() => false);
+    if (ok) await changeInbox(d.kv, now, (cur) => ({ doc: { ...cur, items: cur.items.map((x) => (x.checkDue && late.some((l) => l.id === x.id) ? { ...x, checkDue: { ...x.checkDue, wokeAt: at } } : x)) }, out: null }));
+    out.push(`${late.length} plan(s) without the checker's answer, wake ${ok ? "queued" : "failed"}`);
+  }
+  // cadence wake for the routine, any hour; nothing live, nothing to review (the scan's own wake covers new ideas). A plan
+  // of the model's that is only logged is its chart's to read again, not this review's.
+  const live = doc.items.filter((x) => (LIVE_STATES.includes(x.state) || x.state === "open") && !(x.plan && x.state === "logged"));
   const wakeDue = live.length > 0 && reviewDue(d.cfg.review, now, st.lastReviewWakeAt ? Date.parse(st.lastReviewWakeAt) : null);
   let lastReviewWakeAt = st.lastReviewWakeAt;
   if (wakeDue) {

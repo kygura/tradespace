@@ -409,6 +409,7 @@ const casesEveryMs = (env: Env) => tfEnv(env, ["DESK_CASES_EVERY"], parseTimefra
 export async function recordCases(d: Pick<Desk, "kv" | "ctx">, candles: Candles = hlHourly()): Promise<string | null> {
   if (!d.kv) return null;
   const r = await runCases({ kv: d.kv, now: d.ctx.now(), candles, accounts: d.ctx.accounts });
+  if (r.due) await queueInboxWake(d.kv, d.ctx.now)({ id: `checker-score-${r.due.finished}`, severity: "high", text: `The checker's calls against what happened: ${r.due.line} Tell the owner, who decides whether to keep the checker.`, detail: { type: "checker_score", score: r.due } });
   const bad = Object.keys(r.failed);
   return r.closed.length || bad.length ? `trade record: ${r.closed.length} ideas ended${r.closed.length ? ` (${r.closed.slice(0, 5).map((c) => `${c.inputs.side} ${c.coin} ${resultLine(c)}`).join("; ")})` : ""}${bad.length ? `; no candles for ${bad.join(", ")}` : ""}` : null;
 }
@@ -462,6 +463,7 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       wake: queueInboxWake(kv, d.ctx.now),
       perp: hlPerp(d.ctx.now),
       range: hlRange(),
+      bars: hlHourly(),
       forced: forcedFromKv(kv),
       inspect: d.inspect,
       logPreviews: d.dry,

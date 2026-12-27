@@ -245,6 +245,28 @@ the next funding Hyperliquid predicts per venue (`predictedFundings`, scaled to 
 "At OI cap" badge (`perpsAtOpenInterestCap`), each call at most once a minute. A Premium pane (off by default) plots
 fundingHistory's `premium` in basis points from the same call as the funding strip.
 
+## The board
+
+Every plan the model writes is a setup in the inbox with its own page (Research, Plans): each chart reader's ideas, the
+run's own setups and its conjectures. The owner's own setups and plans from before the board carry no `plan` and go on as
+before. Rules in `src/desk/plan.ts`, store in `src/desk/plan-store.ts`.
+
+- **Same plan**: same coin, side, chart and trigger, every price within a fifth of the risk of the last one. Nothing is
+  written and nobody is woken. A changed one is a new plan that takes the old one's place; one the chart's next read leaves
+  out is withdrawn; one the owner dropped stays dropped for as long as it would have stood. A plan the owner armed or held
+  is never altered. Two charts' plans on one coin and side are two plans.
+- **The checker**: the run that wrote the plans starts one agent for all of them (`prompts/routine/checker.md`), with the
+  packet from `GET /api/v1/inbox/checks`. Code works out the past fires of each trigger. Its answer is keep or drop with the
+  strongest objection, for those levels only, and is refused on data over 30 minutes old. An edit to entry, stop, target or
+  trigger clears it. One still missing after 30 minutes queues one wake.
+- **What it holds back** (`planGate`): without an answer a plan can't be armed by an agent, and an armed one is not decided
+  or, for a conjecture, not placed. A drop waits for the owner, who arms it anyway or drops it. A keep adds nothing: the
+  decider, the guards, the sizing and the account modes come after it as before.
+- **Its trigger**: a plan that waits for a close waits in code (`plan.waits`): the desk looks at the closed bars once a bar
+  and keeps the time it came.
+- **The score**: each checked plan is graded as written in the trade record, traded or not. At 20 finished plans, and each 20
+  after, the desk queues one wake with what the kept ones made next to the dropped ones (`GET /api/v1/inbox/checker`).
+
 ## The manual Breakout workflow
 
 1. A ticket arrives (the signal queue → the "tradespace events" routine → phone push, `docs/radar-watch.md`, "One push per

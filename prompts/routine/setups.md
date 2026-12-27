@@ -4,13 +4,16 @@ Reference for `prompts/routine.md`. Call format as in `prompts/routine/api.md`. 
 
 ## Setups inbox
 
-A `desk_wake` whose `detail.type` starts with `setup_`:
+A `desk_wake` whose `detail.type` starts with `setup_`, `plan_` or `checker_`:
 
 - `setup_near`: close to its trigger (`setupId`, `mid`, `trigger`). Write a read.
 - `setup_hold`: the trigger was hit and the decider held it. Write a read.
 - `setup_review`: `setups` lists the live ones. Write a read for each.
 - `setup_fired`: `lines` says what happened per account (dry, queued, sent, refused). Report it.
 - `setup_interrupted`: the server restarted during a send. Report `lines` verbatim; it is not sent again.
+
+- `plan_check`: `setups` lists plans that waited half an hour without the checker's answer. Do the Checker step of `prompts/routine.md` once; if it fails again, say so in the summary. You are not woken for them again.
+- `checker_score`: 20 more checked plans have finished. Put its `text` in the summary: what the kept ones made next to the dropped ones. The owner decides what to do with the checker.
 
 Read each named setup with `GET /api/v1/inbox/<id>` (all live: `GET /api/v1/inbox`), check it as in "Check", and always write a read, even when nothing changed: an auto account falls back to approve when the last read is stale.
 
@@ -28,7 +31,7 @@ Read each named setup with `GET /api/v1/inbox/<id>` (all live: `GET /api/v1/inbo
 
 `POST /api/v1/inbox/<id>/annotate`, when the story is worth keeping: `kind` narrative, data, risk or note; `view` supports, against or neutral; `text`; `sources`. `hold: true` stops the setup until the owner releases it.
 
-`POST /api/v1/inbox`, a setup of your own that waits for a level: `coin`, `side`, `entries`, `stop`, `targets`, `timeframe` (15m, 1h, 4h, 1d, 1w), `accounts`, `rationale`, `invalidation`, `thesis_id`, and `timing` `{"checks":[<thesis check objects>],"forced":true}` when it should wait for the trapped side to break. It is logged, not armed: the owner arms it. The stop must clear one ATR of `timeframe`. On a 400 naming `timeframe` as unknown, send once more without it.
+`POST /api/v1/inbox`, a setup of your own that waits for a level: `coin`, `side`, `entries`, `stop`, `targets`, `timeframe` (15m, 1h, 4h, 1d, 1w), `accounts`, `rationale`, `invalidation`, `thesis_id`, and `timing` `{"checks":[<thesis check objects>],"forced":true}` when it should wait for the trapped side to break. It is logged, not armed: the owner arms it, and the checker reads it first. Writing the same plan again changes nothing. The stop must clear one ATR of `timeframe`. On a 400 naming `timeframe` as unknown, send once more without it.
 
 ## A stop at a cluster
 
@@ -69,6 +72,8 @@ Steps:
 - `target` `{"at":"<id>"}` when there is a level to go to. Without it the stop trails and the owner decides when to exit.
 - 201: accepted. If it carries `ask`, answer with `POST /api/v1/conjectures/<setup id>/different` `{"different":"..."}`.
 - 200 with `accepted: false`: refused, with every reason. That is a normal answer. Correct only a mistyped id; don't swap a fact, window, horizon or level to get past it.
+
+An accepted conjecture waits for the checker's answer like any plan, and for the owner when it says drop. Its confirmation is watched meanwhile.
 
 Code then manages the trade. You can only ask for less: `POST /api/v1/conjectures/<setup id>/request` `{"action":"cancel"|"reduce"|"close","reason":"<one line>"}`. A `desk_wake` of type `conjecture_resting`, `conjecture_open` or `conjecture_withdrawn` reports one: put it in the summary, and reduce or close only when a named reading changed.
 

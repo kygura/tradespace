@@ -32,6 +32,8 @@ import type { ForcedFlow } from "../watch/forced.ts";
 import { checkLines, type Unbacked } from "../numbers-check.ts";
 import { edgeOf, nearestRung } from "./edge.ts";
 import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
+import { planGate, samePlan, type CheckDue, type PlanCheck, type PlanInfo } from "./plan.ts";
+import { ROUTINE_KEY_ID } from "../agent/env-key.ts";
 import { ACCOUNT_MODES, modeOf, setMode as setStoredMode, type AccountMode } from "../engine/modes.ts";
 export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState };
 
@@ -164,10 +166,16 @@ export interface ManualSetup {
   replaces?: string[];
   /** The newer setup that replaced it, when one did. */
   replacedBy?: string | null;
+  /** Set on a plan the model wrote (src/desk/plan.ts); absent on the owner's own setups. */
+  plan?: PlanInfo | null;
+  /** The checker has not answered these levels yet. */
+  checkDue?: CheckDue | null;
+  /** The checker's answer to these levels. */
+  check?: PlanCheck | null;
 }
 
 /** The kind a setup is graded under: a model's conjecture, the owner's first tag, else the owner's own ("owner"). */
-export const typeOfInbox = (s: Pick<ManualSetup, "conjecture" | "tags">): string => (s.conjecture ? "conjecture" : s.tags?.[0]?.trim().toLowerCase() || "owner");
+export const typeOfInbox = (s: Pick<ManualSetup, "conjecture" | "tags" | "plan">): string => (s.conjecture ? "conjecture" : s.plan?.from === "reader" ? "reader" : s.tags?.[0]?.trim().toLowerCase() || "owner");
 
 export interface InboxDoc {
   items: ManualSetup[];
@@ -411,6 +419,8 @@ export function newSetup(raw: unknown, o: { now: number; by: string; key?: strin
     ...(x.stop_at_cluster ? { stopAtCluster: x.stop_at_cluster } : {}),
     replaces: x.replaces,
     replacedBy: null,
+    // The routine's own plan: on the board, and checked before it can go on.
+    ...(o.key === ROUTINE_KEY_ID ? { plan: { from: "run" as const, exit: "target" as const, condition: null, waits: null }, checkDue: { at, why: "new" as const } } : {}),
   };
   const s2 = event(s, at, o.by, `submitted ${x.arm ? "armed" : "logged"}${x.timing ? `, timing ${x.timing.checks.length} check(s)${x.timing.forced ? " + forced" : ""}` : ""}${x.thesis_id ? `, thesis ${x.thesis_id}` : ""}`);
   return x.thesis_id ? s2 : event(s2, at, "desk", "warning: no thesis_id, so no thesis gates it (name the ledger thesis it rests on)");
@@ -424,6 +434,8 @@ export function newSetup(raw: unknown, o: { now: number; by: string; key?: strin
  */
 export function deadBy(s: ManualSetup, range: { hi: number; lo: number }): { why: "stop" | "invalidation"; level: number; price: number } | null {
   if (!LIVE_STATES.includes(s.state) || s.fired || s.fill) return null;
+  // Until its trigger closes a plan has no entry to be stopped out of: price can sit past its stop and still come back.
+  if (s.plan?.waits && !s.plan.waits.closedAt) return null;
   const long = s.side === "long";
   const touched = (level: number) => (long ? range.lo <= level : range.hi >= level);
   const extreme = long ? range.lo : range.hi;
@@ -436,6 +448,9 @@ export function deadBy(s: ManualSetup, range: { hi: number; lo: number }): { why
 
 /** When a setup's stop and invalidation level took effect (setups from before levelsAt: their creation). */
 export const levelsSince = (s: ManualSetup) => Date.parse(s.levelsAt ?? s.createdAt);
+
+/** A plan that stops standing before it could fill keeps when, so its result is not read past that. */
+export const planOver = (s: ManualSetup, at: string, why: string): Partial<ManualSetup> => (s.plan ? { plan: { ...s.plan, over: { at, why } }, checkDue: null } : {});
 
 /** Whether a caller id is an agent's key, not the owner's own page. */
 export const isAgentKey = (k: string | undefined): boolean => k != null && k !== "owner" && k !== "session";
@@ -467,7 +482,11 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
   const changed = Object.keys(x).filter((k) => k !== "id");
   // Another trade than the one that was read: the read no longer speaks for it.
   const trade = (y: Pick<ManualSetup, "entries" | "stop" | "targets" | "timeframe" | "trigger">) => JSON.stringify([y.entries, y.stop, y.targets, y.timeframe ?? null, y.trigger ?? null]);
-  const newTrade = trade(s) !== trade({ entries: ok.entries, stop: ok.stop, targets: ok.targets, timeframe: x.timeframe !== undefined ? x.timeframe : s.timeframe, trigger: ok.trigger ?? null });
+  const levels = { entries: ok.entries, stop: ok.stop, targets: ok.targets, timeframe: x.timeframe !== undefined ? x.timeframe : s.timeframe, trigger: ok.trigger ?? null };
+  const newTrade = trade(s) !== trade(levels);
+  // Another plan than the one the checker answered, whoever changed it.
+  const newTiming = x.timing !== undefined && JSON.stringify(x.timing && { checks: x.timing.checks, forced: x.timing.forced }) !== JSON.stringify(s.timing && { checks: s.timing.checks, forced: s.timing.forced });
+  const recheck = !!s.plan && !s.checkDue && (newTiming || !samePlan(s.check?.on ?? s, { ...s, ...levels }));
   const next: ManualSetup = {
     ...s,
     entries: ok.entries,
@@ -496,8 +515,9 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     ...(x.stop_at_cluster !== undefined ? { stopAtCluster: x.stop_at_cluster } : ok.stop !== s.stop && s.stopAtCluster ? { stopAtCluster: null } : {}),
     // A new thesis or trigger is read again from scratch (it may lift a stale state).
     ...(x.thesis_id !== undefined || x.timing !== undefined ? { timingState: null } : {}),
+    ...(recheck ? { check: null, checkDue: { at, why: "changed" as const } } : {}),
   };
-  return event(next, at, o.by, `updated ${changed.join(", ") || "nothing"}${newTrade && s.read ? "; the read was for the old levels and is cleared" : ""}`);
+  return event(next, at, o.by, `updated ${changed.join(", ") || "nothing"}${newTrade && s.read ? "; the read was for the old levels and is cleared" : ""}${recheck ? "; the checker reads it again" : ""}`);
 }
 
 export function annotateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
@@ -580,25 +600,37 @@ export function holdSetup(s: ManualSetup, o: { now: number; by: string; reason: 
   return event({ ...s, state: "held", hold: { at, by: o.by, reason: o.reason || "held" } }, at, o.by, `held: ${o.reason || "no reason given"}`);
 }
 
-export function releaseSetup(s: ManualSetup, o: { now: number; by: string; key?: string }): ManualSetup {
-  if (s.state !== "held") throw new SetupError(`setup ${s.id} is ${s.state}, not held`);
+/** Arming a plan the checker has not passed: an agent may not, the owner may. His yes to a dropped one is kept on it. */
+function pastChecker(s: ManualSetup, o: { now: number; key?: string }): ManualSetup {
+  if (s.plan && !s.conjecture && !s.targets.length) throw new SetupError(`${s.id} names no target: add the first level before arming it`);
+  const g = planGate(s);
+  if (!g) return s;
+  if (isAgentKey(o.key)) throw new SetupError(`${s.id} waits: ${g.why}${g.waits === "owner" ? ". Only the owner arms it" : ""}`);
+  return g.waits === "owner" ? { ...s, check: { ...s.check!, owner: { at: iso(o.now) } } } : s;
+}
+
+export function releaseSetup(was: ManualSetup, o: { now: number; by: string; key?: string }): ManualSetup {
+  if (was.state !== "held") throw new SetupError(`setup ${was.id} is ${was.state}, not held`);
+  const s = pastChecker(was, o);
   const at = iso(o.now);
   return event({ ...s, state: "armed", ...(o.key ? { armKey: o.key } : {}), hold: null, nearWakeAt: null, decision: null }, at, o.by, "released, armed");
 }
 
-export function armSetup(s: ManualSetup, o: { now: number; by: string; key?: string }): ManualSetup {
-  if (s.state === "armed") return s;
-  if (s.state !== "logged" && s.state !== "skipped") throw new SetupError(`setup ${s.id} is ${s.state}; only a logged or skipped setup can be armed (release a held one)`);
+export function armSetup(was: ManualSetup, o: { now: number; by: string; key?: string }): ManualSetup {
+  if (was.state === "armed" && !(planGate(was)?.waits === "owner" && !isAgentKey(o.key))) return was;
+  if (was.state !== "armed" && was.state !== "logged" && was.state !== "skipped") throw new SetupError(`setup ${was.id} is ${was.state}; only a logged or skipped setup can be armed (release a held one)`);
+  const s = pastChecker(was, o);
   const at = iso(o.now);
-  return event({ ...s, state: "armed", ...(o.key ? { armKey: o.key } : {}), nearWakeAt: null, decision: null }, at, o.by, "armed");
+  if (was.state === "armed") return event(s, at, o.by, "goes on over the checker's drop");
+  return event({ ...s, state: "armed", ...(s.plan ? { needsPreview: true } : {}), ...(o.key ? { armKey: o.key } : {}), nearWakeAt: null, decision: null }, at, o.by, s === was ? "armed" : "armed over the checker's drop");
 }
 
-export function cancelSetup(s: ManualSetup, o: { now: number; by: string; reason: string }): ManualSetup {
+export function cancelSetup(s: ManualSetup, o: { now: number; by: string; reason: string; key?: string }): ManualSetup {
   if (s.state === "closed" || s.state === "cancelled" || s.state === "expired") throw new SetupError(`setup ${s.id} is already ${s.state}`);
   if (s.conjecture?.live && s.conjecture.live.phase === "resting") return { ...event({ ...s, conjecture: { ...s.conjecture, live: { ...s.conjecture.live, request: { at: iso(o.now), action: "cancel", reason: o.reason || "cancelled" } } } }, iso(o.now), o.by, `asked to cancel: ${o.reason || "no reason given"}`) };
   if (s.state === "open") throw new SetupError(`setup ${s.id} is open; report the exit with trade_close`);
   const at = iso(o.now);
-  return event({ ...s, state: "cancelled" }, at, o.by, `cancelled: ${o.reason || "no reason given"}`);
+  return event({ ...s, state: "cancelled", ...planOver(s, at, isAgentKey(o.key) ? "cancelled" : "dropped by the owner") }, at, o.by, `cancelled: ${o.reason || "no reason given"}`);
 }
 
 export function fillSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
@@ -694,13 +726,15 @@ export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { no
   const agent = isAgentKey(s.submitKey);
   const rest = items.map((x) => {
     if (x.id === s.id || !LIVE_STATES.includes(x.state)) return x;
-    if (!named.has(x.id) && !(x.coin === s.coin && x.side === s.side)) return x;
+    // Two charts' plans on one coin and side are two plans.
+    const other = !!s.plan && !!x.plan && !x.conjecture && (s.timeframe ?? null) !== (x.timeframe ?? null);
+    if (!named.has(x.id) && (other || !(x.coin === s.coin && x.side === s.side))) return x;
     if ((o.only && !(x.accounts.length === 1 && x.accounts[0]!.toLowerCase() === o.only)) || (agent && ownersOwn(x)) || (s.state !== "armed" && x.state !== "logged" && (agent || !named.has(x.id)))) {
       kept.push(x.id);
       return x;
     }
     replaced.push(x.id);
-    return event({ ...x, state: "cancelled", replacedBy: s.id }, at, o.by, `replaced by ${s.id}`);
+    return event({ ...x, state: "cancelled", replacedBy: s.id, ...planOver(x, at, `replaced by ${s.id}`) }, at, o.by, `replaced by ${s.id}`);
   });
   let s2: ManualSetup = replaced.length ? event({ ...s, replaces: replaced }, at, o.by, `replaces ${replaced.join(", ")}`) : { ...s, replaces: [] };
   if (kept.length) s2 = event(s2, at, "desk", `${kept.join(", ")} stay${kept.length === 1 ? "s" : ""} live: ${agent ? `the owner's, ${o.only ? "for another account, " : ""}or armed while this one is only logged` : "armed while this one is only logged"}`);
@@ -711,6 +745,9 @@ export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { no
 export async function submitSetup(kv: Kv, now: number, by: string, make: (taken: ReadonlySet<string>) => ManualSetup, only?: string): Promise<ManualSetup> {
   return changeInbox(kv, now, (doc) => {
     const s = make(new Set(doc.items.map((x) => x.id)));
+    // The model writing the same plan again changes nothing and wakes nobody.
+    const same = s.plan ? doc.items.find((x) => LIVE_STATES.includes(x.state) && !x.conjecture && samePlan(x, s)) : undefined;
+    if (same) return { doc: null, out: same };
     const r = supersede(doc.items, s, { now, by, only });
     return { doc: { ...doc, items: r.items }, out: r.items[0]! };
   });

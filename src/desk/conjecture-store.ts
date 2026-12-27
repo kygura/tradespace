@@ -86,7 +86,7 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
       expiresAt: new Date(o.now + j.expiresH * 3_600_000).toISOString(),
       rationale: `Priced in: ${crowdText(c.pricedIn.crowd)}${c.pricedIn.stance === "none" ? "" : `, trade ${c.pricedIn.stance} them`}: ${c.pricedIn.why}. Not priced in: ${fact}. ${c.fact.why}`,
       invalidation: `${c.kill.id} at ${c.kill.px}`, tags: ["conjecture"], ...(x.stop_at_cluster ? { stopAtCluster: x.stop_at_cluster } : {}), thesisId: x.thesis_id, timing: { checks: j.checks, forced: false },
-      replaces: same.map((y) => y.id), conjecture: { ...c, past: past && { ids: past.cases.map((y) => y.id), different } },
+      replaces: same.map((y) => y.id), plan: { from: "conjecture", exit: c.exit.kind === "owner" ? "owner" : "target", condition: null, waits: null }, checkDue: { at, why: "new" }, conjecture: { ...c, past: past && { ids: past.cases.map((y) => y.id), different } },
     };
     const made = withEvent(s, at, o.by, `conjecture armed: ${c.rest ? `limit rests at ${c.zone.id}` : `waits for ${c.confirm.levelId} and the flow`}`);
     const items = doc.items.map((y) => (made.replaces!.includes(y.id) ? withEvent({ ...y, state: "cancelled" as const, replacedBy: made.id }, at, o.by, `replaced by ${made.id}`) : y));

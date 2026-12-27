@@ -43,4 +43,4 @@ No `event` or `snapshot`; the facts are in `payload.detail`. `coin` can be empty
 - `HELD AT PROPR` and `ORDER AT PROPR` are what Propr holds, trades placed by hand included. A position is closed only when a fresh read says `no positions at Propr`. `PROPR NOT READ` means unknown, not flat.
 - Never tell the owner to cancel a stop or target unless its line says no matching position or entry was found, and then ask them to check Propr first.
 - `thesis` trigger: the named HTF or LTF document is due.
-- `detail.type` starting with `setup_` or `conjecture_`: see `setups.md`.
+- `detail.type` starting with `setup_`, `plan_`, `checker_` or `conjecture_`: see `setups.md`.

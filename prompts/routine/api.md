@@ -55,6 +55,19 @@ Answers:
 
 `GET` gives one chart's packet, for its reader's file only. `PUT` replaces that chart's last read with the reader's answer: `{"note","ideas":[...],"signals":[...]}`, fields as in `prompts/timeframes/reader.md`. No limit on ideas, 12000 characters in all. 400: the message names the field. Charts that are off are refused.
 
+## Checks: `GET /api/v1/inbox/checks` and `POST /api/v1/inbox/<id>/check`
+
+`GET` gives the checker's packet, for its file only. `POST` stores its answer to one plan:
+
+```json
+{"key":"<the plan's key>","call":"keep","objection":"<one line>","why":"<one or two lines>","past":"<one line>","found":["<one line>"],"unknown":["<one line>"],"sources":["https://..."],"data_at":"<ISO time>"}
+```
+
+- `call`: keep or drop. `objection` and `why` 10 characters or more, `objection` and `past` at most 300, `why` 600.
+- 400 on `data_at`: its oldest live reading is over 30 minutes old, which counts as unknown. Don't change the time: leave the plan unanswered and say so.
+- 409: the plan changed since the packet, ended, or has its answer. Leave it.
+- `GET /api/v1/inbox/checker`: the checker's calls against what happened.
+
 ## Frames: `PUT /api/v1/frames/htf` and `PUT /api/v1/frames/ltf`
 
 ```json

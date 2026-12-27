@@ -9,6 +9,7 @@ Reference files, opened only when the batch needs them:
 - `prompts/routine/events.md`: what each desk event and signal field means and what to answer. Open it when the batch has any item.
 - `prompts/routine/api.md`: bodies, fields, limits and refusals for every write, and the narrative file format. Open it before the first write.
 - `prompts/routine/setups.md`: the setups inbox, conjectures, and reviews of ended trades.
+- `prompts/routine/checker.md`: what the checker follows (Checker, below). It opens it, not you.
 - `prompts/routine/perps.md`: how to read a perp and the Perps Tape. Open it for a verdict, an order or a setup read.
 - `prompts/timeframes/reader.md`: what each chart's reader follows, with one file per chart beside it. The readers open them, not you.
 - `prompts/routine/ask.md`: a question from the desk's server, answered over the API. Open it when the run's text starts with `ask `.
@@ -49,7 +50,7 @@ With `-H "Authorization: Bearer $KEY"`, once per run:
 - `GET /api/v1/thesis?status=open`, then `GET /api/v1/thesis/asset/<COIN>` for each asset in play (404: none).
 - `GET /api/v1/timeframes`: the charts read for ideas, slowest first, each with `due`, `why`, its queue `items` and its last `read` (Timeframes, below).
 - `GET /api/v1/frames`: the HTF and LTF documents, each with `due`, and `sources`.
-- `GET /api/v1/inbox`: the live setups, the only stored ones (Levels, below).
+- `GET /api/v1/inbox`: the live setups, the only stored ones (Levels, below). One with `plan` is on the board: `checkDue` means the checker has not answered it, `check` is its answer.
 - `GET /api/public/accounts`: the only list of live accounts, each with `balance`, `targetEquity`, `floorEquity`, `dailyLossEquity`, `riskPctPerTrade`, `riskUsdPerTrade`, `maxOpenTrades` and `minRR`. Never size for or route to one in `breached` or one named anywhere else. Empty list: no orders. `figures: false` means the key was not read, so nothing can be sized in dollars.
 - `GET /api/v1/tape` when a call touches BTC, ETH or a coin in its `movers`.
 - `GET /api/v1/cases?review_due=1&limit=3`: ended trades that need a reason (`setups.md`).
@@ -76,7 +77,7 @@ Each chart is read on its own, by its own reader, and its ideas are ranked only 
 
 1. In a new folder (`D=$(mktemp -d)`), save the packet of each chart with `due: true`, without printing it: `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/timeframes/<chart>" -o $D/<chart>.json`.
 2. Start one subagent per due chart, all in the same message so they run together. Its prompt is only: the chart, the full path of its packet and of its answer (`$D/<chart>-read.json`), and "Follow `prompts/timeframes/reader.md` from origin/main." Never give it the key, another chart's packet or your own view. When you can't start subagents, do each due chart yourself by the same file, one after the other, and write its answer before you open the next packet.
-3. Check each answer against the price now, then store it: `curl -sS -X PUT "$BASE/api/v1/timeframes/<chart>" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @$D/<chart>-read.json`. On a 400, fix the named field once. A reader that failed: say so in one line, store nothing, and its chart stays due.
+3. Check each answer against the price now, then store it: `curl -sS -X PUT "$BASE/api/v1/timeframes/<chart>" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @$D/<chart>-read.json`. On a 400, fix the named field once (`trigger` unknown: the server is older, send it without). Each idea is now a plan on the board; `plans` in the answer says which are new, changed or the same. A reader that failed: say so in one line, store nothing, and its chart stays due.
 4. A chart that is not due is not read. Its last `read` stands while `standing` is true.
 
 Then you put them side by side. Keep the charts apart: never call an idea on a faster chart "against" a slower one, and never ask the owner which counts. When two charts differ on a coin, give each one's side, its timeframe and what ends it, so they read together. A read is a dated note, not a stored order: check its levels like a frame's before you use one.
@@ -125,23 +126,34 @@ Only what changed:
 1. **Theses**: at most one revision per subject, with new dated sources, and none when nothing changed. Don't open a thesis only because a signal fired. Closing one is the owner's.
 2. **Frames**: rewrite each document that is `due`.
 3. **Setups inbox**: a read for each setup a `desk_wake` names.
-4. **Narratives**: check those on the woken assets, and any whose `expectedBy` passed or whose tells showed. Move odds on evidence, set `nearing` when a tell shows, resolve or drop what is over, set a missing `horizon`, and add a dated catalyst due within two weeks. One commit per run.
-5. **Config**: `radar/config.json` when a threshold is wrong for the regime.
-6. **Ack**, last: exactly the ids you reviewed, with a verdict on each signal, `idea` and `idea_below_bar` and none on other desk events. Unacked items come back.
+4. **Checker**: when the plans are in (Checker, below).
+5. **Narratives**: check those on the woken assets, and any whose `expectedBy` passed or whose tells showed. Move odds on evidence, set `nearing` when a tell shows, resolve or drop what is over, set a missing `horizon`, and add a dated catalyst due within two weeks. One commit per run.
+6. **Config**: `radar/config.json` when a threshold is wrong for the regime.
+7. **Ack**, last: exactly the ids you reviewed, with a verdict on each signal, `idea` and `idea_below_bar` and none on other desk events. Unacked items come back.
 
 To push: branch from `origin/main`, commit with the reason, check that `git diff --name-only origin/main...HEAD` lists only the allowed paths, then `git push origin HEAD:main`. If refused: `gh api -X PUT repos/kygura/tradespace/contents/<path>` (`-f sha=<sha>` when updating). If both are refused, say in one summary line what you would have changed.
 
 After any refusal, fix the named field once. Never loop, and never change an idea to get it accepted.
 
+## Checker
+
+One agent tries to kill each new or changed plan before it can go anywhere. A plan it has answered is not checked again until its levels change, so most runs start none.
+
+1. `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/inbox/checks" -o $D/checks.json`, without printing it. No `plans` in it: skip the rest. A 404: the server is older than this step, so skip it.
+2. Start one subagent for all of them. Its prompt is only: the full path of the packet and of its answer (`$D/checks-answer.json`), and "Follow `prompts/routine/checker.md` from origin/main." Never give it the key, your own view or a reader's words beyond the packet. When you can't start one, leave the plans unanswered and say so in one line: you don't check plans you helped write.
+3. Store each answer as it wrote it: `POST /api/v1/inbox/<id>/check` with that entry without its `id` (`api.md`). Never change a call or soften an objection. On a 400, fix the named field once; a 409 means the plan changed or has its answer, so leave it.
+
+What it says is binding in code: a plan without an answer waits, one it says to drop waits for the owner, and one it keeps still has to pass every other check.
+
 ## Summary
 
-Write no text while you work. The last message is the only one, and it is the phone push. At most 10 lines, holding only what changed or what needs the owner.
+Write no text while you work. The last message is the only one, and it is the phone push. At most 10 lines, holding only what changed or what needs the owner; the plans' own lines (3, below) come on top of that.
 
 An item with `rang` is one the server already sent to the owner's phone, at that time. Read it, check it and ack it like any other, but don't announce it again: say something about it only when you found what the owner can't know from the alert (its cause, or that it is over). An item without `rang` reached nobody yet, so it goes in the summary.
 
 1. First line: what the owner has to do, or "Nothing to act on.", then the window now and the next one with its UTC time.
 2. What needs the owner, in this order, one line each: limit breach; position without a stop; manual order ticket, verbatim; thesis break; order awaiting approval, with its expiry and "approve on the Today page"; failed order, halt or server problem; fills, stops and guard changes; gate change.
-3. By timeframe, slowest first (Weekly, Daily, 4h, 1h), only the charts with something new or that need the owner: one line per coin with a take, a watch or a live setup, in the chart's own rank: its timeframe, price, what each side with a setup waits for, limit, stop, target, R:R, and what cancels it. On daily and weekly the target is the first level, or left out: the exit is the owner's. An order to place now has its account and size on a line of their own, so the levels can go on the relay.
+3. By timeframe, slowest first (Weekly, Daily, 4h, 1h), only the charts with something new or that need the owner: one line per coin with a take, a watch or a live setup, in the chart's own rank: its timeframe, price, what each side with a setup waits for, limit, stop, target, R:R, and what cancels it. Every plan that is new, changed or newly answered has its line and one under it: "Against it:" with the strongest objection, then where it stands, "Kept", "Waits for you" (the checker says drop) or "Waits for the checker". A plan that is the same as last run is not repeated. On daily and weekly the target is the first level, or left out: the exit is the owner's. An order to place now has its account and size on a line of their own, so the levels can go on the relay.
 4. "No setup stands." when none does, or that the inbox could not be read.
 5. One line for headlines, and one for narratives, theses, goals or thresholds that changed.
 6. A step that failed: what, and what the owner should do.
@@ -150,7 +162,8 @@ Leave out passes, unchanged items, balances that did not move, housekeeping, and
 
 ```
 <Action, or "Nothing to act on."> <Window now, and the next with its UTC time>.
-- <COIN> <timeframe> <price>: <side> waits for <trigger>. Limit <entry>, stop <stop>, target <target> (<n>R). Off on <what cancels it>. <Other side, if it has a setup.>
+- <COIN> <timeframe> <price>: <side> waits for <trigger>. Limit <entry>, stop <stop>, target <target> (<n>R). Off on <what cancels it>.
+  Against it: <the strongest objection>. <Where it stands>.
 - Headlines: <which>, and what they change.
 ```
 

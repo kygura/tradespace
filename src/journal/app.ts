@@ -1513,6 +1513,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       } else if (path === "/api/trades/log" && method === "POST") [name, args] = ["trade_log", await b()];
       else if (parts.length === 0 && method === "GET") [name, args] = ["setups_inbox", Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"))];
       else if (parts.length === 0 && method === "POST") [name, args] = ["setup_submit", await b()];
+      else if (parts.length === 1 && parts[0] === "checker" && method === "GET") [name, args] = ["checker_score", {}];
       else if (parts.length === 1 && method === "GET") [name, args] = ["setup_get", { id: parts[0] }];
       else if (parts.length === 1 && method === "PATCH") [name, args] = ["setup_update", { ...(await b()), id: parts[0] }];
       else if (parts.length === 2 && method === "POST") {

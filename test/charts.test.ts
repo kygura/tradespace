@@ -204,7 +204,7 @@ describe("the readers", () => {
     };
     const prompt = readFileSync(new URL("prompts/timeframes/reader.md", root), "utf8");
     const example = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(prompt)![1]!) as { ideas: Array<Record<string, unknown>> };
-    Object.assign(example.ideas[0]!, { entry: 100, stop: 95 });
+    Object.assign(example.ideas[0]!, { entry: 100, stop: 95, trigger: { close: "below", level: 98 } });
     expect((await call("/1d", example))[0]).toBe(200);
     expect((await call("/1d"))[0]).toBe(200);
     expect((await call("/2h"))[0]).toBe(400);
