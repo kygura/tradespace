@@ -40,3 +40,7 @@ Answer in order. Write "unknown" for a missing input.
 - `setup.oiPct30d`: OKX OI against its last 30 days. Leverage, not a side. Ignore `setup.fade`.
 - `liq` levels are estimates; say so when quoting one.
 - Options levels, DVOL and the Coinbase premium are evidence to weigh like any other number.
+
+## Options and dealer gamma: `GET /api/v1/options?timeframe=<chart>`
+
+Every expiry inside that chart's reach, from Deribit, for each coin it lists (`&coin=BTC` for one). The readers and the checker have it in their packets already: read it here only for a verdict or an order they didn't cover. How to weigh it is in `prompts/timeframes/reader.md`, Options. Name `dealers_assumed` as assumed in anything you write.

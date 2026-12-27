@@ -41,6 +41,7 @@ import { PRINCIPLE } from "../principle.ts";
 import { TIMEFRAMES } from "../timeframe.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 import { readLevels } from "../desk/chart-levels.ts";
+import { chartOptions, isChart, optionsBoard } from "../options/read.ts";
 import { tapeSnapshot } from "../tape/index.ts";
 import { GUARD_KEY, cleanGuard } from "../guard/propr-guard.ts";
 import { SUMMARY_MAX, saveRun } from "../relay/relay.ts";
@@ -277,11 +278,11 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "timeframe_packet",
     title: "One chart's packet",
-    description: "Everything the reader of one chart starts from and nothing of the other charts: its settings, each coin as its last closed bar left it, the last scan's ideas ranked on this chart only, its unreviewed signals and its last read. An idea with `exit` owner names only the first level on the way.",
+    description: "Everything the reader of one chart starts from and nothing of the other charts: its settings, each coin as its last closed bar left it, the last scan's ideas ranked on this chart only, its unreviewed signals, its last read, and `options` (options_read for this chart). An idea with `exit` owner names only the first level on the way.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ timeframe: str("The chart: 15m, 1h, 4h, 1d or 1w, one that is on.") }, ["timeframe"]),
-    run: (a, c) => chartPacket(c.kv, a.timeframe, (c.now ?? Date.now)()),
+    run: (a, c) => chartPacket(c.kv, a.timeframe, (c.now ?? Date.now)(), () => optionsBoard(c.fetch ?? fetch, (c.now ?? Date.now)())),
   },
   {
     name: "timeframe_write",
@@ -416,10 +417,23 @@ const BARE_TOOLS: Tool[] = [
     run: (a, c) => readLevels(c.kv, a, c.now?.()),
   },
   {
+    name: "options_read",
+    title: "Options and dealer gamma",
+    description:
+      "Deribit's options board for one chart, only the expiries inside that chart's reach (1h: 2 days, 4h: 10 days, 1d: 45 days, 1w: all), per coin (docs/options.md): open interest, put/call, `gamma_usd_per_1pct` (what a 1% move makes every delta hedger trade) and the `strikes` that hold most of it, which assume nothing; `dealers_assumed` net gamma and the price where it changes sign, which rest on `assumes.dealers`, with `trades_say` whether the last trades fit it; `flow` what takers bought and sold and how that changed dealers' gamma; `biggest` expiry's max pain, walls, ATM IV and 25-delta skew. `gaps` is what could not be read. Shared for 5 minutes. Deribit only. Evidence to weigh; it never fires or gates anything.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ timeframe: str("The chart: 15m, 1h, 4h, 1d or 1w."), coin: str("One coin, e.g. BTC. Left out: every coin listed.") }, ["timeframe"]),
+    run: async (a, c) => {
+      if (!isChart(a.timeframe)) throw new InputError("timeframe must be 15m, 1h, 4h, 1d or 1w");
+      return chartOptions(await optionsBoard(c.fetch ?? fetch, (c.now ?? Date.now)()), a.timeframe, a.coin ? [String(a.coin).trim().toUpperCase()] : undefined);
+    },
+  },
+  {
     name: "tape_read",
     title: "Perps Tape",
     description:
-      "The Perps Tape read for BTC and ETH as code-computed numbers (src/tape/, docs/perps-tape.md), from OKX, Binance and Bybit (through perps-relay in Frankfurt), Deribit and Coinbase. Per coin: `tf` price change against combined OI change over 4h (low timeframe), 1D and 1W (high), each read at its own thresholds (4h 0.3% price / 0.5% OI, 1D 0.5% / 1%, 1W 1.5% / 3%) into Longs adding, Shorts adding, Longs unwinding, Shorts covering, a move on flat OI, OI building or falling, or Quiet range, with the nearest estimated liquidation cluster on each side (`liq`: new OI split long/short by the taker buy share, a leverage mix 10-100x, ±3/6/15% of price; an estimate beside the watch's own map, not a measurement); `setup` OKX OI's percentile of its last 30 days and `fade` at the 80th or over (fade conditions only); `funding` funding weighted by each venue's OI and the venues' OI summed; `options` max pain, put and call walls, put/call, 25-delta skew (put IV minus call IV, vol points) and ATM IV for the largest expiry within 10 days (Deribit, else OKX without skew or IV), `dvol` and its 24h change; `cbPremiumPct` Coinbase spot over OKX spot. `movers`: the liquid OKX alt perps ($50M+ a day) that moved most in 24h, with OI. `lines` is the text, `gaps` what could not be read. Cached in process: the coins every 15m (TAPE_EVERY), movers every 1h (TAPE_MOVERS_EVERY); `fresh` reads again. Evidence to weigh; it never fires or gates anything.",
+      "The Perps Tape read for BTC and ETH as code-computed numbers (src/tape/, docs/perps-tape.md), from OKX, Binance and Bybit (through perps-relay in Frankfurt), Deribit and Coinbase. Per coin: `tf` price change against combined OI change over 4h (low timeframe), 1D and 1W (high), each read at its own thresholds (4h 0.3% price / 0.5% OI, 1D 0.5% / 1%, 1W 1.5% / 3%) into Longs adding, Shorts adding, Longs unwinding, Shorts covering, a move on flat OI, OI building or falling, or Quiet range, with the nearest estimated liquidation cluster on each side (`liq`: new OI split long/short by the taker buy share, a leverage mix 10-100x, ±3/6/15% of price; an estimate beside the watch's own map, not a measurement); `setup` OKX OI's percentile of its last 30 days and `fade` at the 80th or over (fade conditions only); `funding` funding weighted by each venue's OI and the venues' OI summed; `options` max pain, put and call walls, put/call, 25-delta skew (put IV minus call IV, vol points) and ATM IV for the largest expiry within 10 days (Deribit, else OKX without skew or IV; options_read has gamma and every expiry), `dvol` and its 24h change; `cbPremiumPct` Coinbase spot over OKX spot. `movers`: the liquid OKX alt perps ($50M+ a day) that moved most in 24h, with OI. `lines` is the text, `gaps` what could not be read. Cached in process: the coins every 15m (TAPE_EVERY), movers every 1h (TAPE_MOVERS_EVERY); `fresh` reads again. Evidence to weigh; it never fires or gates anything.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ fresh: { type: "boolean", description: "Skip the cache." } }),

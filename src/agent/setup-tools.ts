@@ -20,6 +20,7 @@ import { CheckSchema, checkPacket, writeCheck } from "../desk/plan-store.ts";
 import { inputsOfSetup, listCases, readCases, readChecker, recallFor, reviewCase } from "../desk/cases.ts";
 import { CATALOG_HOURS, inputsOf, readCatalog, REQUESTS, requestOn, sayDifferent, submitConjecture } from "../desk/conjecture-store.ts";
 import { loadEvents } from "../intel/events.ts";
+import { optionsBoard } from "../options/read.ts";
 import { hlCandles } from "../sources/hyperliquid.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
@@ -114,7 +115,7 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:read",
     readOnly: true,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    run: (_a, c) => call(() => checkPacket({ kv: c.kv, now: now(c), candles: (coin, tf, hours) => hlCandles(coin, tf, hours, c.fetch, now(c)) })),
+    run: (_a, c) => call(() => checkPacket({ kv: c.kv, now: now(c), candles: (coin, tf, hours) => hlCandles(coin, tf, hours, c.fetch, now(c)), options: () => optionsBoard(c.fetch ?? fetch, now(c)) })),
   },
   {
     name: "checker_score",

@@ -253,7 +253,10 @@ describe("the packet", () => {
     const read = (now = NOW) => checkPacket({ kv, now, candles: async () => history() });
     const got = await read();
     expect(got.plans.map((p) => [p.coin, p.crowd, p.price?.px])).toEqual([["ETH", null, 97]]);
-    expect(got.plans[0]!.unknown).toEqual(["the crowd: its map is 45 minutes old"]);
+    expect(got.plans[0]!.unknown).toEqual(["the crowd: its map is 45 minutes old", "options and dealer gamma: the board could not be read"]);
+    const rows = [{ coin: "ETH", exp: NOW + 24 * H, k: 100, call: true, oi: 5, iv: 60, fwd: 100 }];
+    const [p] = (await checkPacket({ kv, now: NOW, candles: async () => history(), options: async () => ({ at: NOW, rows, trades: [], noFlow: [], gaps: [] }) })).plans;
+    expect([p!.options!.expiries, p!.options!.assumes.dealers.length > 0, p!.unknown.length]).toEqual([1, true, 1]);
     expect(got.charts["ETH 4h"]).toHaveLength(30);
     expect((await read(NOW + 5 * H)).plans[0]!.price).toBeNull();
     expect((await checkPacket({ kv, now: NOW, candles: async () => { throw new Error("down"); } })).plans[0]!.unknown).toContain("the price now");
