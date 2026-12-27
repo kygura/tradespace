@@ -200,7 +200,7 @@ describe("seed and rewrite", () => {
     const journal = new Journal(new MemoryKv());
     await seedThesis(journal, SEED, { now: NOW - 3_600_000 });
     const s = stub(msg([...searchBlocks(["https://farside.co.uk/btc/"]), { type: "text", text: JSON.stringify(MODEL_JSON), citations: null }]));
-    const deps = { env: { AI_BACKEND: "api", ANTHROPIC_API_KEY: "k", RESEARCH_MODEL: "claude-test" }, journal, now: NOW, messagesStream: s.call, readRegimeFn: async (_e: unknown, now: number) => ({ at: now, m: null, error: "off" }), collectFn: async () => ({ evidence: [REPORT, SNAP], notes: ["CoinGecko failed (429)."] }) };
+    const deps = { env: { ANTHROPIC_API_KEY: "k", RESEARCH_MODEL: "claude-test" }, journal, now: NOW, messagesStream: s.call, readRegimeFn: async (_e: unknown, now: number) => ({ at: now, m: null, error: "off" }), collectFn: async () => ({ evidence: [REPORT, SNAP], notes: ["CoinGecko failed (429)."] }) };
     const r = await updateThesis(deps);
     expect(r.status).toBe("written");
     if (r.status !== "written") return;
@@ -226,14 +226,14 @@ describe("seed and rewrite", () => {
     const journal = new Journal(new MemoryKv());
     await seedThesis(journal, SEED, { now: NOW - 3_600_000 });
     const s = stub(msg([{ type: "text", text: JSON.stringify({ ...MODEL_JSON, tldr: "", source_reads: [] }), citations: null }]));
-    await expect(updateThesis({ env: { AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, journal, now: NOW, messagesStream: s.call, readRegimeFn: async (_e, now) => ({ at: now, m: null, error: "off" }), collectFn: async () => ({ evidence: [SNAP], notes: [] }) })).rejects.toThrow("previous version stands");
+    await expect(updateThesis({ env: { ANTHROPIC_API_KEY: "k" }, journal, now: NOW, messagesStream: s.call, readRegimeFn: async (_e, now) => ({ at: now, m: null, error: "off" }), collectFn: async () => ({ evidence: [SNAP], notes: [] }) })).rejects.toThrow("previous version stands");
     expect((await new IntelStore(journal.kv).thesis())!.version).toBe(1);
   });
 
   test("a held lock means no second run", async () => {
     const journal = new Journal(new MemoryKv());
     await new IntelStore(journal.kv).lock(NOW);
-    const r = await updateThesis({ env: { AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, journal, now: NOW + 1000, messagesStream: stub().call, collectFn: async () => ({ evidence: [], notes: [] }) });
+    const r = await updateThesis({ env: { ANTHROPIC_API_KEY: "k" }, journal, now: NOW + 1000, messagesStream: stub().call, collectFn: async () => ({ evidence: [], notes: [] }) });
     expect(r.status).toBe("locked");
   });
 });

@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
-import { aiBackend } from "../src/ask/backend.ts";
+import Anthropic from "@anthropic-ai/sdk";
+import { apiError } from "../src/research/claude.ts";
+import { aiBackend, outOfCredit } from "../src/ask/backend.ts";
 import { askDue } from "../src/ask/schedule.ts";
 import { ASKS_PER_HOUR, ASK_WAIT_MS, NEVER, cleanSources, type AskView } from "../src/ask/service.ts";
+import { claudeEditor } from "../src/core/editor.ts";
 import { KeyStore, readAudit } from "../src/core/auth.ts";
 import { ResearchStore } from "../src/research/store.ts";
 
@@ -14,7 +17,7 @@ const T0 = Date.now();
 const MIN = 60_000;
 
 type Reply = () => Response | Promise<Response>;
-function setup(o: { env?: Record<string, string>; reply?: Reply } = {}) {
+function setup(o: { env?: Record<string, string>; reply?: Reply; api?: () => Promise<never>; http?: typeof fetch } = {}) {
   const fired: { url: string; text: string; auth: string }[] = [];
   const clock = { t: T0 };
   const h = { reply: o.reply ?? (() => Response.json({ claude_code_session_url: "https://claude.ai/code/session_x" })) };
@@ -30,8 +33,10 @@ function setup(o: { env?: Record<string, string>; reply?: Reply } = {}) {
       return h.reply();
     }) as never,
     ask: { now: () => clock.t, collectFn: async () => ({ evidence: [], notes: [] }) as never },
-    research: { hlContextsFn: async () => ({}) as never },
+    research: { hlContextsFn: async () => ({}) as never, ...(o.api && { messagesStream: async () => { throw apiError(await o.api!().catch((e: unknown) => e)); } }) },
+    ...(o.http && { visionFetch: o.http, agent: { editor: claudeEditor(env, journal.kv, o.http) } }),
     goals: { now: T0, fetch: (async () => new Response("", { status: 503 })) as never },
+    scanJob: { scanFn: (async () => ({ report: { generatedAt: new Date(clock.t).toISOString(), venues: {}, universe: [], ideas: [], watch: [], signals: {}, features: {} }, state: { hlOi: {}, sent: {} } })) as never, fetch: (async () => new Response("", { status: 503 })) as never },
     loadCandlesFn: (async () => new Map()) as never,
   });
   const call = async (path: string, init: RequestInit = {}) => {
@@ -47,11 +52,11 @@ const turn = (text: string) => ({ messages: [{ role: "user", text }] });
 const REVIEW = { findings: [{ title: "Stops held", detail: "Every loss was the planned one.", evidence: [] }], keep_doing: ["Write the plan first"], change: [] };
 
 describe("who answers", () => {
-  test("the routine by default, whatever API key is lying around; the API only when asked for", () => {
+  test("the API with a key, the routine without one", () => {
     expect(aiBackend(ON)).toBe("routine");
-    expect(aiBackend({ ...ON, ANTHROPIC_API_KEY: "a" })).toBe("routine");
-    expect(aiBackend({ ...ON, ANTHROPIC_API_KEY: "a", AI_BACKEND: "api" })).toBe("api");
-    expect(aiBackend({ ANTHROPIC_API_KEY: "a" })).toBe("off");
+    expect(aiBackend({ ...ON, ANTHROPIC_API_KEY: "a" })).toBe("api");
+    expect(aiBackend({ ANTHROPIC_API_KEY: "a" })).toBe("api");
+    expect(aiBackend({})).toBe("off");
     expect(aiBackend({ CLAUDE_ROUTINE_TOKEN: "t" })).toBe("off");
     expect(aiBackend({ AGENT_KEY: KEY })).toBe("off");
   });
@@ -187,6 +192,57 @@ describe("one question, start to answer", () => {
   });
 });
 
+const refusal = (status: number, type: string, message: string) => Anthropic.APIError.generate(status, { type: "error", error: { type, message } }, undefined, new Headers());
+const BROKE = () => refusal(400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.");
+
+describe("a key with no credits left", () => {
+  const CREDITLESS = { ANTHROPIC_API_KEY: "a" };
+  const api = () => Promise.reject(BROKE());
+  test("what counts: the account can't pay, and nothing else", () => {
+    expect(outOfCredit(BROKE())).toBe(true);
+    expect(outOfCredit(apiError(BROKE()))).toBe(true);
+    expect(outOfCredit(refusal(402, "billing_error", "payment"))).toBe(true);
+    for (const e of [refusal(401, "authentication_error", "invalid x-api-key"), refusal(429, "rate_limit_error", "slow down"), refusal(400, "invalid_request_error", "messages: too long"), refusal(529, "overloaded_error", "busy"), new Error("credit balance is too low"), null]) expect(outOfCredit(e)).toBe(false);
+  });
+  test("Simulate, a goal, the review and a plan go to the routine", async () => {
+    const s = setup({ env: CREDITLESS, api });
+    expect((await s.post("/api/branches/chat", turn("x"))).body.ask.kind).toBe("simulate");
+    const g = await s.post("/api/goals", { title: "Pass", statement: "By spring.", decompose: true });
+    expect(g.status).toBe(201);
+    expect(g.body.ask).toMatchObject({ kind: "goal", state: "running" });
+    expect((await s.post(`/api/goals/${g.body.goal.goal.id}/chat`, { text: "more" })).status).toBe(409);
+    expect((await s.post("/api/research/review", {})).status).toBe(202);
+    const saved = await s.post("/api/plans", { account: "propr", pair: "ETH", side: "long", ladder: [{ price: 1850, size: 1 }], stop: 1810, target: 1940 });
+    const r = await s.post(`/api/plans/${(saved.body.plan ?? saved.body.state.plans[0]).id}/research`, {});
+    expect(r.status).toBe(202);
+    // The API's refused try is not one of the plan's two.
+    expect(r.body.state.plans[0]).toMatchObject({ research_status: "running", research_attempts: 1 });
+    expect(s.fired.map((f) => f.text.split("\n")[0]!.split(" ")[2])).toEqual(["simulate", "goal", "review", "plan"]);
+  });
+  test("a screenshot and a journal edit too", async () => {
+    let calls = 0;
+    const http = (async () => (calls++, Response.json({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, { status: 400 }))) as unknown as typeof fetch;
+    const s = setup({ env: CREDITLESS, http });
+    const fd = new FormData();
+    fd.append("image", new File([new Uint8Array([1])], "a.png", { type: "image/png" }));
+    expect((await s.call("/api/screenshot", { method: "POST", body: fd })).body.ask).toMatchObject({ kind: "screenshot", state: "running" });
+    const { key } = await new KeyStore(s.journal.kv).create("writer", ["journal:read", "journal:write"]);
+    const made = await s.call("/api/v1/journal", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ kind: "lesson", raw: "waiting paid" }) });
+    expect(made.body.entry).toMatchObject({ body: "waiting paid", edit: { state: "running" } });
+    expect(calls).toBe(2);
+    // Neither refusal took one of the day's calls.
+    expect(Number(await s.journal.kv.get(`llm:calls:${new Date().toISOString().slice(0, 10)}`))).toBe(0);
+  });
+  test("any other refusal stays an error, and without a routine so does this one", async () => {
+    const s = setup({ env: CREDITLESS, api: () => Promise.reject(refusal(401, "authentication_error", "invalid x-api-key")) });
+    expect((await s.post("/api/branches/chat", turn("x"))).status).toBe(502);
+    expect(s.fired).toEqual([]);
+    const alone = setup({ env: { ...CREDITLESS, CLAUDE_ROUTINE_TOKEN: "" }, api });
+    expect((await alone.post("/api/branches/chat", turn("x"))).status).toBe(502);
+    expect(alone.fired).toEqual([]);
+  });
+});
+
 describe("when it goes wrong", () => {
   test("a routine that won't start fails at once, in plain words, and is never tried twice", async () => {
     const s = setup({ reply: () => new Response('{"error":"routine is paused"}', { status: 400 }) });
@@ -252,5 +308,23 @@ describe("the schedule", () => {
     expect(await run(kv, "2026-12-28T21:05:00Z")).toEqual(["thesis"]);
     expect(await run(kv, "2026-12-29T09:05:00Z")).toEqual(["note"]);
     expect(await run(kv, "2026-12-30T09:05:00Z", "running", { AI_SCHEDULE: "off" })).toEqual([]);
+  });
+});
+
+describe("the scheduled ones with a key", () => {
+  test("no credits: the scan hands them to the routine and doesn't wait for the API", async () => {
+    const s = setup({ env: { ANTHROPIC_API_KEY: "a", CRON_SECRET: "c", EVAL_REFRESH: "off" }, api: () => Promise.reject(BROKE()) });
+    s.clock.t = Date.parse("2026-12-29T09:05:00Z");
+    expect((await s.call("/api/cron/scan", { headers: { authorization: "Bearer c" } })).status).toBe(200);
+    for (let i = 0; i < 100 && !s.fired.length; i++) await Bun.sleep(20);
+    expect(s.fired.map((f) => f.text.split("\n")[0]!.split(" ")[2])).toEqual(["note"]);
+  });
+  test("any other API error: said in the log, not handed over, tried again at the next scan", async () => {
+    const s = setup({ env: { ANTHROPIC_API_KEY: "a", CRON_SECRET: "c", EVAL_REFRESH: "off" }, api: () => Promise.reject(refusal(529, "overloaded_error", "busy")) });
+    s.clock.t = Date.parse("2026-12-29T09:05:00Z");
+    expect((await s.call("/api/cron/scan", { headers: { authorization: "Bearer c" } })).status).toBe(200);
+    await Bun.sleep(300);
+    expect(s.fired).toEqual([]);
+    expect(await s.journal.kv.get("ask:due:note:2026-12-29")).toBeNull();
   });
 });

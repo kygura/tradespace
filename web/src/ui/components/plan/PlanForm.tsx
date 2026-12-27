@@ -483,11 +483,12 @@ export function PlanForm({
       // The plan as the screenshot found it: coin, side and prices (sizes follow the account by themselves).
       const plan = () => JSON.stringify([shownCoin.current, fRef.current.side, fRef.current.ladder.map((r) => r.price), fRef.current.stop, fRef.current.targets.map((t) => t.price)])
       const before = plan()
-      setShot({ text: 'Claude is reading the screenshot. This takes a few minutes; you can type the fields meanwhile.' })
+      setShot({ text: 'Reading the screenshot…' })
       try {
         const fd = new FormData()
         fd.append('image', await shrink(file))
         const r = await api<{ fields?: Record<string, unknown>; ask?: AskView }>('/api/screenshot', { form: fd })
+        if (r.ask) setShot({ text: 'Claude is reading the screenshot. This takes a few minutes; you can type the fields meanwhile.' })
         const a = r.ask ? await waitForAsk(r.ask.id, wait.signal) : null
         if (wait.signal.aborted) return
         if (a && a.state !== 'done') throw new Error(a.error ?? 'Claude never answered.')

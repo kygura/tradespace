@@ -62,7 +62,9 @@ reach the routine as low `idea_below_bar` items (and the Today page), and the wa
 
 ## Questions from the desk
 
-Everything else the desk wants from Claude goes the same way, one path for all of it (`src/ask`):
+Notes, reviews, plan research, the regime thesis, goal and Simulate chat, screenshots and journal edits go to the Anthropic
+API when `ANTHROPIC_API_KEY` is set. With no key, or when the API refuses because the account has no credits left, they come
+here, one path for all of it (`src/ask`). No setting chooses; every other API error stays an error (`src/ask/backend.ts`).
 
 1. A button, or the schedule, makes a question. The server gathers what it is about, keeps it under `ask:<id>` and fires the
    routine once with `ask <id> <kind>`. The text holds nothing private.
@@ -84,8 +86,8 @@ Everything else the desk wants from Claude goes the same way, one path for all o
 | `edit` | a journal entry from an agent | the entry's title and body |
 
 At most 20 questions an hour (6 of them edits), because the routine takes 30 starts an hour and the watch's wakes share them.
-One question per plan, goal, note, review and thesis at a time. `AI_SCHEDULE=off` stops the scheduled ones, `AI_BACKEND=api`
-with `ANTHROPIC_API_KEY` uses the API instead of the routine (then nothing is scheduled). The server needs
+One question per plan, goal, note, review and thesis at a time. `AI_SCHEDULE=off` stops the scheduled ones, whoever
+writes them. The server needs
 `CLAUDE_ROUTINE_TOKEN` and `AGENT_KEY`, both already used by the watch and the routine. Sources are the routine's own list:
 the server checks that they are links, not that a search returned them.
 

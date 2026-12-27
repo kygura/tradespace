@@ -1,10 +1,10 @@
 // bun run research note | review — write a desk note or the weekly review and save it to the journal's store (KV on
-// the local JSON files otherwise) over the Anthropic API. Needs AI_BACKEND=api and ANTHROPIC_API_KEY; KV_REST_API_URL / KV_REST_API_TOKEN to
+// the local JSON files otherwise) over the Anthropic API. Needs ANTHROPIC_API_KEY; KV_REST_API_URL / KV_REST_API_TOKEN to
 // reach the desk's Upstash store. Not rate-limited (the 30-minute gap is for the desk's button), but it respects the
 // lock, so it never runs alongside a generation the desk started.
 import { Journal, kvFromEnv } from "../journal/store.ts";
 import { ResearchError } from "./claude.ts";
-import { aiBackend } from "../ask/backend.ts";
+import { apiKey } from "../ask/backend.ts";
 import { LockedError, generate } from "./run.ts";
 
 const env = process.env as Record<string, string | undefined>;
@@ -15,8 +15,8 @@ async function main(): Promise<number> {
     console.error("Usage: bun run research note|review");
     return 2;
   }
-  if (aiBackend(env) !== "api") {
-    console.error("The server asks the Claude routine for notes and reviews (docs/routine.md). To write one from here over the API, set AI_BACKEND=api and ANTHROPIC_API_KEY.");
+  if (!apiKey(env)) {
+    console.error("ANTHROPIC_API_KEY is not set. Without it only the server can ask, through the Claude routine (docs/routine.md).");
     return 1;
   }
   const journal = new Journal(kvFromEnv(env));

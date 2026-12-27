@@ -178,7 +178,7 @@ AGENT_KEY = { secret = true }
 # ANTHROPIC_API_KEY = { secret = true }
 # CRON_SECRET = { secret = true }
 
-# The desk note, the review and the regime thesis are asked of the Claude routine by the server itself (src/ask/schedule.ts).
+# The desk note, the review and the regime thesis are started by the server itself (src/ask/schedule.ts).
 # Cron now on GitHub Actions (watch-replay.yml). Same UTC time. Uncomment it only after disabling its workflow.
 # [jobs.watch-replay]
 # service = "desk"

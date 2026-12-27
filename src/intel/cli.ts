@@ -3,10 +3,10 @@
 //   show [--json]          print the current thesis as Markdown (or JSON)
 //   collect                run the collectors and print what they found; writes nothing
 //   seed [file] [--force]  write the first version from a seed file (default src/intel/seed/weekly-tape-2026-11-18.json)
-// Needs AI_BACKEND=api and ANTHROPIC_API_KEY for update; KV_REST_API_URL / KV_REST_API_TOKEN for the desk's Upstash store (local JSON
+// Needs ANTHROPIC_API_KEY for update; KV_REST_API_URL / KV_REST_API_TOKEN for the desk's Upstash store (local JSON
 // files otherwise). INTEL_MARKDOWN=<path> also writes the Markdown there (the workflow's job summary).
 import { readFileSync, writeFileSync } from "node:fs";
-import { aiBackend } from "../ask/backend.ts";
+import { apiKey } from "../ask/backend.ts";
 import { Journal, kvFromEnv } from "../journal/store.ts";
 import { ResearchError } from "../research/claude.ts";
 import { renderThesis } from "./core/render.ts";
@@ -33,8 +33,8 @@ async function main(): Promise<number> {
   try {
     switch (cmd) {
       case "update": {
-        if (aiBackend(env) !== "api") {
-          console.error("The server asks the Claude routine for the rewrite (docs/routine.md). To rewrite from here over the API, set AI_BACKEND=api and ANTHROPIC_API_KEY.");
+        if (!apiKey(env)) {
+          console.error("ANTHROPIC_API_KEY is not set. Without it only the server can ask for the rewrite, through the Claude routine (docs/routine.md).");
           return 1;
         }
         console.log(`storage: ${journal.kv.kind}`);

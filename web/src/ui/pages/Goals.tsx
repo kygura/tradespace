@@ -11,7 +11,7 @@ import { GOALS, THESES } from '../../lib/places'
 // Goals (src/goals): any goal as a live tree on three horizons, down to trade proposals. Checks are written by code
 // (tape every 15 minutes, macro gate daily); a flip or a review coming due reaches him on the desk channel. He changes
 // the tree here directly (choose an option, mark reviewed, met or dropped) or by talking to the goal: Claude answers
-// and revises the tree itself, a few minutes later (lib/asks.ts). Nothing here places orders.
+// and revises the tree itself, at once or a few minutes later (lib/asks.ts). Nothing here places orders.
 
 const HORIZON_TITLE = { long: 'Long term', mid: 'Mid term', short: 'Now' } as const
 const KIND_TEXT: Record<GoalNode['kind'], string> = { objective: 'Goal', milestone: 'Step', thesis: 'Thesis', proposal: 'Trade idea', action: 'To do' }
@@ -192,7 +192,7 @@ function Chat({ id, turns, ask, enabled, onChanged }: { id: string; turns: GoalC
     <Panel>
       <PanelHeader title="Talk to this goal" />
       <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-2">
-        {all.length === 0 && <p className="m-0 text-xs text-text-secondary">Tell it what changed: a level you moved, a thesis, a decision, a step done. Claude answers in a few minutes and changes the steps itself.</p>}
+        {all.length === 0 && <p className="m-0 text-xs text-text-secondary">Tell it what changed: a level you moved, a thesis, a decision, a step done. Claude answers and changes the steps itself.</p>}
         <div className="flex flex-col gap-2 max-h-[28rem] overflow-y-auto">
           {all.slice(-30).map((t, i) =>
             t.role === 'user' ? (
@@ -212,7 +212,7 @@ function Chat({ id, turns, ask, enabled, onChanged }: { id: string; turns: GoalC
               </div>
             ),
           )}
-          {busy && <AskWait doing="Claude is working on it." />}
+          {running ? <AskWait doing="Claude is working on it." /> : sending && <SkeletonRows rows={2} />}
           {ask?.state === 'done' && <AskPr ask={ask} />}
           <div ref={end} />
         </div>
@@ -279,7 +279,7 @@ function NewGoal({ onCreated }: { onCreated: (id: string) => void }) {
       {error && <ErrorBlock message={error} />}
       <div className="flex justify-end">
         <Button tier="primary" type="submit" disabled={busy || !title.trim()}>
-          {busy ? 'Creating…' : 'Create and break down'}
+          {busy ? 'Breaking it down…' : 'Create and break down'}
         </Button>
       </div>
     </form>

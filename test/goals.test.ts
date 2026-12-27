@@ -274,7 +274,7 @@ describe("goal routes", () => {
   test("the list seeds the five-year goal; revise and chat work; chat is 503 without a key", async () => {
     const kv = new MemoryKv();
     const s = stub(toolUse("c1", { reason: "r", ops: [{ op: "update_goal", statement: "New statement" }] }), text("Done."));
-    const app = createApp({ env: { AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, journal: new Journal(kv), readRegimeFn: regime, research: { messagesStream: s.call }, goals: { now: T0, gate: gate(closed()) } });
+    const app = createApp({ env: { ANTHROPIC_API_KEY: "k" }, journal: new Journal(kv), readRegimeFn: regime, research: { messagesStream: s.call }, goals: { now: T0, gate: gate(closed()) } });
     const list = (await (await app(new Request("http://x/api/goals"))).json()) as { goals: { id: string }[]; chat: boolean };
     expect(list.goals.map((g) => g.id)).toEqual([FIVE_YEAR_ID]);
     expect(list.chat).toBe(true);

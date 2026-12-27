@@ -89,9 +89,9 @@ unless `--force`.
 
 ## Schedule
 
-The server asks the Claude routine for a full rewrite daily after its 21:05 UTC scan (`src/ask/schedule.ts`; docs/routine.md
-"Questions from the desk"). The next morning's desk note reads it as `regime_thesis`. `bun run intel update` does the same over
-the API with `AI_BACKEND=api`. The GitHub workflow is gone: it wrote to a store the server no longer reads.
+The server has it rewritten in full daily after its 21:05 UTC scan (`src/ask/schedule.ts`): over the API, or by the Claude
+routine with no key or no credits (docs/routine.md "Questions from the desk"). The next morning's desk note reads it as `regime_thesis`. `bun run intel update` does the same over
+the API. The GitHub workflow is gone: it wrote to a store the server no longer reads.
 
 With the API, rough cost at Opus 5.5 prices: a rewrite is about $0.50–1.00 (most of it search results read as input), so the daily
 run is roughly $15–30 a month.

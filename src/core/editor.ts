@@ -65,7 +65,7 @@ export function userTurn(r: EditRequest): string {
 
 class BadOutput extends Error {}
 
-/** The edit pass on the Claude API (AI_BACKEND=api; null otherwise, when the routine edits: src/ask/kinds.ts). `fetchFn` lets tests stub the HTTP layer. */
+/** The edit pass on the Claude API (null without ANTHROPIC_API_KEY: then the routine edits, src/ask/kinds.ts). `fetchFn` lets tests stub the HTTP layer. */
 export function claudeEditor(env: Record<string, string | undefined>, kv: Kv, fetchFn: typeof fetch = fetch): EditFn | null {
   const key = apiKey(env);
   if (!key) return null;
@@ -86,7 +86,7 @@ export function claudeEditor(env: Record<string, string | undefined>, kv: Kv, fe
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) throw new Error("edit pass: Claude API is rate limited, try again in a minute");
       if (e instanceof Anthropic.AuthenticationError) throw new Error("edit pass: Claude API rejected ANTHROPIC_API_KEY");
-      if (e instanceof Anthropic.APIError) throw new Error(`edit pass: Claude API ${`${e.status ?? ""} ${e.message}`.trim()}`);
+      if (e instanceof Anthropic.APIError) throw new Error(`edit pass: Claude API ${`${e.status ?? ""} ${e.message}`.trim()}`, { cause: e });
       throw e;
     }
     if (msg.stop_reason === "refusal") throw new Error(`edit pass: Claude declined (${msg.stop_details?.category ?? "unspecified"})`);

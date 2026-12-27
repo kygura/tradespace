@@ -34,11 +34,11 @@ const REVIEW_BUTTON = 'Run the review'
 
 const WORDS: Record<ResearchKind, { writing: string; failed: string }> = {
   note: {
-    writing: `Claude is writing today’s note. ${ASK_RUNNING}`,
+    writing: 'Claude is writing today’s note.',
     failed: 'The last note wasn’t written.',
   },
   review: {
-    writing: `Claude is writing the review. ${ASK_RUNNING}`,
+    writing: 'Claude is writing the review.',
     failed: 'The last review wasn’t written.',
   },
 }
@@ -63,7 +63,7 @@ export function GenerateStatus({ r, kind }: { r: Research; kind: ResearchKind })
   // A failed run stops mattering once a later one was written.
   const written = r.feed?.[kind]?.created ?? ''
   const failed = ask?.state === 'failed' && ask.createdAt > written ? `${w.failed} ${ask.error ?? ''}`.trim() : null
-  const text = running ? w.writing : r.message[kind] ?? failed
+  const text = running ? `${w.writing} ${ask?.state === 'running' ? ASK_RUNNING : 'It shows here when it’s done.'}` : r.message[kind] ?? failed
   if (!text) return null
   return (
     <div role="status" aria-live="polite" className="px-[var(--panel-pad)] py-2 text-sm text-text-secondary border-b border-border-subtle">

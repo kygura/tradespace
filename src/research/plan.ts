@@ -7,7 +7,7 @@
 // be tried once more (two attempts in all). A "running" one older than 6 minutes counts as failed (the request died).
 // Same machinery as the note (src/research/note.ts): streamed call, web search, structured output with the two-call
 // fallback, and only URLs that came back from the search kept as sources.
-import { apiKey } from "../ask/backend.ts";
+import { apiKey, canAsk, outOfCredit } from "../ask/backend.ts";
 import { regimeFit } from "../journal/regime.ts";
 import { thesisStale, type Thesis } from "../journal/thesis.ts";
 import { userTheses } from "../thesis/legacy.ts";
@@ -229,7 +229,7 @@ export type PlanResearchOutcome =
   | { kind: "missing" }
   | { kind: "blocked"; status: 400 | 409; error: string }
   | { kind: "done"; plan: Plan }
-  | { kind: "failed"; plan: Plan | null; error: string };
+  | { kind: "failed"; plan: Plan | null; error: string; /** The API account has no credits and the routine can be asked instead. */ handOver: boolean };
 
 type Claim = { kind: "claimed"; plan: Plan } | { kind: "missing" } | { kind: "blocked"; status: 400 | 409; error: string };
 
@@ -284,7 +284,9 @@ export async function researchPlan(id: string, deps: ResearchDeps, now = Date.no
     return plan ? { kind: "done", plan } : { kind: "missing" };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    const plan = await finish({ error }).catch(() => null);
-    return { kind: "failed", plan, error };
+    // Nothing was tried when the account can't pay: the routine takes this attempt over (src/journal/app.ts).
+    const handOver = outOfCredit(e) && canAsk(deps.env);
+    const plan = await finish({ error, uncounted: handOver }).catch(() => null);
+    return { kind: "failed", plan, error, handOver };
   }
 }

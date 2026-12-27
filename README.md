@@ -254,7 +254,7 @@ screen still loads. What the desk covers:
   daily limit and the floor comes from Propr's own equity. There is no background poller: a position opened and closed
   while the page is shut is picked up from its fills on the next load.
 - **Breakout:** typed by hand (one line or the fields), or from a screenshot: drop, paste or pick it, Claude reads the
-  position into the fields (the Claude routine, a few minutes), he checks them, and the gate runs as for a typed trade. Screenshots
+  position into the fields (over the API, or the routine in a few minutes), he checks them, and the gate runs as for a typed trade. Screenshots
   over 2000 px are scaled down in the browser (the function takes up to 4 MB).
 - **Regime:** the scanner's own read (Hyperliquid daily candles plus the cycle overlay), read hourly on page load and kept with
   the journal. It can only lower risk and cap Propr leverage.
@@ -273,11 +273,11 @@ so a reload or a cold instance keeps them, and there is no override. Code: `src/
 
 ### Who Claude is
 
-Every note, review, plan research, regime thesis, goal and Simulate answer, screenshot reading and journal edit is done
-by the Claude routine, with no Anthropic API key. The server writes the question down and starts the routine once; the
-routine reads it, answers over `/api/v1/asks/:id` with `AGENT_KEY`, and the page shows running, then the answer, or
-that it failed or was never answered (`src/ask`, docs/routine.md "Questions from the desk"). `AI_BACKEND=api` with
-`ANTHROPIC_API_KEY` brings the direct API calls back.
+Every note, review, plan research, regime thesis, goal and Simulate answer, screenshot reading and journal edit goes to
+the Anthropic API when `ANTHROPIC_API_KEY` is set. With no key, or when the API refuses because the account has no credits
+left, the Claude routine does it instead: the server writes the question down and starts the routine once, the routine reads it, answers over `/api/v1/asks/:id` with `AGENT_KEY`, and the page shows running, then the answer, or
+that it failed or was never answered (`src/ask`, docs/routine.md "Questions from the desk"). Any
+other API error stays an error. No setting chooses between the two.
 
 ### Research
 
@@ -290,7 +290,7 @@ ideas, open trades and theses, search the web (up to 8 searches) and write a cal
 **weekly review** (Mondays, and from its button) computes the week's numbers in code (`src/research/numbers.ts`,
 including `by_research`: closed trades grouped by their plan's research stance) and has Claude write findings with
 evidence from those numbers and the trades only. Both are saved to KV (`research:note(s)`, `research:review(s)`), one
-at a time (409 while one runs); the review button waits 30 minutes between runs (429). Without the routine (`CLAUDE_ROUTINE_TOKEN` and `AGENT_KEY`)
+at a time (409 while one runs); the review button waits 30 minutes between runs (429). Without `ANTHROPIC_API_KEY` and without the routine (`CLAUDE_ROUTINE_TOKEN` and `AGENT_KEY`)
 research is off (503).
 
 **Plan research** (`src/research/plan.ts`). After a plan is saved, the desk calls `POST /api/plans/:id/research`:
@@ -298,12 +298,12 @@ Claude researches that one coin and side (web search, up to 5; the regime, the c
 thesis, the plan's ladder, stop, target and note) and answers with a summary, what changed since the thesis, up to 4
 things that would prove the plan wrong beyond the stop, positioning, a stance (`supports`, `challenges`, `mixed`,
 relative to his own reasons) and sources (only URLs the search returned). Stored on the plan (`research`,
-`research_status` none / running / done / failed, `research_error`). Once per plan: 409 while running or done, 202 when
-it started, 404 for an unknown plan, 503 when Claude is off, 502 when it couldn't start (status `failed`; one retry, two
-attempts in all, a start that was refused not counted). One not answered in 20 minutes counts as failed. Advice only: never a block, never changes the checks.
+`research_status` none / running / done / failed, `research_error`). Once per plan: 409 while running or done, 200 with the research from the API, 202 when
+the routine started, 404 for an unknown plan, 503 when Claude is off, 502 when it couldn't start (status `failed`; one retry, two
+attempts in all, a start that was refused not counted). One not done in 6 minutes (20 for the routine) counts as failed. Advice only: never a block, never changes the checks.
 
 - The server asks for the note daily after its 09:05 UTC scan and for the review on Mondays (`src/ask/schedule.ts`; `AI_SCHEDULE=off` stops both).
-- `bun run research note` / `bun run research review` writes one from the command line, over the API only (`AI_BACKEND=api`).
+- `bun run research note` / `bun run research review` writes one from the command line, over the API only.
 - With the API: rough cost at Opus 5.5 prices ($4 / $20 per million tokens in / out, plus $10 per 1,000 searches): a note is about
   $0.30–0.60, a review about $0.05–0.25, a plan's research about $0.15–0.40.
 - **Daily LLM caps** (`src/llm-guard.ts`), shared by every Claude call (research, plan research, intel, Simulate chat,
@@ -340,9 +340,9 @@ book depth, yields, the calendar), so the model checks report figures against li
 - `bun run macro [--json|--gate]` prints the keyless macro block (`src/macro.ts`: FRED rates, curve, net liquidity, dollar, HY/VIX/MOVE, Treasury DTS, Polymarket FOMC odds, DefiLlama stablecoins, ECB/BoJ/M2, last CPI/NFP, risk-off tells, and the macro gate of `docs/five-year-plan.md` section 4, which `--gate` prints condition by condition; a dead source is a `macro gaps` entry). The routine and the brief read it at `GET /api/v1/macro` (30-minute in-process cache) instead of searching the web for those numbers.
 - `GET /api/public/briefing` (no key, no session) is the macro and news briefing the hourly trading brief reads first (`src/news/briefing.ts`): headlines from the last 24 h (`?hours=1..48`) off the RSS feeds of the Fed, BLS, Treasury, CNBC, MarketWatch, Yahoo Finance, Investing.com, FT, WSJ, investingLive, Reuters and Bloomberg (via Google News), CoinDesk, The Block, Cointelegraph and Decrypt, each tagged with its group and `shock`; the macro block above; and the release calendar from 24 h back to 7 days on. `?format=text` returns one item a line. Every part is public data; nothing is read from the store. A dead feed is listed under `feeds` with `ok: false`. `NEWS_FEEDS` (`id|group|https-url`, group one of policy, markets, crypto; comma separated) replaces the catalog, `off` turns headlines off. Headlines are cached in-process for 5 minutes and the response at the edge for 5 minutes.
 - `GET /api/public/relay` (no key, no session) is the one read for other routines: the execution routine's last run summaries and the desk's live setups, each with an id and when it was saved, only newer ones with `?after=<id>`, and with `?market=1` the data of the public snapshot, tape and briefing routes plus a `missing` list. Setups and levels only: the server leaves out accounts, sizes, balances, ids and keys (`src/relay/`; shape in docs/routine.md "The relay").
-- Goals (`src/goals`): any goal as a live tree on three horizons (long, mid, short) of objectives, milestones, theses, trade proposals (asset, side, timeframe, entry, stop, targets) and actions. Each node has a review cycle, machine checks (tape kinds from the thesis ledger, plus `gate_open`, `gate_condition`, `gate_phase`) and the options still open. The **Goals** page shows the tree and a chat with each goal: Claude answers and revises the tree itself, a few minutes later (`POST /api/goals/:id/chat`); every change is a logged revision. The Fly watch rechecks tape checks every 15 minutes; the daily goals job (the server's `goals` loop, 12:10 UTC) stores the weekly macro gate read (a `gate_change` desk event on a flip, `GATE_EVERY_WEEKS=2` for every two weeks), rechecks gate checks and queues due reviews. A check flipping queues a `goal_check` desk event (high on a proposal); nodes due queue one `goal_review` a day, which the routine reviews. The five-year plan is the first goal, seeded once (id `five-year`). `bun run goals [show <id>|pass]` lists goals, prints one, or runs the gate pass against the local store.
-- `bun run intel update [--if-new]` rewrites it over the API (`AI_BACKEND=api`); `show`, `collect` and `seed` are the other commands.
-- The server asks the routine for a rewrite daily after its 21:05 UTC scan. Optional on the server: `NOTION_TOKEN`, `INTEL_NOTION_PAGE_ID`
+- Goals (`src/goals`): any goal as a live tree on three horizons (long, mid, short) of objectives, milestones, theses, trade proposals (asset, side, timeframe, entry, stop, targets) and actions. Each node has a review cycle, machine checks (tape kinds from the thesis ledger, plus `gate_open`, `gate_condition`, `gate_phase`) and the options still open. The **Goals** page shows the tree and a chat with each goal: Claude answers and revises the tree itself (`POST /api/goals/:id/chat`); every change is a logged revision. The Fly watch rechecks tape checks every 15 minutes; the daily goals job (the server's `goals` loop, 12:10 UTC) stores the weekly macro gate read (a `gate_change` desk event on a flip, `GATE_EVERY_WEEKS=2` for every two weeks), rechecks gate checks and queues due reviews. A check flipping queues a `goal_check` desk event (high on a proposal); nodes due queue one `goal_review` a day, which the routine reviews. The five-year plan is the first goal, seeded once (id `five-year`). `bun run goals [show <id>|pass]` lists goals, prints one, or runs the gate pass against the local store.
+- `bun run intel update [--if-new]` rewrites it over the API; `show`, `collect` and `seed` are the other commands.
+- The server has it rewritten daily after its 21:05 UTC scan. Optional on the server: `NOTION_TOKEN`, `INTEL_NOTION_PAGE_ID`
   and `INTEL_FEEDS`.
 
 Code: `src/intel/` (`core/` is shared with Hypertrade).
@@ -449,7 +449,7 @@ They act on the store the environment names, so run them on the server for produ
 **Journal.** Entries (`lesson`, `market_note`, `trade_review`, `thesis`) keep the notes as sent in `raw`; Claude's
 edit pass writes `title` and `body` in his voice under the style rules in `src/core/editor.ts` (no dashes, no "isn't X, it's
 Y", no invented skeptic, no closing kicker, one idea, concrete levels and periods), with one retry if a lint still finds
-a banned pattern. `edit: false` skips it; the raw text is saved at once and the routine's edit replaces it
+a banned pattern. `edit: false` skips it; without the API the raw text is saved at once and the routine's edit replaces it
 when it comes (`edit` on the entry says running, done or failed; an entry changed meanwhile is left alone).
 Before saving, entries are compared word by word; a near-duplicate comes back as `status: "duplicate"`, and the caller
 repeats the call with `on_duplicate` `append`, `merge` or `create` and `duplicate_of`. Seed the first lessons with
@@ -572,7 +572,7 @@ replay the same branch from every week of its history to show how much the start
   input goes back to Claude as a tool error. Per branch the adapter normalizes weights, sorts moves, moves a start or a
   move to a coin's first candle and says so, and adds the perp and hindsight warnings. Claude gets the numbers, never
   the curves; the page gets the full runs. Follow-ups edit the last paths (the page sends them back with the thread).
-  `POST /api/branches/chat` `{ messages: [{ role, text, paths? }] }` → 202 `{ ask }`, polled at
+  `POST /api/branches/chat` `{ messages: [{ role, text, paths? }] }` → `{ reply, runs }` from the API, or from the routine 202 `{ ask }`, polled at
   `GET /api/asks/:id` until its `result` is `{ reply, runs }`; at most 12 tool calls per question; 503 when Claude is off, 502 when it couldn't start.
   Nothing is saved unless he presses SAVE AS BRANCH on a path. The thread lives in his browser only.
 - **Cash out** (`src/branches/liquidity.ts`, the **Cash out** tab of Simulate): one long perp trade at several position

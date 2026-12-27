@@ -60,7 +60,7 @@ set `PUBLIC_URL`; pass it with the other env on every deploy.
      env `DESK_STATE_DIR=/data/desk` and the three secrets. Ship a change with the same git sync, then
      `service_restart`.
    - **Managed:** `outpost up` in the repo root with `--env KV_REST_API_URL=... --env KV_REST_API_TOKEN=...
-     --env CLAUDE_ROUTINE_TOKEN=...`. It applies `ample.toml`: the `data` volume, the desk, and nothing that is
+     --env ANTHROPIC_API_KEY=...`. It applies `ample.toml`: the `data` volume, the desk, and nothing that is
      commented out.
 3. Copy `DESK_STATE_DIR` from the old host first, and delete the old service (`ample_service_delete`, not a stop)
    before the new one starts. Never two desk loops on the same accounts.

@@ -57,10 +57,10 @@ export function checkImage(image: Uint8Array, mediaType: string): void {
   if (image.byteLength > MAX_IMAGE_BYTES) throw new Error("Screenshot over 4 MB");
 }
 
-/** Reads it over the Anthropic API (AI_BACKEND=api). `fetchFn` is handed to the SDK client, so tests can stub the HTTP layer. */
+/** Reads it over the Anthropic API . `fetchFn` is handed to the SDK client, so tests can stub the HTTP layer. */
 export async function readScreenshot(image: Uint8Array, mediaType: string, env: Record<string, string | undefined>, kv: Kv, fetchFn: typeof fetch = fetch): Promise<ReadFields> {
   const key = apiKey(env);
-  if (!key) throw new Error("The API is not the AI backend: set AI_BACKEND=api and ANTHROPIC_API_KEY");
+  if (!key) throw new Error("ANTHROPIC_API_KEY is not set on the server");
   checkImage(image, mediaType);
   const client = new Anthropic({ apiKey: key, fetch: fetchFn, maxRetries: 1, timeout: 60_000 });
   // Unparseable output: one more try, then fail (each try is a counted call).
@@ -85,7 +85,7 @@ export async function readScreenshot(image: Uint8Array, mediaType: string, env: 
       }));
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) throw new Error("Claude API: rate limited, try again in a minute");
-      if (e instanceof Anthropic.APIError) throw new Error(`Claude API: ${`${e.status ?? ""} ${e.message}`.trim()}`);
+      if (e instanceof Anthropic.APIError) throw new Error(`Claude API: ${`${e.status ?? ""} ${e.message}`.trim()}`, { cause: e });
       throw e;
     }
     if (msg.stop_reason === "refusal") throw new Error(`Claude declined to read this image (${msg.stop_details?.category ?? "unspecified"})`);

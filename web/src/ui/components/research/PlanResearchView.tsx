@@ -20,7 +20,7 @@ export function PlanResearchView({ planId, plan, collapsed = false }: { planId: 
       return null
     case 'running':
       return (
-        <AskWait doing="Claude is researching this plan." />
+        plan?.research_until ? <AskWait doing="Claude is researching this plan." /> : <p role="status" className="m-0 text-sm text-text-secondary">Researching this plan…</p>
       )
     case 'message':
       return <p className="m-0 text-sm text-text-secondary">{view.text}</p>

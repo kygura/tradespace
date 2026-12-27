@@ -1,4 +1,5 @@
-// One path for everything the desk asks Claude: the server writes the question down, starts the Claude routine once
+// One path for everything the desk asks the Claude routine, which is who answers with no API key or no credits left on it
+// (src/ask/backend.ts): the server writes the question down, starts the Claude routine once
 // with the question's id, and the routine reads it, does the work and posts the answer back (/api/v1/asks/:id, with
 // AGENT_KEY; prompts/routine/ask.md). The page polls /api/asks/:id until it is answered, failed or overdue.
 //

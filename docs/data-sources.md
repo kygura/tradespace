@@ -54,7 +54,7 @@ retried.
 | RSS briefing (20 feeds) | Fed, BLS, Google News, CNBC, MarketWatch, Yahoo, Investing, FT, WSJ, CoinDesk, The Block, Cointelegraph, Decrypt | public | 24h headlines | `/api/public/briefing`, 5m cache | response only | failed feed listed `ok:false` |
 | RSS wire | CNBC, Dow Jones, CoinDesk, 2 Google News queries | public | shock headlines | watch, every 5m | `signals:queue` (`wire_shock`) | `allSettled` |
 | GitHub | contents / raw / commits | public (`RADAR_PUBLIC_READ=1`) | radar/*.json, narratives, events.json, glassnode-reports | watch (5m cache), desk (4h) | memory | last good copy kept; deployed copy as fallback |
-| Anthropic | routine fire, Messages with `AI_BACKEND=api` | `CLAUDE_ROUTINE_TOKEN`; `ANTHROPIC_API_KEY` optional | — | watch wakes; every question of `src/ask` | — | parked 1h on 4xx |
+| Anthropic | routine fire, Messages (web search) | `CLAUDE_ROUTINE_TOKEN`, `ANTHROPIC_API_KEY` | — | watch wakes; `src/ask` with no key or no credits | — | parked 1h on 4xx |
 | SQLite (Ample volume), Turso | KV store (`KV_SQLITE`, Upstash until Dec 20); history sink | env | — | the Ample process | — | SQLite: local file; Turso: never throws |
 
 ## Against the Perps Tape catalog

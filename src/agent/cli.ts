@@ -63,7 +63,7 @@ async function main() {
         out = await r.json();
       } else {
         const editor = claudeEditor(env, kv);
-        if (!editor) console.warn("Saving the raw text without the edit pass (it runs on the server, or here with AI_BACKEND=api and ANTHROPIC_API_KEY).");
+        if (!editor) console.warn("ANTHROPIC_API_KEY is not set: saving the raw text without the edit pass");
         out = await new AgentJournal(kv, editor).add(parseAddInput(body, "agent:claude"));
       }
       const o = out as { status?: string; entry?: { id: string; title: string; body: string }; duplicate?: { id: string }; edit_error?: string; error?: string };

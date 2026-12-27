@@ -47,13 +47,13 @@ import { parseThesisInput, cleanCoin, type Thesis } from "./thesis.ts";
 import { userTheses } from "../thesis/legacy.ts";
 import { thesisErrorResponse, thesisService } from "../thesis/service.ts";
 import { closeThesis, readMemory } from "../thesis/ledger.ts";
-import { AI_OFF, aiBackend, apiKey } from "../ask/backend.ts";
+import { AI_OFF, aiBackend, apiKey, canAsk, outOfCredit } from "../ask/backend.ts";
 import { PlanBlocked, askKinds } from "../ask/kinds.ts";
 import { askDue } from "../ask/schedule.ts";
-import { AskBusy, AskLimit, AskMissing, askService, type AskKind } from "../ask/service.ts";
+import { AskBusy, AskLimit, AskMissing, askService, type AskKind, type AskView } from "../ask/service.ts";
 import { LockedError, generate, type ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
-import type { IntelDeps } from "../intel/run.ts";
+import { updateThesis, type IntelDeps } from "../intel/run.ts";
 import { IntelStore } from "../intel/store.ts";
 import { maybeRefreshEval, type RefreshOptions } from "../eval/refresh.ts";
 import { evalFeed } from "../eval/service.ts";
@@ -129,6 +129,8 @@ export type AppDeps = {
   scanJob?: Omit<ScanJobDeps, "env" | "kv">;
   /** The fetch the "Ask Claude" button's routine call uses (tests). */
   routineFetch?: Fetch;
+  /** The HTTP layer of the screenshot reader's API call (tests). */
+  visionFetch?: typeof fetch;
   /** The clock and the thesis collectors of what the desk asks the routine (tests). */
   ask?: { now?: () => number; collectFn?: IntelDeps["collectFn"] };
   /** Stand-ins for the agent API's edit pass, network and clock (tests). */
@@ -260,7 +262,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
   const ledger = thesisService(journal.kv);
-  // Who Claude is here: the routine unless AI_BACKEND=api (src/ask/backend.ts).
+  // Who is asked first: the API with a key, else the routine; the routine too when the API's credits are gone (src/ask/backend.ts).
   const backend = aiBackend(env);
   const aiOn = backend !== "off";
   const goalsNow = () => deps.goals?.now ?? Date.now();
@@ -290,6 +292,19 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       throw e;
     }
   };
+  /** The API's answer where there is a key; the routine's where there is none or the account has no credits left. */
+  const apiOrRoutine = async (api: () => Promise<Response>, routine: () => Promise<Response>): Promise<Response> => {
+    if (backend !== "api") return routine();
+    try {
+      return await api();
+    } catch (e) {
+      if (!outOfCredit(e) || !canAsk(env)) throw e;
+      console.warn("claude: the API account has no credits left, asking the routine");
+      return routine();
+    }
+  };
+  /** The routine is still on an earlier question about this: the API must not answer beside it. */
+  const stillAsked = async (kind: AskKind, subject: string) => ((await asks.running(kind, subject)) ? json({ error: "Claude is already working on this. The answer shows here when it’s done.", running: true }, 409) : null);
   const aiOff = () => json({ enabled: false, error: AI_OFF }, 503);
   /** The edit pass on the agents' journal, when the routine does it. */
   const editLater: EditLater = async (x) => {
@@ -302,7 +317,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     }
   };
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
-  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, stale: deps.server?.stale, sectors: deps.server?.sectors, asks, editLater: backend === "routine" ? editLater : null, ...(deps.agent ?? {}) });
+  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, stale: deps.server?.stale, sectors: deps.server?.sectors, asks, editLater: canAsk(env) ? editLater : null, ...(deps.agent ?? {}) });
 
   // ---------- state ----------
 
@@ -1022,15 +1037,18 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         if (method !== "POST") return bad("Method not allowed", 405);
         if (!(await journal.read()).plans.some((x) => x.id === id)) return bad("No such plan", 404);
         if (!aiOn) return aiOff();
-        if (backend === "routine") {
-          const p = (await journal.read()).plans.find((x) => x.id === id)!;
+        const askPlan = async () => {
+          const p = (await journal.read()).plans.find((x) => x.id === id);
+          if (!p) return bad("No such plan", 404);
           const block = researchBlocked(p, askNow());
           if (block) return bad(block.error, block.status);
           return askRoutine("plan", { subject: id, input: id }, async () => ({ state: await fullState() }));
-        }
+        };
+        if (backend === "routine") return askPlan();
         const out = await researchPlan(id, { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, Date.now());
         if (out.kind === "missing") return bad("No such plan", 404);
         if (out.kind === "blocked") return bad(out.error, out.status);
+        if (out.kind === "failed" && out.handOver) return askPlan();
         if (out.kind === "failed") return json({ error: out.error, plan: out.plan, state: await fullState() }, 502);
         return json({ plan: out.plan, research: out.plan.research, state: await fullState() });
       }
@@ -1270,10 +1288,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
       const turns = parseTurns(b?.messages);
       if ("error" in turns) return bad(turns.error);
-      if (backend === "routine") return askRoutine("simulate", { question: turns.at(-1)!.text, input: turns });
       try {
-        const call = researchDeps?.messagesStream ?? sdkStream(apiKey(env)!, { kv: journal.kv, env });
-        return json(await simChat(turns, { call, model: researchModel(env), loadCandles: candleLoader(), now: Date.now }));
+        return await apiOrRoutine(async () => {
+          const call = researchDeps?.messagesStream ?? sdkStream(apiKey(env)!, { kv: journal.kv, env });
+          return json(await simChat(turns, { call, model: researchModel(env), loadCandles: candleLoader(), now: Date.now }));
+        }, () => askRoutine("simulate", { question: turns.at(-1)!.text, input: turns }));
       } catch (e) {
         if (e instanceof LlmCapError) return bad(e.message, 429);
         if (e instanceof ResearchError) return bad(e.message, 502);
@@ -1601,12 +1620,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
           const goal = await goals.create(b, "operator");
           if (b?.decompose !== true || !aiOn) return json({ goal }, 201);
-          if (backend === "routine") {
-            // The goal is saved either way; the page shows the question running, or why it didn't start.
-            const r = await askRoutine("goal", { subject: goal.goal.id, question: DECOMPOSE_PROMPT, input: DECOMPOSE_PROMPT });
-            return json({ goal, created: true, ...((await r.json()) as object) }, 201);
-          }
-          return json({ ...(await chatWith(goal.goal.id, DECOMPOSE_PROMPT)), created: true }, 201);
+          return await apiOrRoutine(
+            async () => json({ ...(await chatWith(goal.goal.id, DECOMPOSE_PROMPT)), created: true }, 201),
+            async () => {
+              // The goal is saved either way; the page shows the question running, or why it didn't start.
+              const r = await askRoutine("goal", { subject: goal.goal.id, question: DECOMPOSE_PROMPT, input: DECOMPOSE_PROMPT });
+              return json({ goal: await goals.view(goal.goal.id), created: true, ...((await r.json()) as object) }, 201);
+            },
+          );
         }
         if (gid && !action && method === "GET") return json({ goal: await goals.view(gid), chat: await goals.chat(gid), chatEnabled: aiOn, ask: await asks.latest("goal", gid) });
         if (gid && !action && method === "DELETE") return (await goals.remove(gid), json({ ok: true }));
@@ -1616,13 +1637,18 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
           if (typeof b?.text !== "string") return bad("Send {text}");
           await goals.read(gid);
-          if (backend === "routine") {
-            const text = b.text.trim();
-            if (!text) return bad("Type a message");
-            if (text.length > GOAL_MAX_TEXT) return bad(`At most ${GOAL_MAX_TEXT} characters`);
-            return await askRoutine("goal", { subject: gid, question: text, input: text });
-          }
-          return json(await chatWith(gid, b.text));
+          const text = b.text;
+          const busy = await stillAsked("goal", gid);
+          if (busy) return busy;
+          return await apiOrRoutine(
+            async () => json(await chatWith(gid, text)),
+            async () => {
+              const t = text.trim();
+              if (!t) return bad("Type a message");
+              if (t.length > GOAL_MAX_TEXT) return bad(`At most ${GOAL_MAX_TEXT} characters`);
+              return askRoutine("goal", { subject: gid, question: t, input: t });
+            },
+          );
         }
         return bad("Method not allowed", 405);
       } catch (e) {
@@ -1654,9 +1680,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (await research.running("review", now)) return json({ error: "A weekly review is already being written.", running: true }, 409);
       const soon = await research.tooSoon("review", now);
       if (soon) return json({ error: `The last weekly review was written at ${soon.last_created.slice(11, 16)} UTC. The next one can be written from ${soon.retry_at.slice(11, 16)} UTC.`, ...soon }, 429);
-      if (backend === "routine") return askRoutine("review", { subject: "review", input: null });
+      const busy = await stillAsked("review", "review");
+      if (busy) return busy;
       try {
-        return json({ review: await generate("review", { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, now) });
+        return await apiOrRoutine(
+          async () => json({ review: await generate("review", { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, now) }),
+          () => askRoutine("review", { subject: "review", input: null }),
+        );
       } catch (e) {
         if (e instanceof LockedError) return json({ error: e.message, running: true }, 409);
         if (e instanceof LlmCapError) return bad(e.message, 429);
@@ -1710,24 +1740,41 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const f = form.get("image");
       if (!(f instanceof File)) return bad("No image");
       if (f.size > MAX_IMAGE_BYTES) return bad("Screenshot over 4 MB", 413);
-      if (backend === "routine") {
-        const bytes = new Uint8Array(await f.arrayBuffer());
-        try {
-          checkImage(bytes, f.type);
-        } catch (e) {
-          return bad((e as Error).message);
-        }
-        return askRoutine("screenshot", { input: { type: f.type, bytes } });
-      }
+      const bytes = new Uint8Array(await f.arrayBuffer());
       try {
-        const fields = await readScreenshot(new Uint8Array(await f.arrayBuffer()), f.type, env, journal.kv);
-        return json({ fields });
+        return await apiOrRoutine(
+          async () => json({ fields: await readScreenshot(bytes, f.type, env, journal.kv, deps.visionFetch) }),
+          async () => {
+            try {
+              checkImage(bytes, f.type);
+            } catch (e) {
+              return bad((e as Error).message);
+            }
+            return askRoutine("screenshot", { input: { type: f.type, bytes } });
+          },
+        );
       } catch (e) {
         return bad(e instanceof Error ? e.message : String(e), e instanceof LlmCapError ? 429 : 502);
       }
     }
 
     return bad("Not found", 404);
+  }
+
+  /** One scheduled note, review or thesis (src/ask/schedule.ts): "written" by the API, or the question the routine got. */
+  async function writeDue(kind: "note" | "review" | "thesis"): Promise<AskView | "written"> {
+    const routine = () => asks.start(kind, { subject: kind, input: null });
+    if (backend !== "api") return routine();
+    try {
+      const d = { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) };
+      if (kind === "thesis") await updateThesis({ ...d, ...(deps.ask?.collectFn ? { collectFn: deps.ask.collectFn } : {}) });
+      else if (kind === "note") await generate("note", d);
+      else await generate("review", d);
+      return "written";
+    } catch (e) {
+      if (outOfCredit(e) && canAsk(env)) return routine();
+      throw e;
+    }
   }
 
   async function cronScan(req: Request): Promise<Response> {
@@ -1743,10 +1790,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const ev = await (fn ?? maybeRefreshEval)({ env, kv: journal.kv, fetch: deps.scanJob?.fetch, ...rest }).catch((e) => ({ status: "failed", notes: [e instanceof Error ? e.message : String(e)] }));
       res.log.push(`eval: ${ev.status}${ev.notes.length ? ` (${ev.notes.slice(0, 4).join("; ")})` : ""}`);
     }
-    if (backend === "routine") {
-      await asks.sweep().catch((e: unknown) => res.log.push(`asks: ${e instanceof Error ? e.message : e}`));
-      const due = await askDue({ kv: journal.kv, env, now: askNow(), ask: (kind) => asks.start(kind, { subject: kind, input: null }) }).catch((e: unknown) => [String(e)]);
-      if (due.length) res.log.push(`claude: ${due.join("; ")}`);
+    if (canAsk(env)) await asks.sweep().catch((e: unknown) => res.log.push(`asks: ${e instanceof Error ? e.message : e}`));
+    if (aiOn) {
+      const due = askDue({ kv: journal.kv, env, now: askNow(), ask: writeDue }).catch((e: unknown) => [String(e)]);
+      // The API writes for minutes, and the scan's answer doesn't wait for it; asking the routine takes seconds.
+      if (backend === "api") void due.then((d) => d.length && console.log(`claude: ${d.join("; ")}`));
+      else for (const line of await due) res.log.push(`claude: ${line}`);
     }
     console.log(res.log.join("\n"));
     return json({ status: "done", generatedAt: res.report.generatedAt, ideas: res.report.ideas.length, log: res.log });

@@ -55,6 +55,8 @@ export interface Plan {
   research_error?: string | null
   /** How many research runs this plan has had; a failed one can be tried again while this is under 2. */
   research_attempts?: number
+  /** Set while the Claude routine is the one researching: it has until then. */
+  research_until?: string | null
 }
 
 export interface CoinCooldown {

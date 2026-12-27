@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { Tag, Button, DataTable, ErrorBlock, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, StatCell, type Column } from '../components'
+import { Tag, Button, DataTable, ErrorBlock, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
 import { BranchCalendar } from './BranchCalendar'
 import { CashOut } from './CashOut'
 import { SaveButton } from './SaveButton'
@@ -305,7 +305,7 @@ function SimulateChat() {
         <Panel>
           <PanelHeader title="Simulating…" />
           <PanelBody className="p-[var(--panel-pad)]">
-            <AskWait doing="Claude is setting up the paths and running them." />
+            {waiting ? <AskWait doing="Claude is setting up the paths and running them." /> : <SkeletonRows rows={3} />}
           </PanelBody>
         </Panel>
       )}

@@ -277,7 +277,7 @@ export const framesApi = {
 export const research = {
   /** The latest note and review. An older server answers 404. */
   get: () => api<ResearchFeed>('/api/research'),
-  /** Asks for the weekly review now: a few minutes, answered with the running question. 409 while one runs, 429 when the last is recent, 503 when off. The
+  /** Runs the weekly review now: the review, or the running question when the routine writes it. 409 while one runs, 429 when the last is recent, 503 when off. The
    *  daily note has no button: it arrives on its schedule only. */
   review: () => api<{ review?: WeeklyReview; ask?: AskView }>('/api/research/review', { method: 'POST', body: {} }),
 }

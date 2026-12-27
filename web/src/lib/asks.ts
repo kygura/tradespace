@@ -1,4 +1,5 @@
-// What the desk asked Claude (src/ask): the server starts the Claude routine and the page waits for the answer here. One
+// What the desk asked the Claude routine (src/ask): with no API key, or no credits left on it, the server starts the
+// routine and the page waits for the answer here. One
 // waiter for every page that asks. It takes minutes, not seconds: the page says so, and the server keeps the question, so
 // leaving the page loses nothing. A question that is never answered comes back failed from the server.
 import { useEffect, useRef } from 'react'
