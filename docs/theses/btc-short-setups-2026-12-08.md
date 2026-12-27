@@ -1,4 +1,4 @@
-# BTC short setups: short now vs squeeze first (8 Dec 2026)
+# RETIRED 9 Dec 2026: BTC short setups: short now vs squeeze first (8 Dec 2026)
 
 Status: **RETIRED 9 Dec 11:30 UTC, replaced by setup C in the setups inbox (`setups_inbox`, BTC short).** A: price is above its
 invalidation. B: rungs 1-2 sit under the 9 Dec price (they would fill at market) and rung 1 alone pays 1.55-1.57R after

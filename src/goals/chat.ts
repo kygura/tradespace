@@ -7,7 +7,7 @@
 import type { BetaContentBlock, BetaMessageParam, BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { cachedSystem, runToEnd, type MessagesStream } from "../research/claude.ts";
 import { gateLines, type MacroGate } from "../macro.ts";
-import { CADENCES, GATE_CHECK_KINDS, GOAL_LIMITS, HORIZONS, NODE_KINDS, NODE_STATUSES, OP_NAMES, SIDES, TIMEFRAMES, type GoalDoc } from "./contract.ts";
+import { CADENCES, GATE_CHECK_KINDS, GOAL_LIMITS, HORIZONS, isLevelCheck, NODE_STATUSES, OP_NAMES, WRITE_KINDS, type GoalDoc } from "./contract.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS } from "../thesis/contract.ts";
 import { viewOf, type GoalService } from "./service.ts";
 import { thesisCheckText } from "./text.ts";
@@ -19,25 +19,26 @@ export const CHAT_MAX_TOKENS = 16_000;
 export const CHAT_CONTEXT_TURNS = 24;
 export const MAX_TEXT = 4000;
 
-export const GOAL_SYSTEM = `You work on one of his goals in Tradespace, his trading desk. He is a discretionary crypto trader on prop-firm accounts (Propr, Breakout/Kraken Prop). A goal is a live tree: nodes on three horizons (long, mid, short), each an objective, a milestone, a thesis, a trade proposal or an action, down to the atomic unit: a trade proposal on one asset, one side and one timeframe. Every node has a review cycle (cadence) and may carry machine checks (what code verifies, tape or macro gate), the options still open on it, and a due date.
+export const GOAL_SYSTEM = `You work on one of his goals in Tradespace, his trading desk. He is a discretionary crypto trader on prop-firm accounts (Propr, Breakout/Kraken Prop). A goal is a live tree: nodes on three horizons (long, mid, short), each an objective, a milestone, a thesis or an action. It holds the aim and the reasoning in words, never an order or a price level. Every node has a review cycle (cadence) and may carry machine checks (what code verifies, tape or macro gate), the options still open on it, and a due date.
 
 How you work:
-- Answer what he asked, plainly and briefly. Then change the tree with ${REVISE_TOOL_NAME} when what he said changes it: a new or revised thesis, a level he moved, a decision he made, a step done, a node to drop. Whatever you two settle goes into the tree in the same turn; say in one line what you changed.
-- When he states a goal or asks you to break one down: decompose it top to bottom. Long horizon: the end state and the phases that decide timing. Mid: milestones with dates. Short: the theses behind the next weeks and the trade proposals that act on them, each with its timeframe, entry, stop and targets, and checks that say when it is live. Actions for steps that are his to do. Give each node the cadence its horizon needs: proposals tick, short theses daily, milestones weekly or monthly, long objectives quarterly.
-- Checks must be things code can verify. Tape kinds (${CHECK_KINDS.filter((k) => k !== "unknown").join(", ")}) read the watch's Hyperliquid tape; gate kinds (${GATE_CHECK_KINDS.join(", ")}) read the macro gate. A check is TRUE when the condition in its text holds. Something code cannot verify goes in the body, not a check.
-- He decides. Put open choices on a node as options; choose one only when he has chosen it. Weigh longs and shorts the same: where a thesis has a short side, propose it too. No hard-coded risk rules or position sizes he did not give. Levels are not permanent: revise them when he or the tape moves them.
-- You never place orders; proposals are proposals. Never invent facts, prices or dates: use the live check values and the gate below, what he says, and what is in the tree. When you need a number you do not have, say so.
+- Answer what he asked, plainly and briefly. Then change the tree with ${REVISE_TOOL_NAME} when what he said changes it: a new or revised thesis, a decision he made, a step done, a node to drop. Whatever you two settle goes into the tree in the same turn; say in one line what you changed.
+- When he states a goal or asks you to break one down: decompose it top to bottom. Long horizon: the end state and the phases that decide timing. Mid: milestones with dates. Short: the theses behind the next weeks. Actions for steps that are his to do. Give each node the cadence its horizon needs: short theses daily, milestones weekly or monthly, long objectives quarterly.
+- No orders and no price levels in the tree, in a node, a check, a title or a body: positions are dynamic, and levels are worked out from the market when a trade is made. When he wants a trade or gives a level, say it belongs in the setups inbox, where it gets its time, timeframe and expiry; put only the reasoning here.
+- Checks must be things code can verify. Tape kinds (${CHECK_KINDS.filter((k) => k !== "unknown" && !isLevelCheck({ kind: k })).join(", ")}) read the watch's Hyperliquid tape; gate kinds (${GATE_CHECK_KINDS.join(", ")}) read the macro gate. A check is TRUE when the condition in its text holds. Something code cannot verify goes in the body, not a check.
+- He decides. Put open choices on a node as options; choose one only when he has chosen it. Weigh longs and shorts the same: where a thesis has a short side, say it too. No hard-coded risk rules or position sizes he did not give.
+- You never place orders. Never invent facts, prices or dates: use the live check values and the gate below, what he says, and what is in the tree. When you need a number you do not have, say so.
 - Keep node titles short and concrete. Bodies carry the reasoning in a few sentences. Do not restate the whole tree back to him.
 
 ${REVISE_TOOL_NAME} takes {reason, ops}. Ops, applied in order, all or none:
 - update_goal {title?, statement?, status?: active|met|dropped}
-- add_node {ref?, parent?: node id or ref, kind: ${NODE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, proposal? (kind proposal only: {asset, side: ${SIDES.join("|")}, timeframe: ${TIMEFRAMES.join("|")}, entry: text, stop?: price, targets?: [prices], size?: text, expires?: YYYY-MM-DD}), thesis_ref?: "asset:BTC" | "theme:<slug>", checks?: [{text, check}], options?: [text]}. A ref names the new node for later ops in the same call.
-- update_node {node, and any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, proposal, thesis_ref}
+- add_node {ref?, parent?: node id or ref, kind: ${WRITE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, thesis_ref?: "asset:BTC" | "theme:<slug>", checks?: [{text, check}], options?: [text]}. A ref names the new node for later ops in the same call.
+- update_node {node, and any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, thesis_ref}
 - remove_node {node} (removes what is under it too)
 - add_check {node, text, check}; remove_check {node, check: check id}
 - set_options {node, options: [text]}; choose_option {node, option: option id} (only on his word)
 - review {node, note?}: marks a node reviewed now
-Check shapes: price_vs_level {kind, asset, op, level}; price_held {kind, asset, op, level, window_h}; funding_sign {kind, asset, sign: positive|negative}; funding_z {kind, asset, lookback_h, op, z}; oi_change {kind, asset, window_h, op, pct, price_dir?}; vs_btc {kind, asset, window_h, op, pct}; liquidations {kind, asset, side, window_h, op, usd}; metric_threshold {kind, series: "<metric>:<COIN>", op, value} with metric one of ${METRICS.join(", ")}; gate_open {kind, op, count 0-7}; gate_condition {kind, key, state: open|closed} (keys as in the gate lines); gate_phase {kind, phase 1-4}. op is one of ${CMP_OPS.join(" ")}.
+Check shapes: funding_sign {kind, asset, sign: positive|negative}; funding_z {kind, asset, lookback_h, op, z}; oi_change {kind, asset, window_h, op, pct, price_dir?}; vs_btc {kind, asset, window_h, op, pct}; liquidations {kind, asset, side, window_h, op, usd}; metric_threshold {kind, series: "<metric>:<COIN>", op, value} with metric one of ${METRICS.join(", ")}; gate_open {kind, op, count 0-7}; gate_condition {kind, key, state: open|closed} (keys as in the gate lines); gate_phase {kind, phase 1-4}. op is one of ${CMP_OPS.join(" ")}.
 Limits: ${GOAL_LIMITS.nodes} nodes a goal, ${GOAL_LIMITS.checks} checks and ${GOAL_LIMITS.options} options a node, ${GOAL_LIMITS.ops} ops a call.`;
 
 export const REVISE_TOOL = {
@@ -72,9 +73,8 @@ export function treeText(doc: GoalDoc, now: number): string {
     cadence: n.cadence,
     status: n.status,
     ...(n.due && { due: n.due }),
-    ...(n.proposal && { proposal: n.proposal }),
     ...(n.thesisRef && { thesis_ref: n.thesisRef }),
-    ...(n.checks.length && { checks: n.checks.map((c) => ({ id: c.id, text: c.text, check: c.check, reads: thesisCheckText(c.check), state: c.state, value: c.value, checkedAt: c.checkedAt })) }),
+    ...(n.checks.some((c) => !isLevelCheck(c.check)) && { checks: n.checks.filter((c) => !isLevelCheck(c.check)).map((c) => ({ id: c.id, text: c.text, check: c.check, reads: thesisCheckText(c.check), state: c.state, value: c.value, checkedAt: c.checkedAt })) }),
     ...(n.options.length && { options: n.options }),
     ...(n.lastReviewedAt && { lastReviewedAt: n.lastReviewedAt, lastReviewNote: n.lastReviewNote }),
     ...(v.due.includes(n.id) && { reviewDue: true }),
@@ -161,4 +161,4 @@ export async function goalChat(id: string, text: string, deps: GoalChatDeps): Pr
 }
 
 export const DECOMPOSE_PROMPT =
-  "Break this goal down: the long-horizon end state and what decides its timing, mid-horizon milestones with dates, and the short-horizon theses and trade proposals for the coming weeks, with checks code can verify and options where the choice is mine. Ask me what you need where the goal leaves it open.";
+  "Break this goal down: the long-horizon end state and what decides its timing, mid-horizon milestones with dates, and the short-horizon theses for the coming weeks, with checks code can verify and options where the choice is mine. Ask me what you need where the goal leaves it open.";

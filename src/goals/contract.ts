@@ -1,8 +1,8 @@
 // Goals: any big goal as a live tree. A goal splits into nodes on three horizons (long, mid, short); a node is an
-// objective, a milestone, a thesis, a trade proposal or an action, down to the atomic unit: a proposal on one asset, one
-// side and one timeframe. Every node has a review cycle (its cadence) and may carry machine checks, the options still
-// open on it and, for a proposal, its entry, stop and targets. The tree changes only by revisions: a list of ops with a
-// reason and an author (he on the page, Claude in the goal's chat or through the agent API, or the system), appended
+// objective, a milestone, a thesis or an action. It holds the aim and the reasoning, never an order or a price level: a
+// setup goes to the inbox (src/desk/inbox.ts) with its time and expiry, and a revision that carries one is refused.
+// Every node has a review cycle (its cadence) and may carry machine checks and the options still open on it. The tree
+// changes only by revisions: a list of ops with a reason and an author (he on the page, Claude in the goal's chat or through the agent API, or the system), appended
 // to the goal's log. Check states are written by the rechecks (src/goals/recheck.ts), never by an op.
 //
 // This file is the contract: types, limits and the hand-written parsers every writer goes through. Bad input is a
@@ -23,7 +23,6 @@ export const GOAL_LIMITS = {
   options: 6,
   option: 200,
   checkText: 300,
-  targets: 6,
   revisions: 300,
   goals: 50,
 } as const;
@@ -32,6 +31,8 @@ export const HORIZONS = ["long", "mid", "short"] as const;
 export type Horizon = (typeof HORIZONS)[number];
 export const NODE_KINDS = ["objective", "milestone", "thesis", "proposal", "action"] as const;
 export type NodeKind = (typeof NODE_KINDS)[number];
+/** The kinds a revision may write. `proposal` is only on goals from before 27 Dec 2026, retired (src/goals/retire.ts). */
+export const WRITE_KINDS = ["objective", "milestone", "thesis", "action"] as const satisfies readonly NodeKind[];
 /** How often a node is reviewed. `tick`: its checks follow the watch's tape every few minutes and it is never queued
  * for review. The others queue a review once that long has passed since the last one. */
 export const CADENCES = ["tick", "daily", "weekly", "biweekly", "monthly", "quarterly"] as const;
@@ -55,6 +56,9 @@ export const GATE_CHECK_KINDS = ["gate_open", "gate_condition", "gate_phase"] as
 /** A node's check: one of the thesis ledger's tape checks (src/thesis/contract.ts) or a gate check. TRUE when the
  * condition the text describes holds. */
 export type GoalCheck = ThesisCheck | GateCheck;
+/** Checks that hold a typed price: refused in a goal, retired where an old one has them. */
+export const LEVEL_CHECK_KINDS = ["price_vs_level", "price_held"] as const;
+export const isLevelCheck = (c: { kind: string }): boolean => (LEVEL_CHECK_KINDS as readonly string[]).includes(c.kind);
 export type CheckState = "true" | "false" | "unknown";
 
 export type NodeCheck = {
@@ -69,8 +73,10 @@ export type NodeCheck = {
   changedAt: string | null;
 };
 export type NodeOption = { id: string; text: string; chosen: boolean };
-/** A trade proposal: what to trade and how; when it is live goes in the node's checks. Never an order: he places them. */
+/** A trade proposal as goals held them before 27 Dec 2026. Read only as history, never written. */
 export type Proposal = { asset: string; side: Side; timeframe: Timeframe; entry: string; stop: number | null; targets: number[]; size: string; expires: string | null };
+/** An order and price checks taken out of use, as they stood: dated history, never a source for a trade. */
+export type RetiredOrder = { at: string; status: NodeStatus; proposal: Proposal | null; checks: NodeCheck[] };
 
 export type GoalNode = {
   id: string;
@@ -85,7 +91,9 @@ export type GoalNode = {
   due: string | null;
   checks: NodeCheck[];
   options: NodeOption[];
+  /** Always null once the goals pass has run: see `retired`. */
   proposal: Proposal | null;
+  retired?: RetiredOrder[];
   /** A thesis in the ledger this node leans on: "asset:ETH" or "theme:eth-etf-flows". */
   thesisRef: string | null;
   lastReviewedAt: string | null;
@@ -110,7 +118,6 @@ export type GoalOp =
       body: string;
       cadence: Cadence;
       due: string | null;
-      proposal: Proposal | null;
       thesisRef: string | null;
       checks: NewCheck[];
       options: string[];
@@ -126,7 +133,6 @@ export type GoalOp =
       cadence?: Cadence;
       status?: NodeStatus;
       due?: string | null;
-      proposal?: Proposal | null;
       thesisRef?: string | null;
     }
   | { op: "remove_node"; node: string }
@@ -182,11 +188,6 @@ function date(o: Obj, field: string, key: string): string | null {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) return fail(at(field, key), "a date YYYY-MM-DD, or null");
   return v;
 }
-function posNum(o: Obj, field: string, key: string): number {
-  const v = o[key];
-  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return fail(at(field, key), "a positive number");
-  return v;
-}
 function thesisRef(o: Obj, field: string, key: string): string | null {
   const v = o[key];
   if (v === null || v === undefined || v === "") return null;
@@ -211,6 +212,7 @@ export function parseGoalCheck(x: unknown, field: string): GoalCheck {
     if (o.phase !== 1 && o.phase !== 2 && o.phase !== 3 && o.phase !== 4) fail(at(field, "phase"), "1, 2, 3 or 4");
     return { kind: "gate_phase", phase: o.phase as 1 | 2 | 3 | 4 };
   }
+  if (isObj(x) && isLevelCheck({ kind: String(x.kind) })) fail(at(field, "kind"), "a goal holds no price levels: put the setup in the inbox (setup_submit), with its expiry");
   try {
     return parseCheck(x, field);
   } catch (e) {
@@ -233,30 +235,14 @@ function parseOptions(x: unknown, field: string): string[] {
   });
 }
 
-export function parseProposal(x: unknown, field: string): Proposal | null {
-  if (x === null) return null;
-  const o = strict(x, field, ["asset", "side", "timeframe", "entry", "stop", "targets", "size", "expires"]);
-  const asset = text(o, field, "asset", 20).toUpperCase();
-  if (!/^[A-Z0-9]{1,20}$/.test(asset)) fail(at(field, "asset"), "a coin symbol");
-  const targets = o.targets === undefined ? [] : o.targets;
-  if (!Array.isArray(targets) || targets.length > GOAL_LIMITS.targets || targets.some((t) => typeof t !== "number" || !Number.isFinite(t) || t <= 0))
-    fail(at(field, "targets"), `up to ${GOAL_LIMITS.targets} positive prices`);
-  return {
-    asset,
-    side: oneOf(o, field, "side", SIDES),
-    timeframe: oneOf(o, field, "timeframe", TIMEFRAMES),
-    entry: text(o, field, "entry", 300),
-    stop: o.stop === undefined || o.stop === null ? null : posNum(o, field, "stop"),
-    targets: targets as number[],
-    size: text(o, field, "size", 200, { optional: true, empty: true }),
-    expires: date(o, field, "expires"),
-  };
-}
-
-const NODE_FIELDS = ["parent", "kind", "horizon", "title", "body", "cadence", "status", "due", "proposal", "thesis_ref"] as const;
+const NODE_FIELDS = ["parent", "kind", "horizon", "title", "body", "cadence", "status", "due", "thesis_ref"] as const;
+const noOrder = (x: Obj, field: string) => {
+  if (x.kind === "proposal" || (x.proposal !== undefined && x.proposal !== null)) fail(field, "a goal holds no orders: put the setup in the inbox (setup_submit), with its expiry");
+};
 
 function parseOp(x: unknown, field: string): GoalOp {
   if (!isObj(x)) return fail(field, "an op object");
+  noOrder(x, field);
   const op = oneOf(x, field, "op", OP_NAMES);
   switch (op) {
     case "update_goal": {
@@ -269,11 +255,8 @@ function parseOp(x: unknown, field: string): GoalOp {
       return out;
     }
     case "add_node": {
-      const o = strict(x, field, ["op", "ref", "parent", "kind", "horizon", "title", "body", "cadence", "due", "proposal", "thesis_ref", "checks", "options"]);
-      const kind = oneOf(o, field, "kind", NODE_KINDS);
-      const proposal = o.proposal === undefined ? null : parseProposal(o.proposal, at(field, "proposal"));
-      if (kind === "proposal" && !proposal) fail(at(field, "proposal"), "a proposal node needs its proposal (asset, side, timeframe, entry)");
-      if (kind !== "proposal" && proposal) fail(at(field, "proposal"), "only a proposal node has one");
+      const o = strict(x, field, ["op", "ref", "parent", "kind", "horizon", "title", "body", "cadence", "due", "thesis_ref", "checks", "options"]);
+      const kind = oneOf(o, field, "kind", WRITE_KINDS);
       const checks = o.checks === undefined ? [] : o.checks;
       if (!Array.isArray(checks) || checks.length > GOAL_LIMITS.checks) fail(at(field, "checks"), `a list of up to ${GOAL_LIMITS.checks} checks`);
       return {
@@ -284,9 +267,8 @@ function parseOp(x: unknown, field: string): GoalOp {
         horizon: oneOf(o, field, "horizon", HORIZONS),
         title: text(o, field, "title", GOAL_LIMITS.title),
         body: text(o, field, "body", GOAL_LIMITS.body, { optional: true, empty: true }),
-        cadence: o.cadence === undefined ? (kind === "proposal" ? "tick" : "weekly") : oneOf(o, field, "cadence", CADENCES),
+        cadence: o.cadence === undefined ? "weekly" : oneOf(o, field, "cadence", CADENCES),
         due: date(o, field, "due"),
-        proposal,
         thesisRef: thesisRef(o, field, "thesis_ref"),
         checks: (checks as unknown[]).map((c, i) => parseNewCheck(c, `${at(field, "checks")}[${i}]`)),
         options: o.options === undefined ? [] : parseOptions(o.options, at(field, "options")),
@@ -296,14 +278,13 @@ function parseOp(x: unknown, field: string): GoalOp {
       const o = strict(x, field, ["op", "node", ...NODE_FIELDS]);
       const out: Extract<GoalOp, { op: "update_node" }> = { op, node: idRef(o, field, "node") };
       if (o.parent !== undefined) out.parent = o.parent === null ? null : idRef(o, field, "parent");
-      if (o.kind !== undefined) out.kind = oneOf(o, field, "kind", NODE_KINDS);
+      if (o.kind !== undefined) out.kind = oneOf(o, field, "kind", WRITE_KINDS);
       if (o.horizon !== undefined) out.horizon = oneOf(o, field, "horizon", HORIZONS);
       if (o.title !== undefined) out.title = text(o, field, "title", GOAL_LIMITS.title);
       if (o.body !== undefined) out.body = text(o, field, "body", GOAL_LIMITS.body, { empty: true });
       if (o.cadence !== undefined) out.cadence = oneOf(o, field, "cadence", CADENCES);
       if (o.status !== undefined) out.status = oneOf(o, field, "status", NODE_STATUSES);
       if (o.due !== undefined) out.due = date(o, field, "due");
-      if (o.proposal !== undefined) out.proposal = parseProposal(o.proposal, at(field, "proposal"));
       if (o.thesis_ref !== undefined) out.thesisRef = thesisRef(o, field, "thesis_ref");
       if (Object.keys(out).length === 2) fail(field, `change at least one of ${NODE_FIELDS.join(", ")}`);
       return out;

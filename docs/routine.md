@@ -202,7 +202,7 @@ ideas twice.
   set on the hour can start several minutes late, so pick an off minute such as :07.
 - Each run is a full Claude Code cloud session under the owner's account, in auto permission mode, with the
   routine's chosen model, effort, cloud environment (network, variables, setup script) and connectors. Pushes go
-  to a `claude/` branch unless the prompt names another. This routine's prompt names main, for narratives and zones only.
+  to a `claude/` branch unless the prompt names another. This routine's prompt names main, for narratives and the radar settings only.
 - Runs draw on the subscription's usage like interactive sessions. Past the subscription limit, runs are rejected
   until the window resets (or go to metered overage where the organization has usage credits).
 

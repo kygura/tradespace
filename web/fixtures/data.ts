@@ -379,8 +379,8 @@ const goalView = (): GoalView => {
     goal: { id: id('goal'), title: 'Pass the demo evaluation', statement: 'Reach the profit target without touching the floor.', status: 'active', createdAt: ago(20 * D), updatedAt: ago(2 * D), headRev: 2 },
     nodes: [
       node('root', null, 'objective', 'long', 'Reach the target'),
-      node('low', 'root', 'milestone', 'mid', 'Trade only the edges of the range', { checks: [{ id: 'c1', text: 'Bitcoin is over the range low', check: { kind: 'price_vs_level', asset: 'BTC', op: '>', level: at('BTC', -5) }, state: 'true', value: MARK.BTC!, source: 'Hyperliquid', checkedAt: ago(H), changedAt: ago(9 * D) }] }),
-      node('buy', 'low', 'proposal', 'short', 'Buy the next retest', { proposal: { asset: 'BTC', side: 'long', timeframe: '4h', entry: `${at('BTC', -1.2)} to ${at('BTC', -0.6)}`, stop: at('BTC', -2.2), targets: [at('BTC', 1.6)], size: 'Quarter of a percent at risk', expires: day(-3 * D) } }),
+      node('low', 'root', 'milestone', 'mid', 'Trade only the edges of the range', { checks: [{ id: 'c1', text: 'Bitcoin funding is positive', check: { kind: 'funding_sign', asset: 'BTC', sign: 'positive' }, state: 'true', value: 4, source: 'Hyperliquid', checkedAt: ago(H), changedAt: ago(9 * D) }] }),
+      node('buy', 'low', 'proposal', 'short', 'Buy the next retest', { status: 'dropped', retired: [{ at: ago(D), status: 'active', checks: [], proposal: { asset: 'BTC', side: 'long', timeframe: '4h', entry: `${at('BTC', -1.2)} to ${at('BTC', -0.6)}`, stop: at('BTC', -2.2), targets: [at('BTC', 1.6)], size: '', expires: null } }] }),
     ],
     revisions: [{ rev: 2, at: ago(2 * D), author: 'agent', reason: 'Weekly review.', changes: ['Added “Buy the next retest”'] }, { rev: 1, at: ago(20 * D), author: 'operator', reason: 'Goal created.', changes: ['Goal created'] }],
     due: ['low'], nextReview: { root: day(-5 * D), low: day(0), buy: day(-1 * D) },

@@ -86,7 +86,7 @@ export function positionOf(r: Row, state: DeskState, market = r.pair): HeldPosit
   return on && { ...on, coin: r.pair, market, side: r.side, stop: r.stop, target: r.target }
 }
 
-/** "0.0446 BTC from 63,360 on Demo One, 64,017 now": what the row has no room for on a phone. */
+/** "0.0446 BTC from <price> on Demo One, <price> now": what the row has no room for on a phone. */
 export function rowWords(r: Row, state: DeskState, mid: number | null): string {
   const size = r.size_usd && r.entry ? `${sizeOf(r.size_usd / r.entry)} ${r.pair}` : r.pair
   const at = r.entry == null ? '' : ` ${r.status === 'planned' ? 'at' : 'from'} ${px(r.entry)}`

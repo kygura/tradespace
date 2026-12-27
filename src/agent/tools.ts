@@ -18,8 +18,7 @@ import { loadEvents } from "../intel/events.ts";
 import { isOutlierKind, windowsNow } from "../intel/windows.ts";
 import { readQueue } from "../watch/queue.ts";
 import { goalService } from "../goals/service.ts";
-import { seedGoals } from "../goals/seed.ts";
-import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_KINDS, NODE_STATUSES, OP_NAMES } from "../goals/contract.ts";
+import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_STATUSES, OP_NAMES, WRITE_KINDS } from "../goals/contract.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
@@ -408,12 +407,11 @@ const BARE_TOOLS: Tool[] = [
     name: "goals_list",
     title: "List goals",
     description:
-      "His goals in Tradespace: each a live tree of nodes on three horizons (long, mid, short): objectives, milestones, theses, trade proposals (asset, side, timeframe, entry, stop, targets) and actions, each with a review cycle, machine checks and the options still open. Returns id, title, status and when each last changed. The five-year prop trading plan is the first (id five-year).",
+      "His goals in Tradespace: each a live tree of nodes on three horizons (long, mid, short): objectives, milestones, theses and actions, each with a review cycle, machine checks and the options still open. Returns id, title, status and when each last changed. They hold no orders or price levels: those are setups (setups_inbox).",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({}),
     run: async (_a, c) => {
-      await seedGoals(c.kv, c.now ?? Date.now).catch(() => false);
       return { goals: await goalService(c.kv, c.now ?? Date.now).list() };
     },
   },
@@ -421,7 +419,7 @@ const BARE_TOOLS: Tool[] = [
     name: "goal_read",
     title: "Read a goal",
     description:
-      "One goal: its statement, every node (id, parent, kind, horizon, title, body, cadence, status, due, proposal, thesis_ref, checks with their live state, value and time, options with the chosen one, last review), `due` (node ids whose review cycle came round), `nextReview`, the revision log (who changed what and why) and the tail of his conversation with the goal on the page. Check states are written by code: tape checks every 15 minutes by the watch, gate checks daily against the macro gate. A check going true/false queues a `goal_check` desk event; due nodes queue a daily `goal_review`.",
+      "One goal: its statement, every node (id, parent, kind, horizon, title, body, cadence, status, due, thesis_ref, checks with their live state, value and time, options with the chosen one, last review), `due` (node ids whose review cycle came round), `nextReview`, the revision log (who changed what and why) and the tail of his conversation with the goal on the page. `retired` on a node is an old order kept as history, never a source for a trade. Check states are written by code: tape checks every 15 minutes by the watch, gate checks daily against the macro gate. A check going true/false queues a `goal_check` desk event; due nodes queue a daily `goal_review`.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ id: str("The goal id (goals_list).") }, ["id"]),
@@ -444,7 +442,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "goal_revise",
     title: "Revise a goal",
-    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${NODE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, proposal? {asset, side: long|short, timeframe: 15m|1h|4h|1d|1w, entry, stop?, targets?, size?, expires?} (proposal nodes only), thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, proposal, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Never invent facts or levels he did not give or the tape does not show; proposals are never orders.`,
+    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${WRITE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Orders and price checks are refused: a trade with levels is a setup (setup_submit). Never invent facts.`,
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj(

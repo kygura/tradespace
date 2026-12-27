@@ -5,7 +5,7 @@ import { FACTOR_COIN } from "./measure.ts";
 import { spotPerpBrief } from "./spot-perp.ts";
 import { trapBrief } from "./trap.ts";
 import { fundingLean, liqLarge } from "./units.ts";
-import type { CoinSnapshot, Line, RadarEvent, Severity, Side, WatchState } from "./types.ts";
+import type { CoinSnapshot, RadarEvent, Severity, Side, WatchState } from "./types.ts";
 
 const M = 60_000;
 const H = 60 * M;
@@ -254,21 +254,6 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   return out;
 }
 
-/** Closed bars of `tf` from 1h bars (or the 15m ones for 1h), for the line checks. */
-const TF_MS = { "1h": H, "4h": 4 * H, "1d": 24 * H } as const;
-
-/** A line fires once per closed bar of its timeframe that closes beyond it. */
-export function lineCandidates(lines: Line[], coin: string, closed: Record<Line["tf"], Bar | null>): Candidate[] {
-  return lines
-    .filter((l) => l.coin === coin)
-    .flatMap((l) => {
-      const b = closed[l.tf];
-      if (!b) return [];
-      const hit = l.when === "close_above" ? b.c > l.px : b.c < l.px;
-      return hit ? [{ key: `${coin}|line_close|${l.id}|${b.t}`, coin, kind: "line_close" as const, severity: "high" as const, text: `${coin} ${l.tf} closed ${fmt(b.c)}, ${l.when === "close_above" ? "above" : "below"} ${l.label} (${fmt(l.px)})`, facts: { line: l, bar: b } }] : [];
-    });
-}
-
 /** Closed 1h bars before the one that breaks: the range a close must leave. */
 export const RANGE_BARS = 24;
 
@@ -297,20 +282,6 @@ export function rangeBreakCandidates(coin: string, bars1h: Bar[], now: number, f
     text: `${coin} 1h closed ${fmt(last.c)}, ${up ? "above" : "below"} the ${RANGE_BARS}h ${up ? "high" : "low"} ${fmt(edge)}`,
     facts: { bar: last, rangeHigh: hi, rangeLow: lo, bars: RANGE_BARS },
   }];
-}
-
-/** The last bar of each timeframe that closed within the last `fresh` ms (so a line fires near its close, not later). */
-export function lastClosed(bars1h: Bar[], now: number, fresh = 30 * M): Record<Line["tf"], Bar | null> {
-  const out = { "1h": null, "4h": null, "1d": null } as Record<Line["tf"], Bar | null>;
-  for (const tf of ["1h", "4h", "1d"] as const) {
-    const span = TF_MS[tf];
-    const end = Math.floor(now / span) * span;
-    if (now - end > fresh) continue;
-    const parts = bars1h.filter((b) => b.t >= end - span && b.t < end);
-    if (parts.length < span / H) continue;
-    out[tf] = { t: end - span, o: parts[0]!.o, h: Math.max(...parts.map((b) => b.h)), l: Math.min(...parts.map((b) => b.l)), c: parts.at(-1)!.c, v: parts.reduce((a, b) => a + b.v, 0) };
-  }
-  return out;
 }
 
 /** Drop candidates inside their cooldown, stamp the rest, record them in state. Highest severity first, then furthest

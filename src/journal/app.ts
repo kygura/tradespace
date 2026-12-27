@@ -98,8 +98,6 @@ import { getMacro, type MacroGate } from "../macro.ts";
 import { goalErrorResponse, goalService } from "../goals/service.ts";
 import { DECOMPOSE_PROMPT, MAX_TEXT as GOAL_MAX_TEXT, goalChat } from "../goals/chat.ts";
 import { goalsPass, passLine } from "../goals/recheck.ts";
-import { seedGoals } from "../goals/seed.ts";
-import { applyPlanUpdates } from "../goals/updates.ts";
 import { liveHolder } from "../server/lease.ts";
 import { appPassword } from "../app-password.ts";
 import { providerKeys, type ProviderKeysDeps } from "../providers/keys.ts";
@@ -1625,11 +1623,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return goalChat(id, text, { goals, call, model: researchModel(env), now: goalsNow, gate: liveGate });
       };
       try {
-        if (!gid && method === "GET") {
-          await seedGoals(journal.kv, goalsNow).catch((e: unknown) => console.warn(`goals seed: ${e instanceof Error ? e.message : e}`));
-          await applyPlanUpdates(journal.kv, goalsNow).catch((e: unknown) => console.warn(`goal updates: ${e instanceof Error ? e.message : e}`));
-          return json({ goals: await goals.list(), chat: await aiOn() });
-        }
+        if (!gid && method === "GET") return json({ goals: await goals.list(), chat: await aiOn() });
         if (!gid && method === "POST") {
           const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
           const goal = await goals.create(b, "operator");
@@ -1837,8 +1831,6 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const now = g.now ?? Date.now();
     const gateRead = await recordGate({ kv: journal.kv, env, force, fetch: g.fetch, now, gate: g.gate }).catch((e: unknown) => ({ status: "failed" as const, reason: e instanceof Error ? e.message : String(e) }));
     const gate = g.gate ?? (await getMacro(g.fetch ?? fetch, new Date(now)).then((m) => m.gate as MacroGate, () => null));
-    await seedGoals(journal.kv, () => now).catch(() => false);
-    await applyPlanUpdates(journal.kv, () => now).catch(() => []);
     const pass = await goalsPass({ kv: journal.kv, now, sources: { gate }, reviews: true });
     console.log(`goals: gate ${gateRead.status}${"reason" in gateRead ? ` (${gateRead.reason})` : ""}; ${passLine(pass)}`);
     return json({ gate: gateRead, goals: pass });

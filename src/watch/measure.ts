@@ -155,7 +155,7 @@ export function sessionBarZ(own: Pick<CoinRaw, "bars1h">, bars: Bar[], now: numb
 export function zoneRead(z: Zone, mark: number): ZoneRead {
   const inside = mark >= z.lo && mark <= z.hi;
   const dist = inside ? 0 : mark < z.lo ? (z.lo - mark) / mark : (mark - z.hi) / mark;
-  return { id: z.id, label: z.label, side: z.side, lo: z.lo, hi: z.hi, distPct: round(dist * 100, 2), inside, order: z.order, sweepOdds: z.sweepOdds, overshoot: z.overshoot };
+  return { id: z.id, label: z.label, side: z.side, lo: z.lo, hi: z.hi, distPct: round(dist * 100, 2), inside, timeframe: z.timeframe, setAt: z.setAt, validUntil: z.validUntil };
 }
 
 /** Closed daily bars (UTC days) built from 1h bars; a day missing hours is skipped. */

@@ -278,10 +278,10 @@ describe("the preference rule (forced.ts pickClusters)", () => {
       funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
       longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null,
     };
-    const t = tick([raw], { zones: [], lines: [] }, emptyWatchState(), NOW, { measuredLiq: [measured(), measured({ coin: "ETH" })] });
+    const t = tick([raw], [], emptyWatchState(), NOW, { measuredLiq: [measured(), measured({ coin: "ETH" })] });
     expect(t.coins.BTC!.clusters).toMatchObject({ use: "measured", source: "measured: crawled positions, coverage 30%" });
     expect(t.coins.BTC!.forced!.pressure.some((p) => p.kind === "liq_cluster" && p.note.includes("measured"))).toBe(true);
-    const none = tick([raw], { zones: [], lines: [] }, emptyWatchState(), NOW);
+    const none = tick([raw], [], emptyWatchState(), NOW);
     expect(none.coins.BTC!.clusters).toMatchObject({ measured: null, use: null });
   });
 });

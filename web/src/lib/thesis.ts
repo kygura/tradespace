@@ -45,7 +45,7 @@ export const METRIC_KEYS = Object.keys(METRIC_TEXT)
 const hours = (h: number) => (h >= 48 && h % 24 === 0 ? `${h / 24} d` : `${h} h`)
 const signed = (n: number) => (n > 0 ? '+' : n < 0 ? MINUS : '') + px(Math.abs(n))
 
-/** A check as a sentence: "ETH price is above 1,950". For an invalidation the check is true when the thesis is wrong. */
+/** A check as a sentence: "ETH price is above <price>". For an invalidation the check is true when the thesis is wrong. */
 export function checkText(c: ThesisCheck): string {
   switch (c.kind) {
     case 'price_vs_level':

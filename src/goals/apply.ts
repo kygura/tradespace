@@ -70,7 +70,7 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
           due: op.due,
           checks,
           options: op.options.map((t, j) => ({ id: `o${j + 1}`, text: t, chosen: false })),
-          proposal: op.proposal,
+          proposal: null,
           thesisRef: op.thesisRef,
           lastReviewedAt: null,
           lastReviewNote: null,
@@ -96,12 +96,6 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
           (n as Record<string, unknown>)[k] = op[k];
           what.push(k === "status" || k === "horizon" || k === "cadence" || k === "kind" ? `${k} ${op[k]}` : k);
         }
-        if (op.proposal !== undefined) {
-          n.proposal = op.proposal;
-          what.push("proposal");
-        }
-        if (n.kind === "proposal" && !n.proposal) throw new GoalInputError(`${f}: a proposal node needs its proposal`);
-        if (n.kind !== "proposal" && n.proposal) throw new GoalInputError(`${f}: only a proposal node has a proposal; set proposal null`);
         n.updatedAt = at;
         changes.push(`${label(n)}: ${what.join(", ")}`);
         break;

@@ -1,5 +1,5 @@
 // The goals' one way in: list, read, create, revise, remove. The page (/api/goals), the agent API (goals_* tools), the
-// goal's chat (src/goals/chat.ts) and the seed all go through here, so every change is a logged revision.
+// goal's chat (src/goals/chat.ts) all go through here, so every change is a logged revision.
 import { randomBytes } from "node:crypto";
 import type { Kv } from "../journal/store.ts";
 import { applyRevision, emptyGoal } from "./apply.ts";
@@ -63,7 +63,7 @@ export function goalService(kv: Kv, now: () => number = Date.now) {
     view: async (id: string): Promise<GoalView> => viewOf(await read(id), now()),
     chat: (id: string): Promise<ChatTurn[]> => store.chat(id),
 
-    /** A new, empty goal. `id` only for the seed; otherwise one is made from the title. */
+    /** A new, empty goal. Its id is made from the title unless one is given. */
     async create(raw: unknown, author: GoalAuthor, id?: string): Promise<GoalDoc> {
       const { title, statement } = parseNewGoal(raw);
       if ((await store.index()).length >= GOAL_LIMITS.goals) throw new GoalInputError(`at most ${GOAL_LIMITS.goals} goals; drop one first`);

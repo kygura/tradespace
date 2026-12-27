@@ -30,9 +30,9 @@ describe("the routine's prompt", () => {
 
   test("levels come from the app's dated records, never from a file in docs/", () => {
     const levels = main.slice(main.indexOf("## Levels"), main.indexOf("## Check"));
-    for (const w of ["`docs/` is never a source for a level", "No plan order stands.", "unknown, not none"]) expect(levels).toContain(w);
-    for (const w of ["GET /api/v1/inbox", "GET /api/v1/goals/five-year", "GET /api/v1/frames"]) expect(main).toContain(w);
-    for (const t of [main, read("prompts/brief.md"), ...refs.map(read)]) expect(t).not.toContain("docs/history");
+    for (const w of ["no order or level is typed in anywhere", "not a goal", "No setup stands.", "unknown, not none", "the run ends flat"]) expect(levels).toContain(w);
+    for (const w of ["GET /api/v1/inbox", "GET /api/public/accounts", "GET /api/v1/frames"]) expect(main).toContain(w);
+    for (const t of [main, read("prompts/brief.md"), ...refs.map(read)]) for (const w of ["docs/history", "docs/theses", "zones.json", "goal `proposal`"]) expect(t).not.toContain(w);
   });
 
   test("the account plan holds no price level", () => {
@@ -62,7 +62,7 @@ describe("the routine's prompt", () => {
   });
 
   test("its example bodies pass the server's own schemas", () => {
-    const filled = (x: unknown) => JSON.parse(JSON.stringify(x).replaceAll(/<(live )?id>/g, "id1").replaceAll("<one line>", "one line of why").replaceAll("<ISO time of the source>", "2026-12-01T00:00:00Z")) as unknown;
+    const filled = (x: unknown) => JSON.parse(JSON.stringify(x).replaceAll('"<price>"', "1234").replaceAll('"<price past it>"', "1300").replaceAll(/<(live )?id>/g, "id1").replaceAll("<one line>", "one line of why").replaceAll("<ISO time of the source>", "2026-12-01T00:00:00Z")) as unknown;
     // "<id>" and "<one line>" stand for the routine's own text: an id's characters, a why of 10 or more.
     expect(parseAck(filled(example(file("api"), "## Ack and verdicts")) as Record<string, unknown>).ids).toEqual(["id1"]);
     expect(parseRevisionInput(filled(example(file("api"), "## Thesis")), "agent").addClaims[0]!.kind).toBe("invalidation");

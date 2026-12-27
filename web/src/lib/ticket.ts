@@ -77,7 +77,7 @@ export const fromSaved = (f: Form): Form => {
 
 export const isBlank = (f: Form) => !f.stop && !f.note && f.targets.every((t) => !t.price) && f.ladder.every((r) => !r.price && !r.size) && !f.range?.first && !f.range?.last
 
-/** "long BTC from 63,980, stop 62,900": a draft in a few words; null when it says no price yet. */
+/** "long BTC from <price>, stop <price>": a draft in a few words; null when it says no price yet. */
 export function formWords(f: Form, coin: string): string | null {
   const list = (prices: string[]) => prices.filter(Boolean).map(grouped).join(' and ')
   const says = [

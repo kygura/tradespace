@@ -100,7 +100,7 @@ export function typedOrder(query: string): TypedOrder | null {
   if (!/\d/.test(query) || !p.side || !p.pair || !((p.entry ?? 0) > 0) || p.order === 'stop' || p.order === 'market') return null
   return { account: p.account ?? null, pair: p.pair, side: p.side, entry: p.entry!, stop: p.stop ?? null, target: p.tp ?? null }
 }
-/** "Long BTC at 48,900, stop 47,900". */
+/** "Long BTC at <price>, stop <price>". */
 export const orderWords = (o: TypedOrder, coin: string) =>
   [`${o.side === 'long' ? 'Long' : 'Short'} ${coin} at ${px(o.entry)}`, o.stop != null && `stop ${px(o.stop)}`, o.target != null && `target ${px(o.target)}`].filter(Boolean).join(', ')
 

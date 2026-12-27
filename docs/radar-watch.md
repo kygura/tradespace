@@ -15,7 +15,7 @@ Code measures; Claude interprets.
   **CEX feed**, fetching only Binance and Bybit (they refuse Ample's US address) into the shared store. See Sources and
   Cutover below.
 
-Settings, zones and narratives are files on `main`; the signals live in the desk's store (Upstash in production, the
+Settings and narratives are files on `main`; the signals and the setups the zones come from live in the desk's store (Upstash in production, the
 journal's JSON file locally), the only store. Thresholds are starting values that
 `radar/config.json` overrides without a deploy. Every fetcher is in `src/sources/`, the regime is the scan's own
 (`src/regime.ts`), and the cluster logic taken from hypertrade lives in `src/watch/clusters.ts`; nothing in the watch reads hypertrade.
@@ -27,7 +27,8 @@ journal's JSON file locally), the only store. Thresholds are starting values tha
 | The watch (`deploy/watch.Dockerfile`) | Fly app `tradespace-radar-watch`, one machine in `fra` | 20 s after every 5-minute boundary |
 | Fallback | `.github/workflows/watch.yml` | every 5 minutes; ticks only when the Fly app's `/healthz` doesn't answer 200 |
 | Signals | the queue `signals:queue` in the desk's store; with `RADAR_PUBLISH_GIT=1` also `signals/<YYYY-MM-DD>/<HHMMSS>-<COIN>-<kind>.json` on `main` | at most one write per tick |
-| Settings | `radar/zones.json`, `config.json`, `desk-accounts.json` on `main` | read each tick |
+| Settings | `radar/config.json`, `desk-accounts.json` on `main` | read each tick |
+| Zones | the setups live in the inbox (`src/watch/zones.ts`) | read each tick |
 | Wake | the tradespace events routine's API trigger (the server rings for the urgent kinds itself: "One push per event") | the wake policy below |
 | Cooldowns | read from the desk's store (Upstash), never written | on a tick that fired a signal, when `KV_REST_API_URL` is set |
 
@@ -317,7 +318,7 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   *Estimated* is computed here from public data: each hour's OI increase is placed at that hour's price, half long
   and half short, across a leverage mix at each leverage's liquidation price; cells price has since traded through
   are cleared; OI that leaves shrinks every cell. A map of where stops probably rest, not a count.
-- **Zones**: distance from mark to each zone in `radar/zones.json`, 0 inside.
+- **Zones**: distance from mark to the entries of each setup live in the inbox, 0 inside.
 - **Sweep machine** per zone, both sides: **a** a 15m bar that opened on the near side trades through the far edge
   (extreme and overshoot kept); **b** OI falls from its peak before a by `sweep.resetZ` of the coin's
   own 4h OI changes, with funding within `sweep.flatFundingLean` of resting; **c** a
@@ -512,7 +513,6 @@ as a share of the coin's daily ATR. 0.03 is 33 points of APR over or under resti
 | `move_2sigma` | last 15m or 1h bar at `moveZ` (3σ) of its own recent moves (equities by session, above) | high at `moveHighZ` (5σ) **and**, for every coin but BTC and `XYZ100`, the same bar's residual vs its market at `moveResidHighZ` (4σ, same sign); medium needs `moveResidZ` (2.4σ); below it the move is low (the market carried it: one BTC event, not one per coin); without a residual, medium at most. Cuts set from the replay below | 1 h |
 | `crowded_asymmetry` | HL funding at the `crowdFundingPctile` (99th) of its 7 days and `crowdFundingZ` (5σ), at least `crowdMinLean` (0.06) from resting; CEX OI at the `crowdOiPctile` (95th) of its 7 days; the 24h move in the crowd's direction at most `crowdMaxFollowZ` (0.5σ). Side against the crowd. hypertrade read 30 days of both | medium | 24 h |
 | `liq_burst` | OKX liquidations in 1h of `liqOiShare` (0.1%) of the coin's Hyperliquid OI, never under $100K, `liqOneSided` (80%) one side | medium | 2 h |
-| `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
 | `level_sweep` | the scan's level sweep on a closed bar. Facts also carry what it cleared (below) | medium | once per bar |
 | `range_break` | a closed 1h bar closes outside the high or low of the 24 closed 1h bars before it (ported from propr-desk's volatility wake; its other half, a bar's range in ATRs, is `move_2sigma`). Side: the break's direction | medium | once per bar |
 | `breadth` | the hourly breadth sweep flagged a market outside `radar/assets.json` (above) | low (never wakes) | each flag once per market per UTC day |
@@ -562,7 +562,7 @@ the bar's for `move_2sigma`, the paying side's for `funding_extreme` and the rec
 funding; 72h windows of adjacent days overlap, so read that column as looser than its interval says.
 
 What it cannot replay, and says so: `oi_drop` and `crowded_asymmetry` (HL has no OI history), `funding_spread` and
-`liq_burst` (CEX data), the zone kinds (`edge`, sweeps, `line_close`: zones.json is today's view) and
+`liq_burst` (CEX data), the zone kinds (`edge`, sweeps: a zone is a setup live today) and
 `narrative_crowded`. A kind missing from the table is therefore not a quiet kind.
 
 **Move cuts, 30 days to 29 Nov 2026** (7 crypto, 7 equity perps; events per week). With 2σ/3σ cuts (residual
@@ -673,31 +673,16 @@ How the watch (and the scan, the desk's narratives and calendar, the onchain lis
 Writes (signal files with `RADAR_PUBLISH_GIT=1`) always need the token.
 
 ```bash
-F=radar/zones.json   # or config.json, desk-accounts.json, assets.json, or narratives/<slug>.json
+F=radar/config.json   # or desk-accounts.json, assets.json, or narratives/<slug>.json
 SHA=$(gh api "repos/kygura/tradespace/contents/$F" --jq .sha 2>/dev/null)   # empty when the file is new
 gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
-  -f content="$(base64 -w0 zones.json)" ${SHA:+-f sha=$SHA}
+  -f content="$(base64 -w0 config.json)" ${SHA:+-f sha=$SHA}
 ```
 
-**`radar/zones.json`**: what to measure distance and sweeps against. `side` is the trade a zone is for. `order`,
-`sweepOdds`, `overshoot` and `note` are carried to the reader untouched; the watch uses `lo`, `hi`, `side`.
-A zone or line is a view of one market on one day: it lapses at its `validUntil` (ISO time), or 7 days after the file's
-`updatedAt` when it has none, and a file with neither date has no live zones (`liveZones`).
-
-```json
-{
-  "updatedAt": "2026-11-22T16:30:00Z",
-  "zones": [
-    { "id": "btc-outer-top", "coin": "BTC", "label": "outer top", "lo": 64700, "hi": 66200, "side": "short" },
-    { "id": "btc-inner-top", "coin": "BTC", "label": "inner top", "lo": 62200, "hi": 63400, "side": "short" },
-    { "id": "btc-floor", "coin": "BTC", "label": "range floor", "lo": 55100, "hi": 55800, "side": "long" }
-  ],
-  "lines": [
-    { "id": "btc-bull", "coin": "BTC", "label": "range break up", "px": 66000, "when": "close_above", "tf": "1d" },
-    { "id": "btc-bear", "coin": "BTC", "label": "range break down", "px": 53700, "when": "close_below", "tf": "1d" }
-  ]
-}
-```
+**Zones** are not a file. Each tick reads the inbox and takes the span of the entries (or the trigger level) of every
+setup that is `logged`, `armed` or `held` and not past its expiry; `side` is the setup's side. Each carries when its
+levels were set, its timeframe and its expiry. No live setup, no zone. `radar/zones.json`, the committed copy this
+replaced, with its orders and lines, is gone (27 Dec 2026), and nothing fires `line_close` any more.
 
 **`radar/config.json`**: any key left out keeps its default; values outside a sane range are dropped and named.
 

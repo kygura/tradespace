@@ -119,7 +119,7 @@ export function draftWords(coin: string): string | null {
   return f && formWords(f, tickerOf(coin))
 }
 
-/** "0.004 to 0.012 BTC, average entry 63,424": what a ladder said by its ends comes to. */
+/** "0.004 to 0.012 BTC, average entry <price>": what a ladder said by its ends comes to. */
 function rangeText(ladder: RungF[], coin: string): string | null {
   const sizes = ladder.map((r) => num(r.size) ?? 0)
   const sum = sizes.reduce((a, b) => a + b, 0)

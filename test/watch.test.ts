@@ -2,10 +2,11 @@ import { describe, expect, test } from "bun:test";
 import type { Bar, OiPoint } from "../src/types.ts";
 import { bucketBounds, bucketIndex, clustersOf, estimateMap, liqPx } from "../src/watch/clusters.ts";
 import { crowdOf, movesOf, nyOffset, pctChange, priorSessionClose, pushRing, sessionOf, zoneRead } from "../src/watch/measure.ts";
-import { liveZones, parseZones, rollEvents, signalPath, writeSignal } from "../src/watch/publish.ts";
+import { rollEvents, signalPath, writeSignal } from "../src/watch/publish.ts";
 import { tick } from "../src/watch/run.ts";
+import { setupZones, type ZoneSetup } from "../src/watch/zones.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
-import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "../src/watch/triggers.ts";
+import { coinCandidates, dedupe, TRIGGERS } from "../src/watch/triggers.ts";
 import { emptyWatchState, type CoinRaw, type CoinSnapshot, type RadarEvent, type Zone } from "../src/watch/types.ts";
 import { DEFAULT_ROUTINE_URL, isQuiet, queueWake, routineTarget, wake, wakeConfig, wakeText, withDeskPicture } from "../src/watch/wake.ts";
 import { MemoryKv } from "../src/journal/store.ts";
@@ -190,17 +191,6 @@ describe("triggers", () => {
     const ev = dedupe(coinCandidates(snap({ zones: [], sweeps: [flags] }), { "inner-top": ["c", "abc"] }, st), st, T0);
     expect(ev.map((e) => `${e.kind}:${e.severity}`)).toEqual(["sweep_c:high", "sweep_abc:high"]);
   });
-  test("a line fires once per closed bar beyond it", () => {
-    const st = emptyWatchState();
-    const end = Date.UTC(2026, 10, 23);
-    const bars = Array.from({ length: 24 }, (_, i) => bar(end - 24 * H + i * H, 65_000, 66_500, 64_800, i === 23 ? 66_300 : 65_500));
-    const closed = lastClosed(bars, end + 5 * M);
-    expect(closed["1d"]!.c).toBe(66_300);
-    const lines = [{ id: "bull-66k", coin: "BTC", label: "66K bull marker", px: 66_000, when: "close_above" as const, tf: "1d" as const }];
-    expect(dedupe(lineCandidates(lines, "BTC", closed), st, end + 5 * M).map((e) => e.kind)).toEqual(["line_close"]);
-    expect(dedupe(lineCandidates(lines, "BTC", lastClosed(bars, end + 10 * M)), st, end + 10 * M)).toEqual([]);
-    expect(lastClosed(bars, end + 45 * M)["1d"]).toBeNull();
-  });
 });
 
 // ---------- moves vs BTC and crowded_asymmetry ----------
@@ -262,7 +252,7 @@ const highs = (events: RadarEvent[]) => events.filter((e) => e.severity === "hig
 
 describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
   test("beta, residual % and residual z land in the snapshot; BTC has none", () => {
-    const t = tick(raws(tape(BETAS)), { zones: [], lines: [] }, emptyWatchState(), NOW);
+    const t = tick(raws(tape(BETAS)), [], emptyWatchState(), NOW);
     for (const [coin, beta] of Object.entries(BETAS)) {
       const m = t.coins[coin]!.moves!;
       expect(m.beta!).toBeGreaterThan(beta - 0.25);
@@ -276,7 +266,7 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
   });
 
   test("a market-wide move across BTC/ETH/SOL/HYPE fires high on BTC only; the alts drop to low", () => {
-    const t = tick(raws(tape(BETAS, { BTC: -0.03 })), { zones: [], lines: [] }, emptyWatchState(), NOW);
+    const t = tick(raws(tape(BETAS, { BTC: -0.03 })), [], emptyWatchState(), NOW);
     expect(highs(t.events)).toEqual(["BTC:move_2sigma", "BTC:move_2sigma"]);
     const alts = t.events.filter((e) => e.coin !== "BTC" && e.kind === "move_2sigma");
     expect(alts.length).toBeGreaterThanOrEqual(3); // each alt's own z still cleared moveZ
@@ -289,7 +279,7 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
   });
 
   test("an idiosyncratic alt move still fires high, with BTC quiet", () => {
-    const t = tick(raws(tape(BETAS, { SOL: -0.04 })), { zones: [], lines: [] }, emptyWatchState(), NOW);
+    const t = tick(raws(tape(BETAS, { SOL: -0.04 })), [], emptyWatchState(), NOW);
     expect(highs(t.events)).toEqual(["SOL:move_2sigma", "SOL:move_2sigma"]);
     const e = t.events.find((x) => x.coin === "SOL")!;
     expect(Number(e.facts.zResid)).toBeLessThanOrEqual(-TRIGGERS.moveResidHighZ);
@@ -297,7 +287,7 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
   });
 
   test("an alt that moves with the market but harder than its beta says is still its own event", () => {
-    const t = tick(raws(tape(BETAS, { BTC: -0.03, HYPE: -0.05 })), { zones: [], lines: [] }, emptyWatchState(), NOW);
+    const t = tick(raws(tape(BETAS, { BTC: -0.03, HYPE: -0.05 })), [], emptyWatchState(), NOW);
     expect(highs(t.events)).toEqual(["BTC:move_2sigma", "BTC:move_2sigma", "HYPE:move_2sigma", "HYPE:move_2sigma"]);
   });
 
@@ -305,7 +295,7 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
     const t = tape(BETAS, { BTC: -0.03 });
     const eq = [rawFrom("XYZ100", t.BTC!, 25_000), rawFrom("NVDA", t.ETH!, 180), rawFrom("META", t.SOL!, 600)];
     expect(marketsOf([...["BTC", "ETH"].map((symbol) => ({ symbol, class: "crypto" as const, venues: [], hl: symbol, cex: true })), ...["XYZ100", "SP500", "NVDA"].map((symbol) => ({ symbol, class: "equity" as const, venues: [], hl: `xyz:${symbol}`, cex: false }))])).toEqual({ BTC: null, ETH: "BTC", XYZ100: null, SP500: "XYZ100", NVDA: "XYZ100" });
-    const r = tick(eq, { zones: [], lines: [] }, emptyWatchState(), NOW, { factors: { XYZ100: null, NVDA: "XYZ100", META: "XYZ100" } });
+    const r = tick(eq, [], emptyWatchState(), NOW, { factors: { XYZ100: null, NVDA: "XYZ100", META: "XYZ100" } });
     expect(highs(r.events)).toEqual(["XYZ100:move_2sigma", "XYZ100:move_2sigma"]);
     expect(r.coins.NVDA!.moves!.vs).toBe("XYZ100");
     expect(r.events.find((e) => e.coin === "NVDA" && e.kind === "move_2sigma")!.text).toContain("vs XYZ100");
@@ -313,7 +303,7 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
 
   test("without BTC's bars an alt's move is medium at most; a low move does not hold back a later high one", () => {
     const alone = raws(tape(BETAS, { SOL: -0.04 })).filter((r) => r.coin === "SOL");
-    expect(tick(alone, { zones: [], lines: [] }, emptyWatchState(), NOW).events.filter((e) => e.kind !== "range_break").map((e) => e.severity)).toEqual(["medium", "medium"]);
+    expect(tick(alone, [], emptyWatchState(), NOW).events.filter((e) => e.kind !== "range_break").map((e) => e.severity)).toEqual(["medium", "medium"]);
     const st = emptyWatchState();
     const s = (zr: number) => snap({ coin: "ETH", zones: [], z: { m15: null, h1: -5.5 }, moves: { ...movesOf({ bars1h: [], bars15m: [] }, null, NOW, "BTC"), beta: 1.3, barResidualZ: { m15: null, h1: zr } } });
     expect(dedupe(coinCandidates(s(-0.5), {}, st), st, NOW).map((e) => e.severity)).toEqual(["low"]);
@@ -393,17 +383,17 @@ describe("equities read by US session (measure.ts sessionBarZ)", () => {
     const raw = sessionRaw("XYZ100", indexTape(), 25_000);
     const opts = { factors: { XYZ100: null } };
     // Read against every bar of the last 72h (mostly the flat weekend), the ordinary opening bar is a high.
-    const old = tick([raw], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, opts);
+    const old = tick([raw], [], emptyWatchState(), MON_OPEN, opts);
     expect(Math.abs(old.coins.XYZ100!.z.m15!)).toBeGreaterThan(TRIGGERS.moveHighZ);
     expect(highs(old.events)).toContain("XYZ100:move_2sigma");
-    const t = tick([raw], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, { ...opts, session: ["XYZ100"] });
+    const t = tick([raw], [], emptyWatchState(), MON_OPEN, { ...opts, session: ["XYZ100"] });
     expect(Math.abs(t.coins.XYZ100!.z.m15!)).toBeLessThan(TRIGGERS.moveZ);
     expect(t.coins.XYZ100!.gapPct!.m15).not.toBeNull();
     expect(t.events.filter((e) => e.kind === "move_2sigma")).toEqual([]);
   });
 
   test("an outsized opening gap fires high, read against earlier openings' gaps", () => {
-    const t = tick([sessionRaw("XYZ100", indexTape(0.08), 25_000)], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, { factors: { XYZ100: null }, session: ["XYZ100"] });
+    const t = tick([sessionRaw("XYZ100", indexTape(0.08), 25_000)], [], emptyWatchState(), MON_OPEN, { factors: { XYZ100: null }, session: ["XYZ100"] });
     const e = t.events.find((x) => x.kind === "move_2sigma" && x.facts.window === "15m")!;
     expect(e.severity).toBe("high");
     expect(Number(e.facts.gapPct)).toBeGreaterThan(8);
@@ -415,19 +405,19 @@ describe("equities read by US session (measure.ts sessionBarZ)", () => {
     const idx = indexTape();
     const index = sessionRaw("XYZ100", idx, 25_000);
     const opts = { factors: { XYZ100: null, NVDA: "XYZ100" }, session: ["XYZ100", "NVDA"] };
-    const own = tick([index, sessionRaw("NVDA", sessionTape(1.2, 33, 0.09, idx.rets), 180)], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, opts);
+    const own = tick([index, sessionRaw("NVDA", sessionTape(1.2, 33, 0.09, idx.rets), 180)], [], emptyWatchState(), MON_OPEN, opts);
     expect(highs(own.events)).toEqual(["NVDA:move_2sigma"]);
     expect(Number(own.events[0]!.facts.zResid)).toBeGreaterThan(TRIGGERS.moveResidHighZ);
     const big = sessionTape(0, 21, 0.08);
-    const carried = tick([sessionRaw("XYZ100", big, 25_000), sessionRaw("NVDA", sessionTape(1.2, 34, 0, big.rets), 180)], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, opts);
+    const carried = tick([sessionRaw("XYZ100", big, 25_000), sessionRaw("NVDA", sessionTape(1.2, 34, 0, big.rets), 180)], [], emptyWatchState(), MON_OPEN, opts);
     expect(highs(carried.events)).toEqual(["XYZ100:move_2sigma"]);
     expect(carried.events.find((e) => e.coin === "NVDA" && e.facts.window === "15m")?.severity).not.toBe("high");
   });
 
   test("crypto is read as before: listing equities by session changes nothing for it", () => {
     const r = raws(tape(BETAS, { SOL: -0.04 }));
-    const a = tick(r, { zones: [], lines: [] }, emptyWatchState(), NOW);
-    const b = tick(r, { zones: [], lines: [] }, emptyWatchState(), NOW, { session: ["NVDA", "XYZ100"] });
+    const a = tick(r, [], emptyWatchState(), NOW);
+    const b = tick(r, [], emptyWatchState(), NOW, { session: ["NVDA", "XYZ100"] });
     expect(b.events).toEqual(a.events);
     expect(b.coins).toEqual(a.coins);
     expect(a.coins.SOL!.gapPct).toBeUndefined();
@@ -535,26 +525,14 @@ describe("wake", () => {
 });
 
 describe("zones file and publishing", () => {
-  test("parseZones keeps good entries and names the dropped ones", () => {
-    const { file, dropped } = parseZones(
-      JSON.stringify({
-        updatedAt: "2026-11-22T16:30:00Z",
-        zones: [shortZone, { ...longZone, order: { entry: 55_300, stop: 54_500, target: 57_700, size: 0.025 } }, { id: "bad", coin: "BTC", label: "x", lo: 2, hi: 1, side: "long" }],
-        lines: [{ id: "bear", coin: "BTC", label: "range floor", px: 53_700, when: "close_below", tf: "1d" }, { id: "nope", coin: "BTC", label: "x", px: 1, when: "touch", tf: "1d" }],
-      }),
-    );
-    expect(file.zones.map((z) => z.id)).toEqual(["inner-top", "long-57k"]);
-    expect(file.zones[1]!.order).toEqual({ entry: 55_300, stop: 54_500, target: 57_700, size: 0.025 });
-    expect(file.lines!.map((l) => l.id)).toEqual(["bear"]);
-    expect(dropped).toEqual(["zone bad", "line nope"]);
-  });
-  test("a zone or line lapses at its own end, or a week after the file was written; undated never stands", () => {
-    const at = Date.parse("2026-12-06T13:20:00Z");
-    const file = { updatedAt: new Date(at).toISOString(), zones: [shortZone, { ...longZone, validUntil: new Date(at + 20 * 24 * H).toISOString() }], lines: [{ id: "b", coin: "BTC", label: "x", px: 1, when: "close_below" as const, tf: "1d" as const }] };
-    expect(liveZones(file, at + 24 * H).zones).toHaveLength(2);
-    const later = liveZones(file, at + 10 * 24 * H);
-    expect([later.zones.map((z) => z.id), later.lines]).toEqual([["long-57k"], []]);
-    expect(liveZones({ zones: [shortZone] }, at).zones).toEqual([]);
+  test("zones are the entries of the setups live in the inbox now: an ended, finished or undated one gives none", () => {
+    const at = new Date(T0).toISOString();
+    const s = (id: string, over: Partial<ZoneSetup> = {}): ZoneSetup => ({ id, state: "armed", coin: "BTC", side: "short", entries: [103, 101], trigger: null, timeframe: "4h", createdAt: at, expiresAt: new Date(T0 + H).toISOString(), ...over });
+    const assets = [{ symbol: "BTC", hl: "BTC" }, { symbol: "NVDA", hl: "xyz:NVDA" }];
+    expect(setupZones([s("A")], assets, T0)).toEqual([{ id: "A", coin: "BTC", label: "setup A", lo: 101, hi: 103, side: "short", timeframe: "4h", setAt: at, validUntil: new Date(T0 + H).toISOString() }]);
+    expect(setupZones([s("A")], assets, T0 + H)).toEqual([]);
+    expect(setupZones([s("B", { state: "cancelled" }), s("C", { state: "open" }), s("D", { expiresAt: null }), s("E", { entries: [] })], assets, T0)).toEqual([]);
+    expect(setupZones([s("F", { entries: [], trigger: { op: "above", level: 105 }, coin: "XYZ:NVDA" })], assets, T0)).toMatchObject([{ coin: "NVDA", lo: 105, hi: 105 }]);
   });
   test("rollEvents keeps 7 days, newest first", () => {
     const old: RadarEvent = { id: "o", t: new Date(T0 - 8 * 24 * H).toISOString(), coin: "BTC", kind: "edge", severity: "low", text: "", facts: {} };
@@ -600,7 +578,7 @@ describe("tick", () => {
       taker: [{ t: now - 10 * M, buy: 3, sell: 1 }],
       liq: null,
     };
-    const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now);
+    const t = tick([raw], [shortZone], emptyWatchState(), now);
     const s = t.coins.BTC!;
     expect(s.funding.hl).toBeCloseTo(4.99, 1);
     expect(s.oi.h1).toBe(-5); // no HL history yet, so the CEX reading
@@ -610,7 +588,7 @@ describe("tick", () => {
     expect(t.state.hlOi.BTC).toEqual([{ t: now, oi: 30_000 }]);
     expect(t.state.sweeps["BTC|inner-top"]).toBeDefined();
     // Removing the zone drops its machine.
-    expect(tick([raw], { zones: [], lines: [] }, t.state, now + 5 * M).state.sweeps["BTC|inner-top"]).toBeUndefined();
+    expect(tick([raw], [], t.state, now + 5 * M).state.sweeps["BTC|inner-top"]).toBeUndefined();
   });
   test("a coin cooling down after a stop-out keeps its events but never wakes", () => {
     const now = T0 + 20 * M;
@@ -620,12 +598,12 @@ describe("tick", () => {
       longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null,
     };
     const cd = { coins: [{ pair: "BTC", until: new Date(now + 2 * H).toISOString(), tradeId: "t1" }], day: null };
-    const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now, { cooldown: cd });
+    const t = tick([raw], [shortZone], emptyWatchState(), now, { cooldown: cd });
     expect(t.events[0]!.blockedBy![0]).toContain("cooling down");
     const high = toQueued({ event: { ...t.events[0]!, severity: "high" as const }, asset: null, snapshot: null, narratives: [], generatedAt: "" });
     expect(high.blocked).toBe(true);
     expect(queueWake([high], now, now - H, wakeConfig({})).reason).toBe("only signals on coins cooling down after a stop-out");
-    expect(tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now).events[0]!.blockedBy).toBeUndefined();
+    expect(tick([raw], [shortZone], emptyWatchState(), now).events[0]!.blockedBy).toBeUndefined();
   });
   test("events carry the open narratives on their asset, and crowding against one fires", () => {
     const now = T0 + 20 * M;
@@ -637,11 +615,11 @@ describe("tick", () => {
     const n = { slug: "cut", title: "Fed cut", status: "open" as const, outcome: "cut", odds: 0.9, assets: [{ symbol: "BTC", ifYes: "up" as const }], expectedBy: new Date(now + 24 * H).toISOString(), tells: [], history: [] };
     // A week of this coin's own account ratio near 1.2: 0.7 is far short of it.
     const st = { ...emptyWatchState(), accounts1h: { BTC: { venue: "binance", points: Array.from({ length: 100 }, (_, k) => ({ t: T0 - (100 - k) * H, oi: 1.2 + 0.05 * Math.sin(k) })) } } };
-    const t = tick([raw], { zones: [shortZone], lines: [] }, st, now, { narratives: [n] });
+    const t = tick([raw], [shortZone], st, now, { narratives: [n] });
     expect(t.coins.BTC!.longShortZ!).toBeLessThan(-3);
     expect(t.state.accounts1h!.BTC!.points.at(-1)).toEqual({ t: T0, oi: 0.7 });
     // The same ratio on another venue starts its own history: no reading until it has one.
-    const moved = tick([{ ...raw, longShort: { ...raw.longShort, accounts: 0.7, accountsVenue: "okx" } }], { zones: [shortZone], lines: [] }, st, now);
+    const moved = tick([{ ...raw, longShort: { ...raw.longShort, accounts: 0.7, accountsVenue: "okx" } }], [shortZone], st, now);
     expect(moved.coins.BTC!.longShortZ).toBeNull();
     expect(moved.state.accounts1h!.BTC!.points).toHaveLength(1);
     const edge = t.events.find((e) => e.kind === "edge")!;
