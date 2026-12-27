@@ -1,20 +1,17 @@
 // Flow replay on Binance public data (fetch.sh): BTC, ETH, SOL perps, 15m bars with volume, 5m open interest and
-// funding settlements, Jan 2024 to the last full month. Four questions, each against a control:
+// funding settlements, Jan 2024 to the last full month. Three questions, each against a control:
 //
-//   1. trend setups   the engine's own balance_breakout (4h, 1D) and trend_pullback (src/auction.ts, src/setups.ts),
+//   1. trend pullback the engine's own trend_pullback (src/auction.ts, src/setups.ts),
 //                     read every 4h on the last 45 days of hourly bars, as the scan does. Each idea is traded two
 //                     ways on the 15m bars that follow: at the next open (market) and as a limit at its zone, filled
 //                     only if price comes back within 24h (ladder). Stop or target, whichever 15m bar touches first;
-//                     both in one bar counts as the stop. Horizon 7 days (4h), 20 days (1D), 10 days (pullback), then
-//                     out at the close. 0.12% round trip. Control: the same side, stop and target distances (percent)
+//                     both in one bar counts as the stop. Horizon 10 days, then out at the
+//                     close. 0.12% round trip. Control: the same side, stop and target distances (percent)
 //                     from 20 random 4h closes of the same coin.
-//   2. flow checks    for each breakout: spot share of volume vs its 24h share, OI percentile of 30 days, OI change in
-//                     the 4h before, taker buy share of the breaking 4h, funding percentile of 180 days. Results split
-//                     by each check.
-//   3. auction rules  with real volume: UTC daily profiles from 15m bars. 80% rule (opens outside yesterday's value,
+//   2. auction rules  with real volume: UTC daily profiles from 15m bars. 80% rule (opens outside yesterday's value,
 //                     two 30m closes inside: far edge vs the same distance the other way, before the day ends), and
 //                     the naked POC (untouched yesterday's POC: touched within 1 and 5 days vs a mirror level).
-//   4. flow states    funding settlement in its bottom 10% of 180 days on an up day vs a down day: 24h return. A 24h
+//   3. flow states    funding settlement in its bottom 10% of 180 days on an up day vs a down day: 24h return. A 24h
 //                     OI drop of 8% or more with price down: from the close of the hour after, 72h return. Baseline:
 //                     every settlement or every hour.
 //
@@ -32,7 +29,7 @@ const H = 3_600_000;
 const DAY = 24 * H;
 const FEE = 0.0012;
 const HISTORY = 45 * 24;
-const HORIZON: Record<string, number> = { "4h": 7 * DAY, "1D": 20 * DAY, "1D trend, 4h entry": 10 * DAY };
+const HORIZON: Record<string, number> = { "1D trend, 4h entry": 10 * DAY };
 const COINS = ["BTC", "ETH", "SOL"];
 
 type K = { t: number; o: number; h: number; l: number; c: number; v: number; qv: number; tbq: number };
@@ -140,7 +137,7 @@ function trade(k: K[], from: number, side: "long" | "short", stop: number, targe
   return { r: (raw - FEE * entry!) / risk, pct, filled: true, exitT };
 }
 
-type Row = { coin: string; setup: string; tf: string; side: string; t: number; mode: string; r: number; pct: number; checks?: Record<string, boolean | null>; control?: number };
+type Row = { coin: string; setup: string; tf: string; side: string; t: number; mode: string; r: number; pct: number; control?: number };
 
 function stats(xs: number[]) {
   const n = xs.length;
@@ -170,10 +167,9 @@ function run(dataDir: string, outDir: string) {
     const hourly = toHourly(fut);
     coverage[coin] = { fut15: fut.length, spot15: spot.length, oi5m: oi.length, funding: fund.length, from: fut[0] && new Date(fut[0].t).toISOString(), to: fut.at(-1) && new Date(fut.at(-1)!.t).toISOString() };
     if (hourly.length < HISTORY + 48) continue;
-    const spotQv = new Map(spot.map((s) => [s.t, s.qv]));
     const oiAt = (t: number) => { const i = lowerBound(oi, t + 1) - 1; return i >= 0 && t - oi[i]!.t < 2 * H ? oi[i]!.oi : null; };
 
-    // ---- 1 and 2: trend setups
+    // ---- 1: trend pullback
     const open = new Map<string, number>();
     for (let i = HISTORY; i < hourly.length; i++) {
       const now = hourly[i]!.t + H;
@@ -184,34 +180,7 @@ function run(dataDir: string, outDir: string) {
       for (const idea of ideas) {
         const key = `${idea.setup}:${idea.tf}`;
         if ((open.get(key) ?? 0) > now) continue;
-        const hz = HORIZON[idea.tf ?? "4h"] ?? 7 * DAY;
-        // Flow checks, read only from data stamped before `now`.
-        let checks: Row["checks"] | undefined;
-        if (idea.setup === "balance_breakout") {
-          const k0 = lowerBound(fut, now - 30 * H);
-          const recent = fut.slice(k0, lowerBound(fut, now));
-          const sumQ = (a: K[], from: number, to: number, spotSide: boolean) => a.filter((x) => x.t >= from && x.t < to).reduce((s, x) => s + (spotSide ? spotQv.get(x.t) ?? 0 : x.qv), 0);
-          const sp6 = sumQ(recent, now - 6 * H, now, true), pp6 = sumQ(recent, now - 6 * H, now, false);
-          const sp24 = sumQ(recent, now - 30 * H, now - 6 * H, true), pp24 = sumQ(recent, now - 30 * H, now - 6 * H, false);
-          const share6 = sp6 + pp6 > 0 ? sp6 / (sp6 + pp6) : null;
-          const share24 = sp24 + pp24 > 0 ? sp24 / (sp24 + pp24) : null;
-          const oiNow = oiAt(now), oi4 = oiAt(now - 4 * H);
-          const hist: number[] = [];
-          for (let t = now - 30 * DAY; t < now; t += H) { const v = oiAt(t); if (v != null) hist.push(v); }
-          const brk = recent.filter((x) => x.t >= now - 4 * H);
-          const tq = brk.reduce((s, x) => s + x.tbq, 0), q = brk.reduce((s, x) => s + x.qv, 0);
-          const fi = lowerBound(fund, now) - 1;
-          const fhist = fund.filter((x) => x.t < now && x.t >= now - 180 * DAY).map((x) => x.rate);
-          const long = idea.side === "long";
-          const taker = q > 0 ? tq / q : null;
-          checks = {
-            spotLed: share6 != null && share24 != null && share24 > 0 ? share6 >= 1.2 * share24 : null,
-            oiLow40: oiNow != null && hist.length > 200 ? pctRank(hist, oiNow) <= 0.4 : null,
-            oiSpike5: oiNow != null && oi4 != null ? oiNow / oi4 - 1 >= 0.05 : null,
-            takerWith: taker == null ? null : long ? taker >= 0.55 : taker <= 0.45,
-            fundingHot: fi >= 0 && fhist.length > 100 ? (long ? pctRank(fhist, fund[fi]!.rate) >= 0.8 : pctRank(fhist, fund[fi]!.rate) <= 0.2) : null,
-          };
-        }
+        const hz = HORIZON[idea.tf ?? ""] ?? 10 * DAY;
         const stopPct = Math.abs(idea.stop / idea.entry - 1), tgtPct = Math.abs(idea.target / idea.entry - 1);
         const ctl: number[] = [];
         for (let c = 0; c < 20; c++) {
@@ -229,13 +198,13 @@ function run(dataDir: string, outDir: string) {
           const o = trade(fut, now, idea.side, idea.stop, idea.target, hz, mode === "ladder" ? idea.zone ?? null : null);
           if (!o.filled) continue;
           lastExit = Math.max(lastExit, o.exitT);
-          rows.push({ coin, setup: idea.setup, tf: idea.tf ?? "", side: idea.side, t: now, mode, r: o.r, pct: o.pct, ...(checks ? { checks } : {}), ...(control != null ? { control } : {}) });
+          rows.push({ coin, setup: idea.setup, tf: idea.tf ?? "", side: idea.side, t: now, mode, r: o.r, pct: o.pct, ...(control != null ? { control } : {}) });
         }
         open.set(key, lastExit);
       }
     }
 
-    // ---- 3: auction rules on daily volume profiles
+    // ---- 2: auction rules on daily volume profiles
     const byDay = new Map<number, K[]>();
     for (const x of fut) { const d = Math.floor(x.t / DAY) * DAY; if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push(x); }
     const dayKeys = [...byDay.keys()].sort((a, b) => a - b).filter((d) => byDay.get(d)!.length === 96);
@@ -281,7 +250,7 @@ function run(dataDir: string, outDir: string) {
       nakedPoc: { cases: np, poc1d: +(np1 / Math.max(1, np)).toFixed(3), mirror1d: +(nm1 / Math.max(1, np)).toFixed(3), poc5d: +(np5 / Math.max(1, np)).toFixed(3), mirror5d: +(nm5 / Math.max(1, np)).toFixed(3) },
     };
 
-    // ---- 4: flow states
+    // ---- 3: flow states
     const closeAt = (t: number) => { const i = lowerBound(hourly, t) - 1; return i >= 0 ? hourly[i]!.c : null; };
     const fwd = (t: number, h: number) => { const a = closeAt(t), b = closeAt(t + h); return a && b ? b / a - 1 : null; };
     const negUp: number[] = [], negDown: number[] = [], allF: number[] = [];
@@ -322,17 +291,9 @@ function run(dataDir: string, outDir: string) {
     const ctl = rs.map((r) => r.control).filter((x): x is number => x != null);
     return [k, { ...stats(rs.map((r) => r.r)), meanPct: +(100 * rs.reduce((s, r) => s + r.pct, 0) / rs.length).toFixed(2), controlMeanR: ctl.length ? +(ctl.reduce((s, x) => s + x, 0) / ctl.length).toFixed(3) : null }];
   }));
-  const checkStats: Record<string, unknown> = {};
-  for (const mode of ["market", "ladder"]) {
-    const brk = rows.filter((r) => r.setup === "balance_breakout" && r.mode === mode && r.checks);
-    for (const c of ["spotLed", "oiLow40", "oiSpike5", "takerWith", "fundingHot"]) {
-      checkStats[`${mode} ${c}=yes`] = stats(brk.filter((r) => r.checks![c] === true).map((r) => r.r));
-      checkStats[`${mode} ${c}=no`] = stats(brk.filter((r) => r.checks![c] === false).map((r) => r.r));
-    }
-  }
-  const out = { generatedAt: new Date().toISOString(), coverage, setups: setupStats, breakoutChecks: checkStats, auction, flowStates: states, params: { fee: FEE, history: "45 days hourly", horizons: HORIZON, controls: "20 random 4h closes per idea, same side and stop/target %" } };
+  const out = { generatedAt: new Date().toISOString(), coverage, setups: setupStats, auction, flowStates: states, params: { fee: FEE, history: "45 days hourly", horizons: HORIZON, controls: "20 random 4h closes per idea, same side and stop/target %" } };
   writeFileSync(join(outDir, "results.json"), JSON.stringify(out, null, 2));
-  writeFileSync(join(outDir, "trades.csv"), ["coin,setup,tf,side,t,mode,r,pct,control,spotLed,oiLow40,oiSpike5,takerWith,fundingHot", ...rows.map((r) => [r.coin, r.setup, `"${r.tf}"`, r.side, new Date(r.t).toISOString(), r.mode, r.r.toFixed(3), r.pct.toFixed(4), r.control?.toFixed(3) ?? "", ...["spotLed", "oiLow40", "oiSpike5", "takerWith", "fundingHot"].map((c) => String(r.checks?.[c] ?? ""))].join(","))].join("\n"));
+  writeFileSync(join(outDir, "trades.csv"), ["coin,setup,tf,side,t,mode,r,pct,control", ...rows.map((r) => [r.coin, r.setup, `"${r.tf}"`, r.side, new Date(r.t).toISOString(), r.mode, r.r.toFixed(3), r.pct.toFixed(4), r.control?.toFixed(3) ?? ""].join(","))].join("\n"));
   console.log(JSON.stringify(out, null, 1));
 }
 

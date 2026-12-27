@@ -41,7 +41,6 @@ export function scoreIdea(signals: Signal[]): number {
  * the signal is the move itself (or the reclaim, once it has closed back inside), so the limit goes at the current price. */
 export const ENTRY_AT: Record<Idea["setup"], "level" | "price"> = {
   trend_pullback: "level",
-  balance_breakout: "level",
   sweep_reclaim: "price",
   fade_extension: "price",
   flush_reversion: "price",
@@ -53,10 +52,10 @@ export const ENTRY_AT: Record<Idea["setup"], "level" | "price"> = {
 
 const fmt = (x: number) => (x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
 
-const TREND_KINDS: Signal["kind"][] = ["range_breakout", "trend_pullback", "flow_event"];
+const TREND_KINDS: Signal["kind"][] = ["trend_pullback", "flow_event"];
 
 export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config): Idea[] {
-  // The trend setups score on their own signal; the stretch setups on the rest, so neither lifts the other's score.
+  // The trend and climax setups score on their own signal; the stretch setups on the rest, so neither lifts the other's score.
   const signals = all.filter((s) => !TREND_KINDS.includes(s.kind));
   const has = (k: Signal["kind"]) => signals.find((s) => s.kind === k);
   const atr = f.atr1h;
@@ -131,45 +130,13 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
 }
 
 /**
- * The two trend setups (src/auction.ts). The side comes from the channel break or the daily trend, the levels from the
- * auction: the entry zone is the broken edge (breakout) or yesterday's POC (pullback), the stop sits back inside value
- * past its POC (breakout) or beyond yesterday's value (pullback), the target is the measured move of the channel
- * (breakout) or the trend's 20-day extreme (pullback). Both sides, each tagged with its timeframe.
+ * The trend pullback (src/auction.ts). The side comes from the daily trend, the levels from the auction: the entry zone
+ * is yesterday's POC, the stop sits beyond yesterday's value, the target is the trend's 20-day extreme. Both sides.
  */
-export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled: Config["trendSetups"] = ["breakout_1d", "breakout_4h", "pullback"]): Idea[] {
-  const a = f.auction;
-  if (!a) return [];
-  const on = new Set(enabled);
+export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled: Config["trendSetups"] = ["pullback"]): Idea[] {
   const out: Idea[] = [];
   const e = f.mark;
-  for (const b of [on.has("breakout_1d") ? a.breakout1d : null, on.has("breakout_4h") ? a.breakout4h : null]) {
-    if (!b) continue;
-    const sig = signals.find((s) => s.kind === "range_breakout" && (s.z ?? 0) > 0 === (b.side === "long") && s.text.startsWith(b.tf));
-    if (!sig) continue;
-    const height = b.channelHi - b.channelLo;
-    const long = b.side === "long";
-    const stop = long ? b.value.poc - 0.25 * b.atr : b.value.poc + 0.25 * b.atr;
-    const target = long ? b.level + height : b.level - height;
-    const bal = b.balance ? " out of a three-day balance" : "";
-    const i = finish(
-      {
-        coin,
-        side: b.side,
-        setup: "balance_breakout",
-        tf: b.tf,
-        entry: e,
-        zone: b.level,
-        stop,
-        target,
-        thesis: `${b.tf} close past the ${CHANNEL_TEXT} ${long ? "high" : "low"} and outside value${bal}; ladder the retest of ${fmt(b.level)}, target the channel's measured move.`,
-        invalidation: `A ${b.tf} close back inside value past its POC ${fmt(b.value.poc)}.`,
-      },
-      f,
-      [sig],
-    );
-    if (i) out.push(i);
-  }
-  const p = on.has("pullback") ? a.pullback : null;
+  const p = enabled.includes("pullback") ? (f.auction?.pullback ?? null) : null;
   const psig = signals.find((s) => s.kind === "trend_pullback");
   if (p && psig) {
     const long = p.trend.side === "long";
@@ -193,8 +160,6 @@ export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled
   }
   return out;
 }
-
-const CHANNEL_TEXT = "20-bar";
 
 /**
  * With the climax (src/flow-events.ts), in whichever direction the hour went, read on the last closed hours and held 72h.

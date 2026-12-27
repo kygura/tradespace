@@ -12,10 +12,9 @@ export type Config = {
   /** The reward:risk from which an idea ranks at full weight; under it the rank shrinks smoothly (src/scan.ts rrWeight). No
    * hard line: ideas are never sent to the watchlist for a thin R:R alone. */
   minRR: number;
-  /** Which trend setups (src/setups.ts trendIdeas) the scan proposes. The flow replay (backtest/flow-replay, Jan 2024 to
-   * Nov 2026, BTC ETH SOL) found only the daily breakout leaning positive; the 4h breakout and the pullback lost after
-   * costs, so they stay off until a change to them passes the replay. */
-  trendSetups: Array<"breakout_1d" | "breakout_4h" | "pullback">;
+  /** Which trend setups (src/setups.ts trendIdeas) the scan proposes. The pullback lost after costs in the flow replay
+   * (backtest/flow-replay, Jan 2024 to Nov 2026, BTC ETH SOL), so it is off until a change to it passes the replay. */
+  trendSetups: Array<"pullback">;
   /** What counts as unusual. Every cut is in robust sigmas of the coin's own recent history, so none of them assumes what a
    * large move, a large OI change or expensive funding is for a coin, and each applies the same way up and down. */
   thresholds: {
@@ -35,6 +34,6 @@ export const DEFAULT_CONFIG: Config = {
   emergingSlots: 5,
   emergingMinVolumeUsd: 25_000_000,
   minRR: 2,
-  trendSetups: ["breakout_1d"],
+  trendSetups: [],
   thresholds: { returnZ: 2, rangeZ: 2.5, oiZ: 2, fundingZ: 2.5 },
 };

@@ -1,6 +1,6 @@
 name: flow-replay
 
-# The flow replay (backtest/flow-replay): the two trend setups, their flow checks, the auction rules with real volume
+# The flow replay (backtest/flow-replay): the trend pullback, the auction rules with real volume
 # and the flow states, on Binance public data for BTC, ETH and SOL since Jan 2024. It downloads public files and reads
 # no secret. Results land in the job summary, the "flow-replay" artifact and, on any branch but main, a commit of
 # backtest/flow-replay/results/ to the branch that ran it (a push by the workflow's token starts no new run).

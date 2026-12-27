@@ -81,15 +81,7 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
     out.push({ kind: "liquidity_sweep", source: "flow", z: sw.side === "high" ? sw.depthAtr : -sw.depthAtr, text: bits.join("; ") });
   }
 
-  // Trend signals (src/auction.ts): a channel break out of value, or a daily trend pulled back into yesterday's value.
-  // Their z starts at the scan's own cut for an unusual move, plus how far the close cleared the level in ATRs.
-  for (const b of [f.auction?.breakout1d, f.auction?.breakout4h]) {
-    if (!b) continue;
-    const clear = Math.abs(b.close - b.level) / b.atr;
-    const sign = b.side === "long" ? 1 : -1;
-    const bal = b.balance ? `, after ${BALANCE_TEXT} of overlapping value (${px(b.balance.lo)} to ${px(b.balance.hi)})` : "";
-    out.push({ kind: "range_breakout", source: "price", z: sign * (t.returnZ + clear), text: `${b.tf} close ${px(b.close)} past the ${b.side === "long" ? "20-bar high" : "20-bar low"} and outside value (POC ${px(b.value.poc)})${bal}` });
-  }
+  // A daily trend pulled back into yesterday's value (src/auction.ts). Its z is the scan's own cut for an unusual move.
   const pb = f.auction?.pullback;
   if (pb) {
     const up = pb.trend.side === "long";
@@ -101,7 +93,5 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
   if (fc) out.push({ kind: "flow_event", source: "flow", z: fc.z, text: `${fc.side === "long" ? "Upside" : "Downside"} climax: its largest hour in 30 days (${zs(fc.z)}) on ${fc.volumeX.toFixed(1)}x the median hour's volume, OI ${pct(fc.oiChg1h * 100)} in that hour` });
   return out;
 }
-
-const BALANCE_TEXT = "three days";
 /** Liquidations count as a flush from this share of the coin's own open interest. */
 const LIQ_OI_SHARE = 0.001;
