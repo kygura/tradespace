@@ -60,6 +60,35 @@ Its instructions are in this repo: the stored prompt loads the API key, then rea
 radar (`trig_01RwAKjQis6KFE1tkRg14Xt9`) is deleted: setups under the score bar
 reach the routine as low `idea_below_bar` items (and the Today page), and the watch's breadth items through the same queue.
 
+## Questions from the desk
+
+Everything else the desk wants from Claude goes the same way, one path for all of it (`src/ask`):
+
+1. A button, or the schedule, makes a question. The server gathers what it is about, keeps it under `ask:<id>` and fires the
+   routine once with `ask <id> <kind>`. The text holds nothing private.
+2. The routine follows `prompts/routine/ask.md`: `GET /api/v1/asks/:id` for the instructions, the data and the shape of the
+   answer (`/image` for a screenshot, `POST …/tool` to change a goal or run paths), then `POST …/answer`. Only `AGENT_KEY`
+   opens these, and the audit log keeps that they were called, not what was in them.
+3. The server checks the answer with the same code the API answers went through and saves it where the feature keeps it. A bad
+   answer goes back with the reason, five times at most.
+4. The page polls `GET /api/asks/:id`. A question the routine refused to start fails at once; one not answered in its time
+   (12 minutes for a screenshot, up to 45 for the thesis) reads "Claude never answered".
+
+| Kind | From | Result |
+|---|---|---|
+| `note`, `review` | the 09:05 UTC scan (Mondays for the review), the review's button | `research:note`, `research:review` |
+| `thesis` | the 21:05 UTC scan | `intel:thesis` |
+| `plan` | a saved plan | the plan's `research` |
+| `goal` | a goal's chat, a new goal | the chat and the tree |
+| `simulate`, `screenshot` | their pages | on the question, kept 3 days |
+| `edit` | a journal entry from an agent | the entry's title and body |
+
+At most 20 questions an hour (6 of them edits), because the routine takes 30 starts an hour and the watch's wakes share them.
+One question per plan, goal, note, review and thesis at a time. `AI_SCHEDULE=off` stops the scheduled ones, `AI_BACKEND=api`
+with `ANTHROPIC_API_KEY` uses the API instead of the routine (then nothing is scheduled). The server needs
+`CLAUDE_ROUTINE_TOKEN` and `AGENT_KEY`, both already used by the watch and the routine. Sources are the routine's own list:
+the server checks that they are links, not that a search returned them.
+
 ## The relay
 
 `GET /api/public/relay` is the one read for any routine that follows the desk (`src/relay/`). No key, GET only, any origin.

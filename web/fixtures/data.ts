@@ -1,5 +1,6 @@
 // The made-up desk. Every name, price, balance and trade here is invented. Typed against the server's own shapes, so a
 // change there fails the typecheck here; the journal's figures come from its real engine.
+import type { AskView } from '../src/lib/asks'
 import type { ClosePreview, ExitsPreview, RunningView, TrailPreview } from '../src/lib/orders'
 import { calibrationReport } from '../../src/verdicts/calibration.ts'
 import { computeRows, computeStats, type Trade } from '../../src/journal/engine.ts'
@@ -485,9 +486,33 @@ const publicNews = (empty: boolean): BriefingFeed => ({
 // ---------- the routes ----------
 
 /** The answer to one read; undefined is a 404. */
+/** A question put to Claude. `asking` leaves it running, `unanswered` lets it time out, everything else answers it. */
+const askOf = (s: Scenario, kind: AskView['kind'], result: unknown = null, question: string | null = null): AskView => {
+  const state = s === 'asking' ? 'running' : s === 'unanswered' ? 'failed' : 'done'
+  return { id: kind, kind, subject: null, state, question, createdAt: ago(3 * 60_000), until: ahead(12 * 60_000), finishedAt: state === 'running' ? null : ago(60_000), error: state === 'failed' ? 'Claude never answered. The run may have stopped, or never started.' : null, sessionUrl: null, pr: null, result: state === 'done' ? result : null }
+}
+/** The same answers, with something asked of Claude on each page that can. */
+function withAsk(path: string, s: Scenario, out: unknown): unknown {
+  if (path.startsWith('/api/asks/')) {
+    const kind = path.split('/').pop()
+    return { ask: kind === 'simulate' ? askOf(s, 'simulate', { reply: 'Here are both paths.', runs: [simRun()] }) : askOf(s, kind as AskView['kind'], { fields: { firm: 'propr', pair: 'ETH', side: 'long', entry: at('ETH', -1), stop: at('ETH', -3), target: at('ETH', 4), size: null, notes: null } }) }
+  }
+  if (path === '/api/branches/chat') return { ask: { ...askOf('asking', 'simulate') } }
+  if (path === '/api/screenshot') return { ask: { ...askOf('asking', 'screenshot') } }
+  if (s !== 'asking' && s !== 'unanswered') return out
+  if (path === '/api/research') return { ...(out as ResearchFeed), running: { note: s === 'asking', review: s === 'asking' }, asks: { note: askOf(s, 'note'), review: askOf(s, 'review') } }
+  if (path === '/api/intel') return { ...(out as IntelFeed), ask: askOf(s, 'thesis') }
+  if (path.startsWith('/api/goals/')) return { ...(out as object), ask: askOf(s, 'goal', null, 'I moved the stop on the short to break even.') }
+  if (path === '/api/state') {
+    const st = out as DeskState
+    return { ...st, plans: st.plans?.map((p, i) => (i ? p : { ...p, research: null, research_status: s === 'asking' ? 'running' : 'failed', research_error: s === 'asking' ? null : 'Claude never answered. The run may have stopped, or never started.' })) }
+  }
+  return out
+}
+
 export function answer(url: URL, s: Scenario, body?: unknown): unknown {
   const empty = s === 'empty'
-  const out = route(url, empty, body, s === 'old')
+  const out = withAsk(url.pathname, s, route(url, empty, body, s === 'old'))
   // The words that pick a branch in the page keep their value: only free text grows.
   return s === 'long' && url.pathname !== '/api/levels' ? stretch(out) : out
 }

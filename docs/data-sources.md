@@ -15,7 +15,7 @@ table below is current; the rows further down that name Upstash or the Fly feed 
 | Ample (`bun run server`, `SERVER_LOOPS=desk,watch,stops,scan,session-end,goals`) | US | `/api/*` (forwarded from Vercel), the store (`KV_SQLITE`), desk loop (1m poll, 30m in-process scan), radar watch (5m tick), stop map crawler, chain loop (4h), the scan 8×/day, session-end hourly, goals daily | refused (451 / 403) |
 | Fly `tradespace-radar-watch` | `fra` (fly.toml) | scaled to 0: no watch, no CEX feed | (reachable, unused) |
 | Vercel `tradespace` (team projects-8bb1) | no `regions` in vercel.json, so the default (US, iad1) | the static web app; `/api/*` forwarded to Ample. No cron, no store | — |
-| GitHub Actions | US runners | intel (daily 06:53 + Tue/Wed 18:23), research, chain fallback (hourly, only when the doc is >5h old), watch `--once` fallback when `/healthz` fails | refused |
+| GitHub Actions | US runners | chain fallback (hourly, only when the doc is >5h old), watch `--once` fallback when `/healthz` fails | refused |
 
 Shared HTTP helper `getJson` (src/http.ts): 15 s timeout, one retry on network error, 429 or 5xx. A 451 or 403 is not
 retried.
@@ -54,7 +54,7 @@ retried.
 | RSS briefing (20 feeds) | Fed, BLS, Google News, CNBC, MarketWatch, Yahoo, Investing, FT, WSJ, CoinDesk, The Block, Cointelegraph, Decrypt | public | 24h headlines | `/api/public/briefing`, 5m cache | response only | failed feed listed `ok:false` |
 | RSS wire | CNBC, Dow Jones, CoinDesk, 2 Google News queries | public | shock headlines | watch, every 5m | `signals:queue` (`wire_shock`) | `allSettled` |
 | GitHub | contents / raw / commits | public (`RADAR_PUBLIC_READ=1`) | radar/*.json, narratives, events.json, glassnode-reports | watch (5m cache), desk (4h) | memory | last good copy kept; deployed copy as fallback |
-| Anthropic | routine fire, Messages (web search) | `CLAUDE_ROUTINE_TOKEN`, `ANTHROPIC_API_KEY` | — | watch wakes; intel/research | — | parked 1h on 4xx |
+| Anthropic | routine fire, Messages with `AI_BACKEND=api` | `CLAUDE_ROUTINE_TOKEN`; `ANTHROPIC_API_KEY` optional | — | watch wakes; every question of `src/ask` | — | parked 1h on 4xx |
 | SQLite (Ample volume), Turso | KV store (`KV_SQLITE`, Upstash until Dec 20); history sink | env | — | the Ample process | — | SQLite: local file; Turso: never throws |
 
 ## Against the Perps Tape catalog

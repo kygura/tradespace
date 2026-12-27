@@ -36,7 +36,7 @@ import type { OrderPort } from "../engine/executor.ts";
 import { hlBook, hlMids } from "../sources/hyperliquid.ts";
 import { readRuns, type FeedRow } from "./today.ts";
 import { LlmCapError } from "../llm-guard.ts";
-import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
+import { MAX_IMAGE_BYTES, checkImage, readScreenshot } from "./vision.ts";
 import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
 import { cachedCandles, type loadCandles } from "../branches/candles.ts";
 import { NoPriceDataError, runBranch } from "../branches/sim.ts";
@@ -47,8 +47,13 @@ import { parseThesisInput, cleanCoin, type Thesis } from "./thesis.ts";
 import { userTheses } from "../thesis/legacy.ts";
 import { thesisErrorResponse, thesisService } from "../thesis/service.ts";
 import { closeThesis, readMemory } from "../thesis/ledger.ts";
-import { LockedError, generate, researchEnabled, type ResearchDeps } from "../research/run.ts";
+import { AI_OFF, aiBackend, apiKey } from "../ask/backend.ts";
+import { PlanBlocked, askKinds } from "../ask/kinds.ts";
+import { askDue } from "../ask/schedule.ts";
+import { AskBusy, AskLimit, AskMissing, askService, type AskKind } from "../ask/service.ts";
+import { LockedError, generate, type ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
+import type { IntelDeps } from "../intel/run.ts";
 import { IntelStore } from "../intel/store.ts";
 import { maybeRefreshEval, type RefreshOptions } from "../eval/refresh.ts";
 import { evalFeed } from "../eval/service.ts";
@@ -59,7 +64,7 @@ import { runScanJob, type ScanJobDeps } from "../scan-job.ts";
 import { askedEvent, fireRoutine, routineEnabled } from "../routine.ts";
 import type { Fetch } from "../http.ts";
 import type { Idea } from "../types.ts";
-import { planView, researchPlan } from "../research/plan.ts";
+import { planView, researchBlocked, researchPlan } from "../research/plan.ts";
 import { createAgentApi, readsPrivate, routineOn, type AgentDeps } from "../agent/api.ts";
 import { readActivity } from "../agent/activity.ts";
 import { cleanLimits } from "../agent/key-limits.ts";
@@ -68,7 +73,7 @@ import { getTape, tapeCoins } from "../sources/hl-tape.ts";
 import { cachedDeskSnapshot } from "../sources/desk-snapshot.ts";
 import { marketParts, missingOf, readRelay, type Market, type MarketPart } from "../relay/relay.ts";
 import { InputError } from "../core/risk.ts";
-import { AgentJournal } from "../core/journal.ts";
+import { AgentJournal, type EditLater } from "../core/journal.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { readCalibration } from "../verdicts/calibration.ts";
@@ -91,7 +96,7 @@ import { Refused, type TradeCtx } from "../core/propr.ts";
 import { recordGate } from "../goals/gate-log.ts";
 import { getMacro, type MacroGate } from "../macro.ts";
 import { goalErrorResponse, goalService } from "../goals/service.ts";
-import { DECOMPOSE_PROMPT, goalChat } from "../goals/chat.ts";
+import { DECOMPOSE_PROMPT, MAX_TEXT as GOAL_MAX_TEXT, goalChat } from "../goals/chat.ts";
 import { goalsPass, passLine } from "../goals/recheck.ts";
 import { seedGoals } from "../goals/seed.ts";
 import { applyPlanUpdates } from "../goals/updates.ts";
@@ -124,6 +129,8 @@ export type AppDeps = {
   scanJob?: Omit<ScanJobDeps, "env" | "kv">;
   /** The fetch the "Ask Claude" button's routine call uses (tests). */
   routineFetch?: Fetch;
+  /** The clock and the thesis collectors of what the desk asks the routine (tests). */
+  ask?: { now?: () => number; collectFn?: IntelDeps["collectFn"] };
   /** Stand-ins for the agent API's edit pass, network and clock (tests). */
   agent?: Omit<AgentDeps, "env" | "kv">;
   /** Stand-ins for the execution engine's approval (tests): the account reads, the order client (null: no key), the clock, the live mid. */
@@ -253,9 +260,49 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
   const ledger = thesisService(journal.kv);
-  const researchOn = researchEnabled(env);
+  // Who Claude is here: the routine unless AI_BACKEND=api (src/ask/backend.ts).
+  const backend = aiBackend(env);
+  const aiOn = backend !== "off";
+  const goalsNow = () => deps.goals?.now ?? Date.now();
+  const goals = goalService(journal.kv, goalsNow);
+  const liveGate = async (): Promise<MacroGate | null> => {
+    if (deps.goals?.gate) return deps.goals.gate;
+    const m = await getMacro(deps.goals?.fetch ?? fetch, new Date(goalsNow()));
+    return (m.gate as MacroGate | null | undefined) ?? null;
+  };
+  const askNow = deps.ask?.now ?? Date.now;
+  const asks = askService({
+    kv: journal.kv,
+    env,
+    fetch: deps.routineFetch,
+    now: askNow,
+    handlers: askKinds({ research: { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, collectFn: deps.ask?.collectFn, goals, gate: liveGate, sim: { loadCandles: (c) => candleLoader()(c), now: askNow }, now: askNow }),
+  });
+  /** Asks the routine and answers the page: 202 with the running question, or in plain words why there is none. */
+  const askRoutine = async <I,>(kind: AskKind, x: { subject?: string | null; question?: string | null; input: I }, extra: () => Promise<object> = async () => ({})): Promise<Response> => {
+    try {
+      const ask = await asks.start(kind, x);
+      return json({ ask, ...(ask.state === "failed" ? { error: ask.error } : {}), ...(await extra()) }, ask.state === "failed" ? 502 : 202);
+    } catch (e) {
+      if (e instanceof AskBusy) return json({ error: e.message, ask: e.ask, running: true }, 409);
+      if (e instanceof AskLimit) return bad(e.message, 429);
+      if (e instanceof PlanBlocked) return bad(e.message, e.status);
+      throw e;
+    }
+  };
+  const aiOff = () => json({ enabled: false, error: AI_OFF }, 503);
+  /** The edit pass on the agents' journal, when the routine does it. */
+  const editLater: EditLater = async (x) => {
+    try {
+      const a = await asks.start("edit", { input: x });
+      return a.state === "failed" ? { ask: null, error: a.error ?? "The edit pass didn’t start." } : { ask: a.id, until: a.until };
+    } catch (e) {
+      if (e instanceof AskLimit) return { ask: null, error: e.message };
+      throw e;
+    }
+  };
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
-  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, stale: deps.server?.stale, sectors: deps.server?.sectors, ...(deps.agent ?? {}) });
+  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, stale: deps.server?.stale, sectors: deps.server?.sectors, asks, editLater: backend === "routine" ? editLater : null, ...(deps.agent ?? {}) });
 
   // ---------- state ----------
 
@@ -344,7 +391,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       propr: { enabled: proprOn, readAt: p.live?.readAt ?? null, error: p.error, last: p.last, live: finiteRisk(p.live), accounts: Object.entries(p.accounts ?? {}).map(([accountId, a]) => ({ accountId, primary: accountId === p.live?.accountId, error: a.error, live: finiteRisk(a.live) })) },
       regime: c.reg?.m ? { headline: c.reg.m.headline, label: c.reg.m.label, asOf: c.reg.m.asOf } : null,
       regimeError: c.reg?.error ?? null,
-      vision: !!env.ANTHROPIC_API_KEY?.trim(),
+      vision: aiOn,
       storage: journal.kv.kind,
     };
   }
@@ -365,7 +412,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   async function fullState(pre: Fresh = {}) {
     const d = pre.d ?? (await journal.read());
     const [cd, heads, theses, desk, meta] = await Promise.all([reconcile(d), research.heads().catch(() => ({ note: null, review: null })), thesesNow(d), deskBalances(), pre.meta ?? journal.meta()]);
-    return { ...state(d, meta, cd, theses), desk, research: { enabled: researchOn, note: heads.note, review: heads.review } };
+    return { ...state(d, meta, cd, theses), desk, research: { enabled: aiOn, note: heads.note, review: heads.review } };
   }
 
   // ---------- Propr and regime reads, when due ----------
@@ -974,7 +1021,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (sub === "/research") {
         if (method !== "POST") return bad("Method not allowed", 405);
         if (!(await journal.read()).plans.some((x) => x.id === id)) return bad("No such plan", 404);
-        if (!researchOn) return json({ enabled: false, error: "Research is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+        if (!aiOn) return aiOff();
+        if (backend === "routine") {
+          const p = (await journal.read()).plans.find((x) => x.id === id)!;
+          const block = researchBlocked(p, askNow());
+          if (block) return bad(block.error, block.status);
+          return askRoutine("plan", { subject: id, input: id }, async () => ({ state: await fullState() }));
+        }
         const out = await researchPlan(id, { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, Date.now());
         if (out.kind === "missing") return bad("No such plan", 404);
         if (out.kind === "blocked") return bad(out.error, out.status);
@@ -1213,12 +1266,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // Simulate chat: Claude turns his words into branch configs and explains the replays (src/branches/chat.ts).
     if (path === "/api/branches/chat") {
       if (method !== "POST") return bad("Method not allowed", 405);
-      if (!researchOn) return json({ enabled: false, error: "Simulate chat is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+      if (!aiOn) return aiOff();
       const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
       const turns = parseTurns(b?.messages);
       if ("error" in turns) return bad(turns.error);
+      if (backend === "routine") return askRoutine("simulate", { question: turns.at(-1)!.text, input: turns });
       try {
-        const call = researchDeps?.messagesStream ?? sdkStream(env.ANTHROPIC_API_KEY!.trim(), { kv: journal.kv, env });
+        const call = researchDeps?.messagesStream ?? sdkStream(apiKey(env)!, { kv: journal.kv, env });
         return json(await simChat(turns, { call, model: researchModel(env), loadCandles: candleLoader(), now: Date.now }));
       } catch (e) {
         if (e instanceof LlmCapError) return bad(e.message, 429);
@@ -1525,45 +1579,49 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // ---------- Intel: the living regime thesis (read only; rewritten on its schedule, `bun run intel update`) ----------
 
     if (method === "GET" && path === "/api/intel") {
-      const [thesis, history] = await Promise.all([intel.thesis(), intel.history()]);
-      return json({ enabled: researchOn, thesis, history: history.slice(0, 60) });
+      const [thesis, history, ask] = await Promise.all([intel.thesis(), intel.history(), asks.latest("thesis", "thesis")]);
+      return json({ enabled: aiOn, thesis, history: history.slice(0, 60), ask });
     }
 
     // ---------- Goals: any goal as a live tree, revised by him, by Claude in its chat and by the agent API (src/goals) ----------
     const gm = /^\/api\/goals(?:\/([a-z0-9-]+)(?:\/(revise|chat))?)?\/?$/.exec(path);
     if (gm) {
       const [, gid, action] = gm;
-      const goalsNow = () => deps.goals?.now ?? Date.now();
-      const goals = goalService(journal.kv, goalsNow);
-      const liveGate = async (): Promise<MacroGate | null> => {
-        if (deps.goals?.gate) return deps.goals.gate;
-        const m = await getMacro(deps.goals?.fetch ?? fetch, new Date(goalsNow()));
-        return (m.gate as MacroGate | null | undefined) ?? null;
-      };
       const chatWith = async (id: string, text: string) => {
-        const call = researchDeps?.messagesStream ?? sdkStream(env.ANTHROPIC_API_KEY!.trim(), { kv: journal.kv, env });
+        const call = researchDeps?.messagesStream ?? sdkStream(apiKey(env)!, { kv: journal.kv, env });
         return goalChat(id, text, { goals, call, model: researchModel(env), now: goalsNow, gate: liveGate });
       };
       try {
         if (!gid && method === "GET") {
           await seedGoals(journal.kv, goalsNow).catch((e: unknown) => console.warn(`goals seed: ${e instanceof Error ? e.message : e}`));
           await applyPlanUpdates(journal.kv, goalsNow).catch((e: unknown) => console.warn(`goal updates: ${e instanceof Error ? e.message : e}`));
-          return json({ goals: await goals.list(), chat: researchOn });
+          return json({ goals: await goals.list(), chat: aiOn });
         }
         if (!gid && method === "POST") {
           const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
           const goal = await goals.create(b, "operator");
-          if (b?.decompose !== true || !researchOn) return json({ goal }, 201);
+          if (b?.decompose !== true || !aiOn) return json({ goal }, 201);
+          if (backend === "routine") {
+            // The goal is saved either way; the page shows the question running, or why it didn't start.
+            const r = await askRoutine("goal", { subject: goal.goal.id, question: DECOMPOSE_PROMPT, input: DECOMPOSE_PROMPT });
+            return json({ goal, created: true, ...((await r.json()) as object) }, 201);
+          }
           return json({ ...(await chatWith(goal.goal.id, DECOMPOSE_PROMPT)), created: true }, 201);
         }
-        if (gid && !action && method === "GET") return json({ goal: await goals.view(gid), chat: await goals.chat(gid), chatEnabled: researchOn });
+        if (gid && !action && method === "GET") return json({ goal: await goals.view(gid), chat: await goals.chat(gid), chatEnabled: aiOn, ask: await asks.latest("goal", gid) });
         if (gid && !action && method === "DELETE") return (await goals.remove(gid), json({ ok: true }));
         if (gid && action === "revise" && method === "POST") return json(await goals.revise(gid, await req.json().catch(() => null), "operator"));
         if (gid && action === "chat" && method === "POST") {
-          if (!researchOn) return json({ enabled: false, error: "Goal chat is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+          if (!aiOn) return aiOff();
           const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
           if (typeof b?.text !== "string") return bad("Send {text}");
           await goals.read(gid);
+          if (backend === "routine") {
+            const text = b.text.trim();
+            if (!text) return bad("Type a message");
+            if (text.length > GOAL_MAX_TEXT) return bad(`At most ${GOAL_MAX_TEXT} characters`);
+            return await askRoutine("goal", { subject: gid, question: text, input: text });
+          }
           return json(await chatWith(gid, b.text));
         }
         return bad("Method not allowed", 405);
@@ -1584,18 +1642,19 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
     if (method === "GET" && path === "/api/research") {
       const now = Date.now();
-      const [note, review, rn, rr] = await Promise.all([research.latestNote(), research.latestReview(), research.running("note", now), research.running("review", now)]);
-      return json({ enabled: researchOn, note, review, running: { note: rn, review: rr } });
+      const [note, review, rn, rr, an, ar] = await Promise.all([research.latestNote(), research.latestReview(), research.running("note", now), research.running("review", now), asks.latest("note", "note"), asks.latest("review", "review")]);
+      return json({ enabled: aiOn, note, review, running: { note: rn || an?.state === "running", review: rr || ar?.state === "running" }, asks: { note: an, review: ar } });
     }
 
     // The note is written on its schedule only (`bun run research note`); the review keeps its button.
     if (path === "/api/research/review") {
       if (method !== "POST") return bad("Method not allowed", 405);
-      if (!researchOn) return json({ enabled: false, error: "Research is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+      if (!aiOn) return aiOff();
       const now = Date.now();
       if (await research.running("review", now)) return json({ error: "A weekly review is already being written.", running: true }, 409);
       const soon = await research.tooSoon("review", now);
       if (soon) return json({ error: `The last weekly review was written at ${soon.last_created.slice(11, 16)} UTC. The next one can be written from ${soon.retry_at.slice(11, 16)} UTC.`, ...soon }, 429);
+      if (backend === "routine") return askRoutine("review", { subject: "review", input: null });
       try {
         return json({ review: await generate("review", { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, now) });
       } catch (e) {
@@ -1629,13 +1688,37 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return json({ sessionUrl: res.sessionUrl ?? null });
     }
 
+    // ---------- What the desk asked the Claude routine (src/ask): the page polls one question until it is settled ----------
+    {
+      const am = /^\/api\/asks\/([A-Za-z0-9]+)\/?$/.exec(path);
+      if (am) {
+        if (method !== "GET") return bad("Method not allowed", 405);
+        try {
+          return json({ ask: await asks.get(am[1]!) });
+        } catch (e) {
+          if (e instanceof AskMissing) return bad("The desk no longer has this question. Ask again.", 404);
+          throw e;
+        }
+      }
+    }
+
     if (method === "POST" && path === "/api/screenshot") {
+      if (!aiOn) return aiOff();
       const len = Number(req.headers.get("content-length") || 0);
       if (len > MAX_IMAGE_BYTES + 64 * 1024) return bad("Screenshot over 4 MB", 413);
       const form = await req.formData();
       const f = form.get("image");
       if (!(f instanceof File)) return bad("No image");
       if (f.size > MAX_IMAGE_BYTES) return bad("Screenshot over 4 MB", 413);
+      if (backend === "routine") {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        try {
+          checkImage(bytes, f.type);
+        } catch (e) {
+          return bad((e as Error).message);
+        }
+        return askRoutine("screenshot", { input: { type: f.type, bytes } });
+      }
       try {
         const fields = await readScreenshot(new Uint8Array(await f.arrayBuffer()), f.type, env, journal.kv);
         return json({ fields });
@@ -1659,6 +1742,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const { fn, ...rest } = deps.evalRefresh ?? {};
       const ev = await (fn ?? maybeRefreshEval)({ env, kv: journal.kv, fetch: deps.scanJob?.fetch, ...rest }).catch((e) => ({ status: "failed", notes: [e instanceof Error ? e.message : String(e)] }));
       res.log.push(`eval: ${ev.status}${ev.notes.length ? ` (${ev.notes.slice(0, 4).join("; ")})` : ""}`);
+    }
+    if (backend === "routine") {
+      await asks.sweep().catch((e: unknown) => res.log.push(`asks: ${e instanceof Error ? e.message : e}`));
+      const due = await askDue({ kv: journal.kv, env, now: askNow(), ask: (kind) => asks.start(kind, { subject: kind, input: null }) }).catch((e: unknown) => [String(e)]);
+      if (due.length) res.log.push(`claude: ${due.join("; ")}`);
     }
     console.log(res.log.join("\n"));
     return json({ status: "done", generatedAt: res.report.generatedAt, ideas: res.report.ideas.length, log: res.log });

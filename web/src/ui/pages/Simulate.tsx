@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { Tag, Button, DataTable, ErrorBlock, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
+import { Tag, Button, DataTable, ErrorBlock, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, StatCell, type Column } from '../components'
 import { BranchCalendar } from './BranchCalendar'
 import { CashOut } from './CashOut'
 import { SaveButton } from './SaveButton'
 import { DrawdownChart } from '../components/charts/DrawdownChart'
 import { PathChart } from '../components/charts/PathChart'
 import { ProjectionChart } from '../components/charts/ProjectionChart'
+import { AskWait } from '../components/AskWait'
+import { useAskDone } from '../../lib/asks'
 import { ApiError, errText } from '../../lib/api'
 import { dayText, fixed, fmt, pct, signClass, usd } from '../../lib/num'
 import { prefersReducedMotion } from '../../lib/ease'
 import { SIMULATE } from '../../lib/places'
 import { MONTHS } from '../../lib/calendar'
-import { EXAMPLES, legsText, loadThread, moveRows, pathsOf, returnPct, simChat, storeThread, type ChatTurn, type SimBranch, type SimRun } from '../../lib/sim'
+import { EXAMPLES, legsText, loadThread, moveRows, pathsOf, returnPct, simChat, storeThread, type ChatTurn, type SimAnswer, type SimBranch, type SimRun } from '../../lib/sim'
 
 // Simulate: he describes a portfolio idea in words, Claude turns it into 1-4 branches, the engine replays them on daily
 // candles (src/branches/chat.ts). Each answer carries its runs: the paths side by side, then one path in full (curve
@@ -229,7 +231,8 @@ export function Simulate() {
 function SimulateChat() {
   const [turns, setTurns] = useState<ChatTurn[]>(loadThread)
   const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [sending, setSending] = useState(false)
+  const busy = sending || !!turns.at(-1)?.ask
   const [error, setError] = useState<{ message: string; off: boolean } | null>(null)
   const end = useRef<HTMLDivElement>(null)
 
@@ -243,16 +246,28 @@ function SimulateChat() {
     if (asked.current) end.current?.scrollIntoView({ block: 'end', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
   }, [turns.length, busy])
 
+  const waiting = turns.at(-1)?.ask
+  useAskDone(waiting ? { id: waiting, state: 'running' } : null, (a) => {
+    const thread = turns.map(({ ask: _, ...t }) => t)
+    if (a?.state === 'done') answered(thread, a.result as SimAnswer)
+    else {
+      setTurns(thread)
+      setError({ message: a?.error ?? 'The desk no longer has this question. Ask again.', off: false })
+    }
+  })
+  const answered = (thread: ChatTurn[], out: SimAnswer) => setTurns([...thread, { role: 'assistant', text: out.reply, runs: out.runs, paths: pathsOf(out.runs) }])
+
   async function ask(thread: ChatTurn[]) {
-    setBusy(true)
+    setSending(true)
     setError(null)
     try {
       const out = await simChat(thread)
-      setTurns([...thread, { role: 'assistant', text: out.reply, runs: out.runs, paths: pathsOf(out.runs) }])
+      if ('ask' in out) setTurns([...thread.slice(0, -1), { ...thread.at(-1)!, ask: out.ask.id }])
+      else answered(thread, out)
     } catch (e) {
       setError({ message: errText(e), off: e instanceof ApiError && e.status === 503 })
     } finally {
-      setBusy(false)
+      setSending(false)
     }
   }
 
@@ -290,7 +305,7 @@ function SimulateChat() {
         <Panel>
           <PanelHeader title="Simulating…" />
           <PanelBody className="p-[var(--panel-pad)]">
-            <SkeletonRows rows={3} />
+            <AskWait doing="Claude is setting up the paths and running them." />
           </PanelBody>
         </Panel>
       )}
@@ -300,7 +315,7 @@ function SimulateChat() {
       <Panel>
         <PanelHeader title={turns.length ? 'Follow up' : 'Describe a portfolio'}>
           {turns.length > 0 && (
-            <Button tier="plain" disabled={busy} onClick={() => (setTurns([]), setError(null))}>
+            <Button tier="plain" disabled={sending} onClick={() => (setTurns([]), setError(null))}>
               Start again
             </Button>
           )}

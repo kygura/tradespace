@@ -498,7 +498,7 @@ describe("wake", () => {
   });
   test("it targets the tradespace events routine with the scan's token unless told otherwise", async () => {
     expect(routineTarget({})).toEqual({ url: DEFAULT_ROUTINE_URL, token: null });
-    expect(DEFAULT_ROUTINE_URL).toContain("trig_01XYmgZ4MZWToa4JgpNrBtFn");
+    expect(DEFAULT_ROUTINE_URL).toContain("trig_01J6McQ4byakKC4gqy8p5QmP");
     expect(routineTarget({ CLAUDE_ROUTINE_TOKEN: "c" }).token).toBe("c");
     expect(routineTarget({ CLAUDE_ROUTINE_TOKEN: "c", RADAR_ROUTINE_TOKEN: "r" }).token).toBe("c");
     expect(routineTarget({ RADAR_ROUTINE_TOKEN: "r" }).token).toBe("r");

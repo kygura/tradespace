@@ -202,7 +202,7 @@ describe("POST /api/branches/chat", () => {
 
   test("503 without a key, 400 on a bad thread, the reply and runs otherwise", async () => {
     expect((await make({})(post({ messages: [{ role: "user", text: "x" }] }))).status).toBe(503);
-    const app = make({ ANTHROPIC_API_KEY: "k" }, stub(toolUse("c1", intent(cfg())), text("done")).call);
+    const app = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, stub(toolUse("c1", intent(cfg())), text("done")).call);
     for (const bad of [{}, { messages: [{ role: "assistant", text: "x" }] }, { messages: [{ role: "user", text: "a" }, { role: "user", text: "b" }] }]) {
       expect((await app(post(bad))).status).toBe(400);
     }

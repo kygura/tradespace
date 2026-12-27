@@ -10,7 +10,7 @@ import { GenerateStatus, ResearchGate, ResearchGuide, WrittenBy } from './Resear
 import type { Research } from './useResearch'
 
 // Today's "Desk note" (docs/research-spec.md, Desk): Claude's short read per coin from the desk's own data and a web
-// search, set against his theses, with its sources. Written on a schedule (07:13 UTC) only: there is no button to
+// search, set against his theses, with its sources. Written on a schedule (09:05 UTC) only: there is no button to
 // ask for one, since an on-demand market read invites the impulse the calm desk slows down. Read when Today opens;
 // never polled.
 
@@ -32,7 +32,7 @@ export function DeskNotePanel({ r, theses }: { r: Research; theses: Thesis[] | u
           {note ? <NoteBody note={note} theses={theses} /> : null}
         </ResearchGate>
         <ResearchGuide terms={NOTE_TERMS}>
-          A short read per coin, written once a day at 07:13 UTC by Claude from the desk’s own data (the regime, Hyperliquid funding,
+          A short read per coin, written once a day after 09:05 UTC by Claude from the desk’s own data (the regime, Hyperliquid funding,
           open interest and moves, the scan’s ideas, your open trades and theses) and a web search for news and catalysts.
         </ResearchGuide>
       </PanelBody>

@@ -89,11 +89,11 @@ unless `--force`.
 
 ## Schedule
 
-`.github/workflows/intel.yml`: a full rewrite daily at 06:53 UTC (before the 07:13 desk note, which now reads the
-thesis as `regime_thesis`), and `--if-new` on Tuesdays and Wednesdays at 18:23 UTC. Run workflow offers update,
-update-if-new and seed. The job summary carries the thesis as Markdown.
+The server asks the Claude routine for a full rewrite daily after its 21:05 UTC scan (`src/ask/schedule.ts`; docs/routine.md
+"Questions from the desk"). The next morning's desk note reads it as `regime_thesis`. `bun run intel update` does the same over
+the API with `AI_BACKEND=api`. The GitHub workflow is gone: it wrote to a store the server no longer reads.
 
-Rough cost at Opus 5.5 prices: a rewrite is about $0.50–1.00 (most of it search results read as input), so the daily
+With the API, rough cost at Opus 5.5 prices: a rewrite is about $0.50–1.00 (most of it search results read as input), so the daily
 run is roughly $15–30 a month.
 
 ## Portability

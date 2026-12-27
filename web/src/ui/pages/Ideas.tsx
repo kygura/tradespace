@@ -43,7 +43,7 @@ export function Ideas() {
     loadToday()
   }, [loadToday])
   // Nothing written and nothing on its way: the note has no panel yet.
-  const hasNote = !!research.feed?.note || !!research.feed?.running?.note
+  const hasNote = !!research.feed?.note || !!research.feed?.running?.note || research.feed?.asks?.note?.state === 'failed'
   const runs = today?.runs ?? []
   const latest = runs[0]
   const ideas = useMemo(() => todayIdeas(runs), [runs])

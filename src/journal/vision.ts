@@ -2,6 +2,7 @@
 // output) returns the fields. The page only fills the form with them: he checks them and the gate runs before anything
 // is logged.
 import Anthropic from "@anthropic-ai/sdk";
+import { apiKey } from "../ask/backend.ts";
 import { guarded } from "../llm-guard.ts";
 import type { Kv } from "./store.ts";
 
@@ -48,15 +49,19 @@ export const FIELDS_SCHEMA = {
   required: ["firm", "pair", "side", "entry", "stop", "target", "size_units", "size_usd", "leverage", "status", "exit", "pnl_usd", "notes"],
 };
 
-const PROMPT =
+export const VISION_PROMPT =
   "This is a screenshot from a crypto perps prop-firm dashboard (Breakout or Propr). Read the one position or order it shows and return its fields. Use null for anything the image does not show; never guess a stop or target that is not visible. Prices may use a comma or a dot as the thousands separator; return plain numbers.";
 
-/** `fetchFn` is handed to the SDK client, so tests can stub the HTTP layer. */
-export async function readScreenshot(image: Uint8Array, mediaType: string, env: Record<string, string | undefined>, kv: Kv, fetchFn: typeof fetch = fetch): Promise<ReadFields> {
-  const key = env.ANTHROPIC_API_KEY?.trim();
-  if (!key) throw new Error("ANTHROPIC_API_KEY is not set on the server");
+export function checkImage(image: Uint8Array, mediaType: string): void {
   if (!TYPES.has(mediaType)) throw new Error("Send a PNG, JPEG, WebP or GIF screenshot");
   if (image.byteLength > MAX_IMAGE_BYTES) throw new Error("Screenshot over 4 MB");
+}
+
+/** Reads it over the Anthropic API (AI_BACKEND=api). `fetchFn` is handed to the SDK client, so tests can stub the HTTP layer. */
+export async function readScreenshot(image: Uint8Array, mediaType: string, env: Record<string, string | undefined>, kv: Kv, fetchFn: typeof fetch = fetch): Promise<ReadFields> {
+  const key = apiKey(env);
+  if (!key) throw new Error("The API is not the AI backend: set AI_BACKEND=api and ANTHROPIC_API_KEY");
+  checkImage(image, mediaType);
   const client = new Anthropic({ apiKey: key, fetch: fetchFn, maxRetries: 1, timeout: 60_000 });
   // Unparseable output: one more try, then fail (each try is a counted call).
   const ask = async (): Promise<Record<string, unknown> | null> => {
@@ -73,7 +78,7 @@ export async function readScreenshot(image: Uint8Array, mediaType: string, env: 
             role: "user",
             content: [
               { type: "image", source: { type: "base64", media_type: mediaType as "image/png", data: Buffer.from(image).toString("base64") } },
-              { type: "text", text: PROMPT },
+              { type: "text", text: VISION_PROMPT },
             ],
           },
         ],

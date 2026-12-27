@@ -2,6 +2,7 @@ import { useDesk } from '../../../lib/desk'
 import { spaced } from '../../../lib/num'
 import { allSources, planResearchView, stanceLabel } from '../../../lib/research'
 import type { Plan, PlanResearch } from '../../../lib/types'
+import { AskWait } from '../AskWait'
 import { SourceList } from './DeskNotePanel'
 import { WrittenBy } from './ResearchState'
 
@@ -19,9 +20,7 @@ export function PlanResearchView({ planId, plan, collapsed = false }: { planId: 
       return null
     case 'running':
       return (
-        <p role="status" className="m-0 text-sm text-text-secondary">
-          Researching this plan…
-        </p>
+        <AskWait doing="Claude is researching this plan." />
       )
     case 'message':
       return <p className="m-0 text-sm text-text-secondary">{view.text}</p>

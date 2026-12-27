@@ -61,6 +61,8 @@ export type Plan = Targets & {
   research_attempts: number;
   /** When the current or last attempt started (ISO); a "running" one older than 6 minutes counts as failed. */
   research_started: string | null;
+  /** When a running attempt counts as failed, when that is not 6 minutes after its start (the routine takes longer). */
+  research_until?: string | null;
 };
 
 /** The research fields of a plan that has none yet. */

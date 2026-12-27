@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Tag, DataTable, EmptyBlock, ErrorBlock, HowToRead, SkeletonRows, LeanBar, FoldPanel, PageContainer, Panel, PanelBody, PanelHeader, type Column, type Term, type Tone } from '../components'
+import { AskWait } from '../components/AskWait'
+import { useAskDone } from '../../lib/asks'
 import { errText, intel, type IntelFeed } from '../../lib/api'
 import { MINUS, ago, dayText, spaced } from '../../lib/num'
 import type { RegimeThesis, Stance } from '../../../../src/intel/core/types.ts'
@@ -46,6 +48,8 @@ export function Regime() {
       .catch((e) => setError(errText(e)))
   }
   useEffect(load, [])
+  const ask = feed?.ask
+  useAskDone(ask, load)
 
   const thesis = feed?.thesis
   return (
@@ -58,6 +62,8 @@ export function Regime() {
               <HowToRead>
                 One document about where the market sits, rewritten when new intelligence arrives. Glassnode is the reference; every other source counts beside it. It informs your plans and never places one.
               </HowToRead>
+              {ask?.state === 'running' && <AskWait doing={thesis ? 'Claude is rewriting this page.' : 'Claude is writing the first one.'} className="px-[var(--panel-pad)] py-2" />}
+              {ask?.state === 'failed' && ask.createdAt > (thesis?.created ?? '') && <p className="m-0 px-[var(--panel-pad)] py-2 text-sm text-text-secondary">The last rewrite didn’t finish{thesis ? ', so this is the version before it' : ''}. {ask.error}</p>}
               {thesis ? (
                 <ThesisView t={thesis} />
               ) : error ? (

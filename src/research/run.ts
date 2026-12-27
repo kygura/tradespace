@@ -1,5 +1,6 @@
-// One research run, start to finish, for the HTTP endpoints and the CLI: take the lock, gather, ask Claude, save to KV,
+// One research run, start to finish, on the Anthropic API (AI_BACKEND=api; the routine's way is src/ask): take the lock, gather, ask Claude, save to KV,
 // release the lock.
+import { apiKey } from "../ask/backend.ts";
 import type { CycleCache } from "../cycle/index.ts";
 import type { Fetch } from "../http.ts";
 import type { HlCtx } from "../types.ts";
@@ -22,8 +23,6 @@ export type ResearchDeps = {
   readRegimeFn?: (env: Env, now: number, cycle?: CycleCache | null) => Promise<RegimeCache>;
 };
 
-export const researchEnabled = (env: Env) => !!env.ANTHROPIC_API_KEY?.trim();
-
 export class LockedError extends Error {
   constructor(kind: ResearchKind) {
     super(`A ${kind === "note" ? "desk note" : "weekly review"} is already being written.`);
@@ -33,8 +32,8 @@ export class LockedError extends Error {
 
 function caller(deps: ResearchDeps): MessagesStream {
   if (deps.messagesStream) return deps.messagesStream;
-  const key = deps.env.ANTHROPIC_API_KEY?.trim();
-  if (!key) throw new Error("ANTHROPIC_API_KEY is not set");
+  const key = apiKey(deps.env);
+  if (!key) throw new Error("The API is not the AI backend: set AI_BACKEND=api and ANTHROPIC_API_KEY");
   return sdkStream(key, { kv: deps.journal.kv, env: deps.env });
 }
 

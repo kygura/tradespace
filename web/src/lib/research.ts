@@ -119,7 +119,7 @@ export function allSources(all: readonly Source[] | null | undefined): NumberedS
   return noteSources(all, (all ?? []).map((_, i) => i))
 }
 
-/** "Written 08:05, Nov 17 by claude-opus-5-5" without the time formatting: the model name, tidied. */
+/** Who wrote it, for "Written 08:05, Nov 17 by …": the routine by default, a model's name when the API wrote it. */
 export function modelName(model: string | null | undefined): string {
   return model?.trim() || 'an unnamed model'
 }
@@ -135,6 +135,7 @@ export function generationError(kind: 'note' | 'review', status: number, message
   if (status === 429) return own || `The last ${thing} is under 30 minutes old. A fresh one can be written a little later.`
   if (status === 503) return own || 'Research is switched off on the desk.'
   if (status === 404) return 'This server doesn’t write research yet.'
+  if (status === 502 && own) return own
   if (status === 504 || status === 502) return `The ${thing} took longer than the server waits. It may still arrive; check again in a minute.`
   return own ? `The ${thing} wasn’t written: ${own}` : `The ${thing} wasn’t written.`
 }
@@ -144,18 +145,18 @@ export function winRatePct(n: { trades: number; wins: number }): number | null {
   return n.trades > 0 ? (n.wins / n.trades) * 100 : null
 }
 
-// ---- The daily note's schedule (.github/workflows/research.yml): 07:13 UTC, no on-demand note. ----
+// ---- The daily note's schedule (src/ask/schedule.ts): asked for at 09:05 UTC, no on-demand note. ----
 
-export const NOTE_UTC = { hour: 7, minute: 13 } as const
+export const NOTE_UTC = { hour: 9, minute: 5 } as const
 
-/** The next scheduled note: today's 07:13 UTC if it hasn't passed, otherwise tomorrow's. */
+/** The next scheduled note: today's 09:05 UTC if it hasn't passed, otherwise tomorrow's. */
 export function nextNoteAt(now: number = Date.now()): number {
   const d = new Date(now)
   const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), NOTE_UTC.hour, NOTE_UTC.minute)
   return now < today ? today : today + 86_400_000
 }
 
-/** "08:13" in the viewer's own time zone. */
+/** "10:05" in the viewer's own time zone. */
 export function localHhmm(ms: number): string {
   const d = new Date(ms)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -167,14 +168,14 @@ export function localDay(ms: number): string {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
 }
 
-/** When the next note comes, in UTC and in the viewer's time when that differs: "The next one arrives at 07:13 UTC
- *  (08:13 your time) today." */
+/** When the next note comes, in UTC and in the viewer's time when that differs: "The next one arrives a few minutes after 09:05
+ *  UTC (10:05 your time) today." */
 export function nextNoteLine(now: number = Date.now(), time: (ms: number) => string = localHhmm, day: (ms: number) => string = localDay): string {
   const next = nextNoteAt(now)
   const when = day(next) === day(now) ? 'today' : 'tomorrow'
   const utc = `${String(NOTE_UTC.hour).padStart(2, '0')}:${String(NOTE_UTC.minute).padStart(2, '0')}`
   const local = time(next)
-  return `The next one arrives at ${utc} UTC${local === utc ? '' : ` (${local} your time)`} ${when}.`
+  return `The next one arrives shortly after ${utc} UTC${local === utc ? '' : ` (${local} your time)`} ${when}.`
 }
 
 /** The note panel's empty state. */
@@ -252,7 +253,7 @@ export function planResearchError(status: number, message: string | null | undef
 }
 
 export const RESEARCH_POLL_MS = 15_000
-export const RESEARCH_POLL_MAX_MS = 4 * 60_000
+export const RESEARCH_POLL_MAX_MS = 25 * 60_000
 
 export function anyResearchRunning(plans: readonly Pick<Plan, 'research_status'>[] | null | undefined): boolean {
   return (plans ?? []).some((p) => p.research_status === 'running')
@@ -260,7 +261,7 @@ export function anyResearchRunning(plans: readonly Pick<Plan, 'research_status'>
 
 /**
  * Whether the desk should read /api/state again for plan research: only while a plan is running (or this tab is
- * waiting on its own ask), and for at most 4 minutes from when the wait began.
+ * waiting on its own ask), and for at most 25 minutes from when the wait began.
  */
 export function shouldPollResearch(
   plans: readonly Pick<Plan, 'research_status'>[] | null | undefined,

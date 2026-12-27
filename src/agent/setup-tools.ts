@@ -3,6 +3,7 @@
 // annotations and a structured read. The desk loop on Ample (src/desk/inbox-run.ts) is the only thing that decides
 // and routes: nothing here sends an order. Switching an account to auto is trade:execute (or his web session).
 import { z } from "zod";
+import { ROUTINE_KEY_ID } from "./env-key.ts";
 import { NotFound } from "../core/journal.ts";
 import { Refused } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
@@ -39,9 +40,8 @@ const coinOf = (a: Record<string, unknown>) => {
   return coin;
 };
 
-/** The routine's env key (AGENT_KEY). The id keeps the key's old name on purpose: setups on file carry it (armKey), and
- * a new id would let the routine's own read unlock a setup it armed itself (readUnlocks). Its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
-export const ROUTINE_KEY_ID = "env:THESIS_AGENT_KEY";
+/** The routine's env key (AGENT_KEY). Its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
+export { ROUTINE_KEY_ID };
 /** The caller id the desk page's signed-in session uses (src/journal/app.ts); no API key can carry it. */
 export const OWNER = "owner";
 

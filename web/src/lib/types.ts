@@ -1,5 +1,6 @@
 // The API's shapes (src/journal/app.ts). The journal's own types are imported as types only, so the page and the
 // server can't drift; the scan feed's rows are typed loosely, as the old page read them.
+import type { AskView } from '../../../src/ask/service.ts'
 import type { AcctState, GateResult, Payout, ProprLive, Row, Stats } from '../../../src/journal/engine.ts'
 import type { Account, AcctId, Plan as FirmPlan, Side } from '../../../src/journal/firms.ts'
 import type { Limits } from '../../../src/journal/limits.ts'
@@ -375,4 +376,6 @@ export interface ResearchFeed {
   note: DeskNote | null
   review: WeeklyReview | null
   running?: { note: boolean; review: boolean }
+  /** The last note and review the desk asked Claude for. Absent on an older server. */
+  asks?: { note: AskView | null; review: AskView | null }
 }

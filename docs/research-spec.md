@@ -25,7 +25,8 @@ plan, it never places one, and its copy describes the plan, not the market's urg
 - Web search: server tool `web_search_20260209`, `max_uses` 8, handle `pause_turn` by continuing.
 - Output: structured JSON (`output_config.format`, JSON schema) for both note and review. Sources come from the
   `web_search_tool_result` blocks, deduped, and the note refers to them by index.
-- Key: `ANTHROPIC_API_KEY` (already used by screenshot reading). Without it the research endpoints answer
+- Since Dec 27 the Claude routine answers instead (docs/routine.md "Questions from the desk"); the above holds with
+  `AI_BACKEND=api` and `ANTHROPIC_API_KEY`. With neither set up the research endpoints answer
   `{ enabled: false }` and the desk says research is off.
 - Vision fix: `src/journal/vision.ts` forces `tool_choice` on `claude-sonnet-5-5`, which that model rejects. Move it
   to the SDK with structured output instead.
@@ -73,8 +74,7 @@ type WeeklyReview = { id: string; created: string; model: string; numbers: Revie
 ## Schedule
 
 - `bun run research note` and `bun run research review` (CLI, `src/research/cli.ts`) generate and write to KV.
-- `.github/workflows/research.yml`: note daily at 07:13 UTC, review Mondays at 07:43 UTC, plus `workflow_dispatch`.
-  Needs `ANTHROPIC_API_KEY`, `KV_REST_API_URL`, `KV_REST_API_TOKEN` as repo secrets.
+- The server asks for the note daily after its 09:05 UTC scan and for the review on Mondays (`src/ask/schedule.ts`).
 - `vercel.json`: `api/server.ts` `maxDuration` 300, so the on-demand button can wait for a run.
 
 ## Desk
@@ -90,8 +90,8 @@ type WeeklyReview = { id: string; created: string; model: string; numbers: Revie
 ## Change: no on-demand note, research per plan
 
 The "Write a fresh note" button is gone: an on-demand market read invites the impulse the calm desk slows down.
-The daily note arrives on its schedule only; with none yet, the panel says when the next one comes (07:13 UTC).
-`POST /api/research/note` is removed; `bun run research note` (the workflow) still writes it. The weekly review keeps
+The daily note arrives on its schedule only; with none yet, the panel says when the next one comes (09:05 UTC).
+`POST /api/research/note` is removed; the schedule and `bun run research note` still write it. The weekly review keeps
 its button.
 
 **Plan research.** Research happens at the one moment it matters: when a plan is written.

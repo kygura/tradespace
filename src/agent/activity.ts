@@ -15,6 +15,10 @@ const coinOf = (a: Row) => word(a.symbol ?? a.coin, 12).toUpperCase();
 
 /** What each tool does, as [done, tried]: "Placed a ladder" and "Tried to place a ladder". `$` is the coin and side. */
 const SAY: Record<string, [done: string, tried: string]> = {
+  ask_read: ["Read a question the desk asked", "read a question the desk asked"],
+  ask_image: ["Read a question’s screenshot", "read a question’s screenshot"],
+  ask_tool: ["Worked on a question the desk asked", "work on a question the desk asked"],
+  ask_answer: ["Answered a question the desk asked", "answer a question the desk asked"],
   relay_save: ["Saved the summary of a run", "save the summary of a run"],
   thesis_list: ["Read the theses", "read the theses"], thesis_read: ["Read a thesis", "read a thesis"], thesis_revise: ["Revised a thesis", "revise a thesis"],
   signals_list: ["Read the signals", "read the signals"], signals_ack: ["Marked signals as read", "mark signals as read"],

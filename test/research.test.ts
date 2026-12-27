@@ -383,7 +383,7 @@ describe("desk note", () => {
   test("a refusal is an error and nothing is saved", async () => {
     const journal = new Journal(new MemoryKv());
     const s = stub(msg([], "refusal", { stop_details: { type: "refusal", category: null, explanation: null } as never }));
-    await expect(generate("note", { env: { ANTHROPIC_API_KEY: "k" }, journal, messagesStream: s.call, hlContextsFn: async () => [], readRegimeFn: async (_e, now) => ({ at: now, m: null, error: "off" }) }, NOW)).rejects.toThrow(ResearchError);
+    await expect(generate("note", { env: { AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, journal, messagesStream: s.call, hlContextsFn: async () => [], readRegimeFn: async (_e, now) => ({ at: now, m: null, error: "off" }) }, NOW)).rejects.toThrow(ResearchError);
     expect(await new ResearchStore(journal.kv).latestNote()).toBeNull();
     // The lock is released.
     expect(await new ResearchStore(journal.kv).running("note", NOW)).toBe(false);
@@ -402,7 +402,7 @@ describe("desk note", () => {
       calls.push(p);
       return msg([...search("s1", [{ url: "https://news.example/eth", title: "ETH" }]), text(JSON.stringify(NOTE_JSON))]);
     };
-    const deps = { env: { ANTHROPIC_API_KEY: "k" }, journal, messagesStream: call, hlContextsFn: async () => hl, readRegimeFn: async (_e: unknown, now: number) => ({ at: now, m: null, error: "off" }) };
+    const deps = { env: { AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, journal, messagesStream: call, hlContextsFn: async () => hl, readRegimeFn: async (_e: unknown, now: number) => ({ at: now, m: null, error: "off" }) };
     for (let i = 0; i < NOTES_KEPT + 2; i++) await generate("note", deps, NOW + i);
     const ctx = JSON.parse(calls[0]!.messages[0]!.content as string) as DeskContext;
     expect(ctx.universe).toContain("HYPE");
@@ -426,7 +426,7 @@ describe("weekly review", () => {
     const journal = new Journal(kv);
     await journal.update((d) => void d.trades.push(trade({ status: "closed", opened: iso(NOW - 26 * HOUR), closed: iso(NOW - 25 * HOUR), exit: 1940, note: "patient entry" })));
     const s = stub(msg([text(JSON.stringify({ findings: [{ title: "Planned entries paid", detail: "One trade, at target.", evidence: ["ETH long +2.25R"] }], keep_doing: ["Write the plan first"], change: [] }))]));
-    const review = await generate("review", { env: { ANTHROPIC_API_KEY: "k", RESEARCH_MODEL: "claude-test" }, journal, messagesStream: s.call }, NOW);
+    const review = await generate("review", { env: { AI_BACKEND: "api", ANTHROPIC_API_KEY: "k", RESEARCH_MODEL: "claude-test" }, journal, messagesStream: s.call }, NOW);
     const p = s.calls[0]!;
     expect(p.tools).toBeUndefined();
     expect(p.model).toBe("claude-test");
@@ -462,7 +462,7 @@ describe("research endpoints", () => {
 
   test("off without a key: 503 on writes, enabled:false on reads and in state", async () => {
     const { app } = make({});
-    expect(await (await app(req("/api/research"))).json()).toEqual({ enabled: false, note: null, review: null, running: { note: false, review: false } });
+    expect(await (await app(req("/api/research"))).json()).toEqual({ enabled: false, note: null, review: null, running: { note: false, review: false }, asks: { note: null, review: null } });
     const r = await app(req("/api/research/review", "POST"));
     expect(r.status).toBe(503);
     expect((await r.json()).enabled).toBe(false);
@@ -473,12 +473,12 @@ describe("research endpoints", () => {
 
   test("the on-demand note is gone: POST /api/research/note is a 404 and writes nothing", async () => {
     let n = 0;
-    const { app, kv } = make({ ANTHROPIC_API_KEY: "k" }, async () => (n++, okNote()));
+    const { app, kv } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, async () => (n++, okNote()));
     expect((await app(req("/api/research/note", "POST"))).status).toBe(404);
     expect(n).toBe(0);
     expect(await kv.get(RESEARCH_KEYS.note)).toBeNull();
     // The scheduled path still writes it, and GET and state show it.
-    const deps = { env: { ANTHROPIC_API_KEY: "k" }, journal: new Journal(kv), messagesStream: async () => okNote(), hlContextsFn: async () => [], readRegimeFn: async (_e: unknown, now: number) => ({ at: now, m: null, error: "off" }) };
+    const deps = { env: { AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, journal: new Journal(kv), messagesStream: async () => okNote(), hlContextsFn: async () => [], readRegimeFn: async (_e: unknown, now: number) => ({ at: now, m: null, error: "off" }) };
     const note = await generate("note", deps, NOW);
     expect((await (await app(req("/api/research"))).json()).note.id).toBe(note.id);
     expect((await (await app(req("/api/state"))).json()).research.note).toEqual({ id: note.id, created: note.created });
@@ -486,7 +486,7 @@ describe("research endpoints", () => {
 
   test("writes a review, then 429 inside 30 minutes; state and GET show it", async () => {
     let n = 0;
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, async () => (n++, okReview()));
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, async () => (n++, okReview()));
     const r = await app(req("/api/research/review", "POST"));
     expect(r.status).toBe(200);
     const { review } = await r.json();
@@ -504,7 +504,7 @@ describe("research endpoints", () => {
   });
 
   test("409 while one is running (stale after 6 minutes)", async () => {
-    const { app, kv } = make({ ANTHROPIC_API_KEY: "k" }, async () => okReview());
+    const { app, kv } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, async () => okReview());
     await kv.set(RESEARCH_KEYS.lock("review"), { startedAt: iso(NOW - 60_000) });
     expect((await app(req("/api/research/review", "POST"))).status).toBe(409);
     expect((await (await app(req("/api/research"))).json()).running).toEqual({ note: false, review: true });
@@ -515,7 +515,7 @@ describe("research endpoints", () => {
   test("a concurrent second request gets 409", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, async () => {
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, async () => {
       await gate;
       return okReview();
     });
@@ -527,7 +527,7 @@ describe("research endpoints", () => {
   });
 
   test("a refusal is a 502 with the reason", async () => {
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, async () => msg([], "refusal", { stop_details: { type: "refusal", category: "bio", explanation: null } as never }));
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, async () => msg([], "refusal", { stop_details: { type: "refusal", category: "bio", explanation: null } as never }));
     const r = await app(req("/api/research/review", "POST"));
     expect(r.status).toBe(502);
     expect((await r.json()).error).toContain("bio");
@@ -570,13 +570,13 @@ describe("plan research", () => {
   test("old plans read as never researched; a new plan starts at none", async () => {
     const d = normalize({ plans: [{ id: "x", created: iso(NOW), status: "draft" }] } as never);
     expect(d.plans[0]).toMatchObject({ research: null, research_status: "none", research_error: null, research_attempts: 0 });
-    const { app } = make({ ANTHROPIC_API_KEY: "k" });
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" });
     expect(await savePlan(app)).toMatchObject({ research: null, research_status: "none", research_error: null });
   });
 
   test("researches the plan once: one coin, web search max 5, effort medium, sources only from the search", async () => {
     const s = stub(okPlan());
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, s.call);
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, s.call);
     await app(req("/api/theses/ETH", "PUT", { bias: "long", text: "Range low holds", invalidation: 1700 }));
     const plan = await savePlan(app);
     const r = await research(app, plan.id);
@@ -620,14 +620,14 @@ describe("plan research", () => {
   });
 
   test("no thesis: the code says so; an unknown stance reads as mixed", async () => {
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, stub(okPlan({ ...PLAN_JSON, stance: "bullish", source_urls: [] })).call);
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, stub(okPlan({ ...PLAN_JSON, stance: "bullish", source_urls: [] })).call);
     const plan = await savePlan(app);
     const { research: r } = await (await research(app, plan.id)).json();
     expect(r).toMatchObject({ since_thesis: "No thesis for this coin.", stance: "mixed", sources: [] });
   });
 
   test("404 unknown plan, 503 without a key", async () => {
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, stub().call);
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, stub().call);
     expect((await research(app, "nope")).status).toBe(404);
     const off = make({});
     const plan = await savePlan(off.app);
@@ -640,7 +640,7 @@ describe("plan research", () => {
   test("409 while running: status is running during the call", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, async () => {
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, async () => {
       await gate;
       return okPlan();
     });
@@ -657,7 +657,7 @@ describe("plan research", () => {
   test("a failed call is a 502 with status failed; one retry is allowed, then 409", async () => {
     const refusal = msg([], "refusal", { stop_details: { type: "refusal", category: "cyber", explanation: null } as never });
     const s = stub(refusal, bad());
-    const { app, journal } = make({ ANTHROPIC_API_KEY: "k" }, s.call);
+    const { app, journal } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, s.call);
     const plan = await savePlan(app);
     const r1 = await research(app, plan.id);
     expect(r1.status).toBe(502);
@@ -674,7 +674,7 @@ describe("plan research", () => {
   });
 
   test("a failure then a successful retry", async () => {
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, stub(bad(), okPlan()).call);
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, stub(bad(), okPlan()).call);
     const plan = await savePlan(app);
     expect((await research(app, plan.id)).status).toBe(502);
     const r = await research(app, plan.id);
@@ -683,7 +683,7 @@ describe("plan research", () => {
   });
 
   test("a running research older than 6 minutes counts as failed and can be retried", async () => {
-    const { app, journal } = make({ ANTHROPIC_API_KEY: "k" }, stub(okPlan()).call);
+    const { app, journal } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, stub(okPlan()).call);
     const plan = await savePlan(app);
     const setRunning = (ago: number) =>
       journal.update((d) => {
@@ -704,7 +704,7 @@ describe("plan research", () => {
   test("falls back to research-as-text then a convert call when the API rejects the combination", async () => {
     const rej = new Anthropic.BadRequestError(400, { type: "error", error: { type: "invalid_request_error", message: "no" } }, "no", new Headers());
     const s = stub(rej, msg([...search("s1", [{ url: "https://news.example/eth", title: "ETH news" }]), text("Notes")]), msg([text(JSON.stringify(PLAN_JSON))]));
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, s.call);
+    const { app } = make({ AI_BACKEND: "api", ANTHROPIC_API_KEY: "k" }, s.call);
     await app(req("/api/theses/ETH", "PUT", { bias: "long", text: "Range" }));
     const plan = await savePlan(app);
     const { research: r } = await (await research(app, plan.id)).json();

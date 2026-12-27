@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, errText, research } from '../../../lib/api'
+import { useAskDone } from '../../../lib/asks'
 import { generationError } from '../../../lib/research'
 import type { ResearchFeed } from '../../../lib/types'
 
-// GET /api/research when the screen mounts and again after a review run; never polled. An older server (404, or an
+// GET /api/research when the screen mounts and again when a note or review the desk asked for is done. An older server (404, or an
 // answer without `enabled`) reads as "unavailable", which the panels say calmly. Only the weekly review can be run on
 // demand; the daily note arrives on its schedule (docs/research-spec.md, "no on-demand note").
 
@@ -48,7 +49,7 @@ export function useResearch(): Research {
         setAvail('unavailable')
         return
       }
-      setFeed({ enabled: r.enabled, note: r.note ?? null, review: r.review ?? null, running: r.running ?? { note: false, review: false } })
+      setFeed({ enabled: r.enabled, note: r.note ?? null, review: r.review ?? null, running: r.running ?? { note: false, review: false }, asks: r.asks })
       setReadAt(Date.now())
       setAvail('ok')
       setError(null)
@@ -67,6 +68,9 @@ export function useResearch(): Research {
     void reload()
   }, [reload])
 
+  useAskDone(feed?.asks?.note, () => void reload())
+  useAskDone(feed?.asks?.review, () => void reload())
+
   const generate = useCallback(
     async (kind: 'review') => {
       setBusy((b) => ({ ...b, [kind]: true }))
@@ -79,6 +83,8 @@ export function useResearch(): Research {
       } catch (e) {
         if (!alive.current) return
         const status = e instanceof ApiError ? e.status : 0
+        // Already running: the reload below shows it.
+        if (status === 409) return
         setMessage((m) => ({ ...m, [kind]: generationError(kind, status, e instanceof ApiError ? e.message : null) }))
       } finally {
         if (alive.current) {

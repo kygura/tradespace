@@ -101,12 +101,12 @@ export function toMessages(history: ChatTurn[], text: string, context: string): 
 export type GoalChatDeps = { goals: GoalService; call: MessagesStream; model: string; now: () => number; gate?: () => Promise<MacroGate | null> };
 export type GoalChatResult = { reply: string; changes: string[]; goal: GoalDoc };
 
-/** One message from him: Claude's answer, the tree changes it made, and the goal as it now stands. */
-export async function goalChat(id: string, text: string, deps: GoalChatDeps): Promise<GoalChatResult> {
+/** His message with what Claude reads beside it: the talk so far, the tree and the live gate. */
+export async function goalAsk(id: string, text: string, deps: Pick<GoalChatDeps, "goals" | "now" | "gate">): Promise<{ msg: string; doc: GoalDoc; messages: BetaMessageParam[] }> {
   const msg = text.trim();
   if (!msg) throw new RangeError("Type a message");
   if (msg.length > MAX_TEXT) throw new RangeError(`At most ${MAX_TEXT} characters`);
-  let doc = await deps.goals.read(id);
+  const doc = await deps.goals.read(id);
   const history = await deps.goals.chat(id);
   const gate = deps.gate ? await deps.gate().catch(() => null) : null;
   const now = deps.now();
@@ -115,7 +115,14 @@ export async function goalChat(id: string, text: string, deps: GoalChatDeps): Pr
     `[the goal now] ${treeText(doc, now)}`,
     gate ? `[macro gate, live] ${gateLines(gate).join(" | ")}` : "[macro gate unavailable]",
   ].join("\n");
-  const messages = toMessages(history, msg, context);
+  return { msg, doc, messages: toMessages(history, msg, context) };
+}
+
+/** One message from him: Claude's answer, the tree changes it made, and the goal as it now stands. */
+export async function goalChat(id: string, text: string, deps: GoalChatDeps): Promise<GoalChatResult> {
+  const asked = await goalAsk(id, text, deps);
+  const { msg, messages } = asked;
+  let doc = asked.doc;
   const changes: string[] = [];
   let reply = "";
   for (let round = 0; ; round++) {

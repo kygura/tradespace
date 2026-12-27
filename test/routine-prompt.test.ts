@@ -7,6 +7,7 @@ import { checkMarkdown } from "../src/desk/frames.ts";
 import { ReadSchema } from "../src/desk/inbox.ts";
 import { parseRevisionInput } from "../src/thesis/contract.ts";
 import { parseAck } from "../src/verdicts/ack.ts";
+import { ASK_KINDS, cleanSources } from "../src/ask/service.ts";
 import { DESK_KINDS } from "../src/watch/queue.ts";
 
 const root = new URL("../", import.meta.url);
@@ -58,5 +59,17 @@ describe("the routine's prompt", () => {
   test("the frame it describes is one the desk stores", () => {
     const header = /`(\| Level \|[^`]*)`/.exec(file("api"))![1]!;
     expect(checkMarkdown(`## Bias\nBTC: BIAS flat\n\n## Levels\n${header}\n|---|---|---|---|\n| range high | 100 | 10 | sweep |\n`)).toBeNull();
+  });
+});
+
+describe("a question from the desk", () => {
+  const ask = file("ask");
+  test("the text the server fires is the one the prompt names, and its answer example fits", () => {
+    expect(main).toContain("`ask <id> <kind>`");
+    for (const k of ASK_KINDS) expect(ask).toContain(`\`${k}\``);
+    expect(cleanSources(example(ask, "6. Answer with").sources)).toHaveLength(1);
+  });
+  test("no orders, and no trading setting by way of a pull request", () => {
+    for (const w of ["orders", "guard", "limits", "account modes", "ample.toml", "workflows"]) expect(ask.slice(ask.indexOf("Never by this way"))).toContain(w);
   });
 });

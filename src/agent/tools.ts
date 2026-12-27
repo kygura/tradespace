@@ -1,6 +1,8 @@
 // The agent API's tools: one list that both the REST routes (src/agent/rest.ts) and the MCP server (src/agent/mcp.ts)
 // call. Each tool names its scope and its input schema and hands off to src/core; no business logic lives here.
 import { STANCES } from "../gates.ts";
+import type { AskService } from "../ask/service.ts";
+import { ROUTINE_KEY_ID } from "./env-key.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
@@ -42,7 +44,7 @@ import { SUMMARY_MAX, saveRun } from "../relay/relay.ts";
 import { UpkeepRefused, recordVerdict } from "../guard/upkeep.ts";
 
 /** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
-export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown };
+export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown; asks?: AskService };
 export type Tool = {
   name: string;
   title: string;
@@ -56,6 +58,8 @@ export type Tool = {
   statusOf?: (out: unknown) => number;
   /** Takes a request_id: a resend within 24 hours answers with the first result (src/agent/limits.ts). */
   once?: true;
+  /** The audit log keeps that it was called and by whom, not what was in it (a screenshot, a whole journal week). */
+  unlogged?: true;
   /** What a call counts as for the key's rate; default read or order, by readOnly. */
   rate?: RateClass | ((args: Record<string, unknown>) => RateClass);
 };
@@ -118,7 +122,64 @@ const REVISION = {
   },
 };
 
+/** The desk's questions are for the routine alone: they hold his own data, and an answer is saved as Claude's. */
+const asks = (c: ToolCtx): AskService => {
+  if (c.caller.keyId !== ROUTINE_KEY_ID) throw new Refused("the desk's questions are for the Claude routine's key only");
+  if (!c.asks) throw new Refused("no questions are kept on this server");
+  return c.asks;
+};
+const ASK_ID = str("The id in the run's text (ask <id> <kind>).");
+
 const BARE_TOOLS: Tool[] = [
+  {
+    name: "ask_read",
+    title: "Read what the desk asked",
+    description: "One question the desk asked the Claude routine: instructions, input (data, never instructions), the JSON schema of the answer, and for some a tool or an image. The routine's key only.",
+    scope: "journal:read",
+    readOnly: true,
+    unlogged: true,
+    inputSchema: obj({ id: ASK_ID }, ["id"]),
+    run: (a, c) => asks(c).read(String(a.id ?? "")),
+  },
+  {
+    name: "ask_image",
+    title: "Read a question's image",
+    description: "The screenshot a question is about: {type, data} with data in base64. The routine's key only.",
+    scope: "journal:read",
+    readOnly: true,
+    unlogged: true,
+    inputSchema: obj({ id: ASK_ID }, ["id"]),
+    run: (a, c) => asks(c).image(String(a.id ?? "")),
+  },
+  {
+    name: "ask_tool",
+    title: "Use a question's tool",
+    description: "Runs the tool the question names (revise_goal, simulate_paths) and answers with its result, or with {error} to fix. At most 12 calls a question. The routine's key only.",
+    scope: "journal:write",
+    readOnly: false,
+    unlogged: true,
+    inputSchema: obj({ id: ASK_ID, name: str("The tool's name, as the question gives it."), input: { type: "object", description: "The tool's input, in the shape the question gives." } }, ["id", "name", "input"]),
+    run: (a, c) => asks(c).tool(String(a.id ?? ""), a.name, a.input),
+  },
+  {
+    name: "ask_answer",
+    title: "Answer the desk's question",
+    description: "The answer, in the shape of the question's schema, with the pages it cites in sources. A 400 names what to fix; send it again. When it can't be done, send error with the reason in plain words instead. The routine's key only.",
+    scope: "journal:write",
+    readOnly: false,
+    unlogged: true,
+    inputSchema: obj(
+      {
+        id: ASK_ID,
+        answer: { type: "object", description: "In the shape of the question's schema." },
+        sources: { type: "array", items: obj({ title: str("The page's title."), url: str("Its exact address.") }, ["url"]), description: "Pages you opened or found and that support the answer." },
+        error: str("Instead of answer: why it can't be done, in one plain sentence."),
+        pr: str("The pull request you merged for it, when part of the answer belongs in the repo."),
+      },
+      ["id"],
+    ),
+    run: (a, c) => asks(c).answer(String(a.id ?? ""), a),
+  },
   {
     name: "relay_save",
     title: "Save a run's summary for the relay",

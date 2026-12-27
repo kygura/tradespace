@@ -106,20 +106,23 @@ export async function writeReview(input: ReviewInput, deps: ReviewDeps): Promise
     output_config: { effort: "high", format: { type: "json_schema", schema: REVIEW_SCHEMA as unknown as Record<string, unknown> } },
     messages: [{ role: "user", content: JSON.stringify(input) }],
   });
-  const o = r.raw as Record<string, unknown>;
-  const findings: Finding[] = (Array.isArray(o.findings) ? (o.findings as Array<Record<string, unknown>>) : [])
-    .filter((f) => f && typeof f.title === "string" && f.title.trim())
-    .slice(0, 8)
-    .map((f) => ({ title: String(f.title).trim().slice(0, 200), detail: typeof f.detail === "string" ? f.detail.trim().slice(0, 1200) : "", evidence: strings(f.evidence, 8, 400) }));
-  if (!Array.isArray(o.findings)) throw new ResearchError("Claude's review had no findings list.", "bad_output");
   return {
     id: newId(),
     created: new Date(deps.now).toISOString(),
     model: deps.model,
     numbers: input.numbers,
-    findings,
-    keep_doing: strings(o.keep_doing, 8, 400),
-    change: strings(o.change, 8, 400),
+    ...buildReview(r.raw),
     usage: { input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens },
   };
+}
+
+/** Claude's JSON as the review's written part. */
+export function buildReview(raw: unknown): Pick<WeeklyReview, "findings" | "keep_doing" | "change"> {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const findings: Finding[] = (Array.isArray(o.findings) ? (o.findings as Array<Record<string, unknown>>) : [])
+    .filter((f) => f && typeof f.title === "string" && f.title.trim())
+    .slice(0, 8)
+    .map((f) => ({ title: String(f.title).trim().slice(0, 200), detail: typeof f.detail === "string" ? f.detail.trim().slice(0, 1200) : "", evidence: strings(f.evidence, 8, 400) }));
+  if (!Array.isArray(o.findings)) throw new ResearchError("Claude's review had no findings list.", "bad_output");
+  return { findings, keep_doing: strings(o.keep_doing, 8, 400), change: strings(o.change, 8, 400) };
 }

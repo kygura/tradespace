@@ -25,8 +25,8 @@ export type WakeConfig = { minSeverity: Severity; quiet: { from: number; to: num
 
 const RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2 };
 
-/** The "tradespace events" routine (docs/routine.md). CLAUDE_ROUTINE_URL overrides it. */
-export const DEFAULT_ROUTINE_URL = "https://api.anthropic.com/v1/claude_code/routines/trig_01XYmgZ4MZWToa4JgpNrBtFn/fire";
+/** The "tradespace execution" routine (docs/routine.md). CLAUDE_ROUTINE_URL overrides it. */
+export const DEFAULT_ROUTINE_URL = "https://api.anthropic.com/v1/claude_code/routines/trig_01J6McQ4byakKC4gqy8p5QmP/fire";
 
 /** The events at or above a severity: the ones that count as fired signals. */
 export const atOrAbove = (events: RadarEvent[], min: Severity) => events.filter((e) => RANK[e.severity] >= RANK[min]);
@@ -188,11 +188,12 @@ export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reas
   return head.slice(0, MAX_TEXT);
 }
 
-/** POSTs text to the routine's fire endpoint, once (never retried). Returns "sent", "timed out (...)" (no answer in
+/** POSTs text to the routine's fire endpoint, once (never retried). `result` is "sent", "timed out (...)" (no answer in
  * 15 s: it may well have started a session), "failed (...)" (refused, or never reached) or "skipped (...)". */
-export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Promise<string> {
+export async function fireText(text: string, env: Env, f: Fetch = fetch): Promise<{ result: string; sessionUrl: string | null }> {
   const { url, token } = routineTarget(env);
-  if (!token) return "skipped (CLAUDE_ROUTINE_TOKEN not set)";
+  const no = (result: string) => ({ result, sessionUrl: null });
+  if (!token) return no("skipped (CLAUDE_ROUTINE_TOKEN not set)");
   try {
     const r = await f(url, {
       method: "POST",
@@ -200,13 +201,16 @@ export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Pro
       body: JSON.stringify({ text: text.slice(0, MAX_TEXT) }),
       signal: AbortSignal.timeout(15_000),
     });
-    if (r.ok) return "sent";
-    return `failed (${r.status} ${(await r.text().catch(() => "")).slice(0, 200)})`.replace(/ \)$/, ")");
+    if (!r.ok) return no(`failed (${r.status} ${(await r.text().catch(() => "")).slice(0, 200)})`.replace(/ \)$/, ")"));
+    const j = (await r.json().catch(() => null)) as { claude_code_session_url?: unknown } | null;
+    const at = j?.claude_code_session_url;
+    return { result: "sent", sessionUrl: typeof at === "string" && at.startsWith("https://claude.ai/") ? at : null };
   } catch (e) {
-    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return `timed out (${e.message})`;
-    return `failed (${e instanceof Error ? e.message : String(e)})`;
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return no(`timed out (${e.message})`);
+    return no(`failed (${e instanceof Error ? e.message : String(e)})`);
   }
 }
+export const postRoutine = async (text: string, env: Env, f: Fetch = fetch): Promise<string> => (await fireText(text, env, f)).result;
 
 /** Whether a routine call may have started a session: sent, or timed out waiting for the answer. A wake is counted
  * (and kept on the queue) unless it definitely did not go. */

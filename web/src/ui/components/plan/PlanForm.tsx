@@ -13,6 +13,7 @@ import type { PriceLevel } from '../../../lib/chart-levels'
 import { readDraft, saveDraft } from '../../../lib/saved'
 import { ago, fmt, px, usd, usdSigned } from '../../../lib/num'
 import { lockFor, timeLeft } from '../../../lib/position'
+import { waitForAsk, type AskView } from '../../../lib/asks'
 import { planResearchView } from '../../../lib/research'
 import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, formWords, fromSaved, isBlank, isForm, ladderGap, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
 import { PriceInput } from '../PriceInput'
@@ -246,7 +247,9 @@ export function PlanForm({
   const [doing, setDoing] = useState<'draft' | 'place' | 'filled' | 'record'>('draft')
   const busy = press.locked
   const [armed, setArmed] = useState(false)
-  const [shot, setShot] = useState<{ text: string; error?: boolean } | null>(null)
+  const [shot, setShot] = useState<{ text: string; error?: boolean; fill?: () => void } | null>(null)
+  const shotWait = useRef<AbortController | null>(null)
+  useEffect(() => () => shotWait.current?.abort(), [])
   const [over, setOver] = useState(false)
   // The plan just saved, whose research lands under the numbers (docs/research-spec.md, research per plan).
   const [saved, setSaved] = useState<{ id: string; pair: string; side: Side } | null>(null)
@@ -475,34 +478,49 @@ export function PlanForm({
   const readShot = useCallback(
     async (file: File | null | undefined) => {
       if (!file || !file.type.startsWith('image/')) return
-      setShot({ text: 'Reading the screenshot…' })
+      shotWait.current?.abort()
+      const wait = (shotWait.current = new AbortController())
+      // The plan as the screenshot found it: coin, side and prices (sizes follow the account by themselves).
+      const plan = () => JSON.stringify([shownCoin.current, fRef.current.side, fRef.current.ladder.map((r) => r.price), fRef.current.stop, fRef.current.targets.map((t) => t.price)])
+      const before = plan()
+      setShot({ text: 'Claude is reading the screenshot. This takes a few minutes; you can type the fields meanwhile.' })
       try {
         const fd = new FormData()
         fd.append('image', await shrink(file))
-        const { fields: x } = await api<{ fields: Record<string, unknown> }>('/api/screenshot', { form: fd })
-        const prev = fRef.current
-        const next: Form = {
-          ...prev,
-          side: x.side === 'long' || x.side === 'short' ? x.side : prev.side,
-          ladder: [{ price: str(x.entry), size: prev.ladder[0]?.size ?? '' }],
-          stop: str(x.stop),
-          range: null,
-          targets: [{ price: str(x.target), share: '100' }],
-          byHand: false,
+        const r = await api<{ fields?: Record<string, unknown>; ask?: AskView }>('/api/screenshot', { form: fd })
+        const a = r.ask ? await waitForAsk(r.ask.id, wait.signal) : null
+        if (wait.signal.aborted) return
+        if (a && a.state !== 'done') throw new Error(a.error ?? 'Claude never answered.')
+        const x = r.fields ?? (a!.result as { fields: Record<string, unknown> }).fields
+        const fill = () => {
+          const prev = fRef.current
+          const next: Form = {
+            ...prev,
+            side: x.side === 'long' || x.side === 'short' ? x.side : prev.side,
+            ladder: [{ price: str(x.entry), size: prev.ladder[0]?.size ?? '' }],
+            stop: str(x.stop),
+            range: null,
+            targets: [{ price: str(x.target), share: '100' }],
+            byHand: false,
+          }
+          takeRef.current(sizedRef.current(next), str(x.pair), x.firm)
+          setLine('')
+          setSource('screenshot')
+          const missing = ['entry', 'stop', 'target'].filter((k) => x[k] == null)
+          setShot({
+            text:
+              'Read from the screenshot. Check every field before you save.' +
+              (missing.length ? ` Not visible: ${missing.join(', ')}.` : '') +
+              (x.status === 'closed' ? ' It looks closed: record it, then close it with its exit.' : '') +
+              (typeof x.notes === 'string' && x.notes ? ' ' + x.notes : ''),
+          })
         }
-        takeRef.current(sizedRef.current(next), str(x.pair), x.firm)
-        setLine('')
-        setSource('screenshot')
-        const missing = ['entry', 'stop', 'target'].filter((k) => x[k] == null)
-        setShot({
-          text:
-            'Read from the screenshot. Check every field before you save.' +
-            (missing.length ? ` Not visible: ${missing.join(', ')}.` : '') +
-            (x.status === 'closed' ? ' It looks closed: record it, then close it with its exit.' : '') +
-            (typeof x.notes === 'string' && x.notes ? ' ' + x.notes : ''),
-        })
+        // Never over what was typed while Claude was reading.
+        if (plan() === before) fill()
+        else setShot({ text: 'The screenshot is read. You changed the plan meanwhile, so nothing was filled in.', fill })
       } catch (e) {
-        setShot({ text: `Couldn’t read the screenshot: ${errText(e)}. Type the fields instead.`, error: true })
+        if (wait.signal.aborted) return
+        setShot({ text: `The screenshot wasn’t read. ${errText(e).replace(/\.?$/, '.')} Type the fields instead.`, error: true })
       }
     },
     [],
@@ -1055,6 +1073,14 @@ export function PlanForm({
         {shot && (
           <p role={shot.error ? 'alert' : 'status'} className={`m-0 text-sm ${shot.error ? 'text-red-text' : 'text-text-muted'}`}>
             {shot.text}
+            {shot.fill && (
+              <>
+                {' '}
+                <button type="button" className="link-btn" onClick={shot.fill}>
+                  Fill it in from the screenshot
+                </button>
+              </>
+            )}
           </p>
         )}
 
