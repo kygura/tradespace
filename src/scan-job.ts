@@ -5,6 +5,9 @@
 //
 // The scan reports ideas and places no order: every entry goes through the execution engine (src/engine/run.ts), from
 // the desk, the routine or the agent API.
+import { loadCharts } from "./charts/load.ts";
+import { chartOf, chartsOn } from "./charts/settings.ts";
+import { writeLatest } from "./charts/store.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { publishReport } from "./feed.ts";
 import { calendarContext, etfFlows, forCoin } from "./flow-calendar.ts";
@@ -58,10 +61,13 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     const state: State = { ...emptyState(), ...(raw ?? {}) };
     const cycle = env.CYCLE?.trim().toLowerCase() !== "off";
     const narratives = await (deps.narrativesFn ?? loadNarratives)(env, f).catch((e) => ({ list: [], note: `failed (${e instanceof Error ? e.message : String(e)})` }));
+    // Which charts are read and what each looks for (radar/timeframes.json).
+    const charts = await loadCharts(env, f);
     // Binance and Bybit refuse Vercel's US address: the coins perps-relay does not serve read the Fly feed (read only).
-    const run = await (deps.scanFn ?? scan)({ config: DEFAULT_CONFIG, state, cycle, env, fetch: f, now, narratives, cexFeed: createCexFeedReader(kv, env) });
+    const run = await (deps.scanFn ?? scan)({ config: { ...DEFAULT_CONFIG, charts: charts.charts }, state, cycle, env, fetch: f, now, narratives, cexFeed: createCexFeedReader(kv, env) });
     const report = run.report;
-    const log: string[] = [`scan: ${report.ideas.length} idea(s), ${report.watch.length} on watch`];
+    const per = chartsOn(charts.charts).map((tf) => `${tf} ${report.ideas.filter((i) => chartOf(i) === tf).length}`).join(", ");
+    const log: string[] = [`scan: ${report.ideas.length} idea(s) (${per}), ${report.watch.length} on watch`, `charts: ${charts.note}`];
     // Scheduled flows as context on every idea (src/flow-calendar.ts); it changes nothing else about them.
     const calendar = calendarContext(now, deps.noEtf ? [] : await etfFlows(f).catch(() => []));
     for (const i of [...report.ideas, ...report.watch]) i.calendar = forCoin(calendar, i.coin).line;
@@ -91,6 +97,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     });
     await enqueue(() => scanItems(report, routineConfigFromEnv(env)));
     const saved = await step("state", async () => (await kv.set(STATE_KEY, run.state), null));
+    // What each chart's reader starts from (GET /api/v1/timeframes).
+    await step("timeframes", async () => (await writeLatest(kv, report), null));
     await step("feed", () => publishReport(report, kv, "server variables"));
     if (!saved) await enqueue(() => [unsavedItem(at)]);
     // Every climax the scan read, logged with its calendar and narratives and scored after its hold.

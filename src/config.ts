@@ -1,3 +1,5 @@
+import { BUILT_CHARTS, type Charts } from "./charts/settings.ts";
+
 // Universe and thresholds. Everything the scanner decides on lives here, so a tweak is one edit.
 
 /** The majors that are always scanned (Hyperliquid coin names). */
@@ -12,9 +14,8 @@ export type Config = {
   /** The reward:risk from which an idea ranks at full weight; under it the rank shrinks smoothly (src/scan.ts rrWeight). No
    * hard line: ideas are never sent to the watchlist for a thin R:R alone. */
   minRR: number;
-  /** Which trend setups (src/setups.ts trendIdeas) the scan proposes. The pullback lost after costs in the flow replay
-   * (backtest/flow-replay, Jan 2024 to Nov 2026, BTC ETH SOL), so it is off until a change to it passes the replay. */
-  trendSetups: Array<"pullback">;
+  /** The charts read for ideas and what each looks for (radar/timeframes.json, src/charts/settings.ts). */
+  charts: Charts;
   /** What counts as unusual. Every cut is in robust sigmas of the coin's own recent history, so none of them assumes what a
    * large move, a large OI change or expensive funding is for a coin, and each applies the same way up and down. */
   thresholds: {
@@ -34,6 +35,6 @@ export const DEFAULT_CONFIG: Config = {
   emergingSlots: 5,
   emergingMinVolumeUsd: 25_000_000,
   minRR: 2,
-  trendSetups: [],
+  charts: BUILT_CHARTS,
   thresholds: { returnZ: 2, rangeZ: 2.5, oiZ: 2, fundingZ: 2.5 },
 };

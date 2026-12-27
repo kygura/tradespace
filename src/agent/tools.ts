@@ -29,6 +29,7 @@ import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { wakeConfig } from "../watch/wake.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
+import { chartPacket, readCharts, READ_MAX_CHARS, writeRead } from "../charts/store.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import type { RateClass } from "./limits.ts";
@@ -262,6 +263,33 @@ const BARE_TOOLS: Tool[] = [
     readOnly: false,
     inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, markdown: str("The whole document."), reason: str("One line: what changed since the last version.") }, ["frame", "markdown", "reason"]),
     run: (a, c) => writeFrame(c.kv, a, "agent", (c.now ?? Date.now)()),
+  },
+  {
+    name: "timeframes_read",
+    title: "Which charts are due a read",
+    description: "The charts the desk reads for ideas (radar/timeframes.json), slowest first, each on its own: `due` and `why` (one of its bars closed, or a signal on it, since its last read), its unreviewed queue items, how many ideas the last scan has on it, and its last read, `standing` until its next bar closes.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: (_a, c) => readCharts(c.kv, (c.now ?? Date.now)()),
+  },
+  {
+    name: "timeframe_packet",
+    title: "One chart's packet",
+    description: "Everything the reader of one chart starts from and nothing of the other charts: its settings, each coin as its last closed bar left it, the last scan's ideas ranked on this chart only, its unreviewed signals and its last read. An idea with `exit` owner names only the first level on the way.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ timeframe: str("The chart: 15m, 1h, 4h, 1d or 1w, one that is on.") }, ["timeframe"]),
+    run: (a, c) => chartPacket(c.kv, a.timeframe, (c.now ?? Date.now)()),
+  },
+  {
+    name: "timeframe_write",
+    title: "Store one chart's read",
+    description: `Replaces the last read of one chart: \`note\` (one line), \`ideas\` in rank order (none is a normal answer; no minimum or maximum), each {coin, side, setup, state: ready or waiting, condition, entry, stop, target or null, kills, why}, and \`signals\` (one line per signal read). At most ${READ_MAX_CHARS} characters. A dated note: it arms nothing and places no order.`,
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ timeframe: str("The chart."), note: str("One line: what this chart shows."), ideas: { type: "array", items: { type: "object" } }, signals: { type: "array", items: { type: "string" } } }, ["timeframe", "note", "ideas"]),
+    run: ({ timeframe, ...body }, c) => writeRead(c.kv, timeframe, body, "agent", (c.now ?? Date.now)()),
   },
   {
     name: "desk_source_write",

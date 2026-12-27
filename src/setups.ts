@@ -1,5 +1,6 @@
 // Turn a coin's signals into trade ideas with an entry, a structural invalidation, a target and the R:R between them.
 // The scanner proposes; it never places orders.
+import { chartOf } from "./charts/settings.ts";
 import type { Config } from "./config.ts";
 import { HOLD } from "./flow-events.ts";
 import { confluence, round } from "./stats.ts";
@@ -7,13 +8,12 @@ import type { Features, Idea, Signal } from "./types.ts";
 
 type Draft = Omit<Idea, "score" | "rr" | "signals">;
 
-/** Stops closer than this many ATRs get widened, so a tight stop cannot inflate the R:R. */
+/** Stops closer than this many 1h ATRs get widened, so a tight stop cannot inflate the R:R. */
 const MIN_STOP_ATR = 0.75;
 
-function finish(d: Draft, f: Features, signals: Signal[]): Idea | null {
-  const atr = f.atr1h ?? 0;
+export function finish(d: Draft, atr: number, signals: Signal[], minStopAtr = MIN_STOP_ATR): Idea | null {
   let stop = d.stop;
-  const minDist = MIN_STOP_ATR * atr;
+  const minDist = minStopAtr * atr;
   if (d.side === "long" && d.entry - stop < minDist) stop = d.entry - minDist;
   if (d.side === "short" && stop - d.entry < minDist) stop = d.entry + minDist;
   const risk = Math.abs(d.entry - stop);
@@ -50,12 +50,16 @@ export const ENTRY_AT: Record<Idea["setup"], "level" | "price"> = {
   climax_follow: "price",
 };
 
-const fmt = (x: number) => (x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
+export const fmt = (x: number) => (x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
 
-const TREND_KINDS: Signal["kind"][] = ["trend_pullback", "flow_event"];
+/** Signals of another chart or another kind of setup: they never lift an hourly idea's score. */
+const TREND_KINDS: Signal["kind"][] = ["trend_pullback", "flow_event", "liquidity_sweep"];
 
+/** The ideas from the hourly read: the 1h chart's own, and the channel break and pullback the 4h and 1d charts take from
+ * the same bars. The rest of the 4h, 1d and 1w ideas come from src/charts/read.ts. Each carries its chart in `tf`, and
+ * only setups its chart has on are proposed. */
 export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config): Idea[] {
-  // The trend and climax setups score on their own signal; the stretch setups on the rest, so neither lifts the other's score.
+  // The trend setups score on their own signal; the stretch setups on the rest, so neither lifts the other's score.
   const signals = all.filter((s) => !TREND_KINDS.includes(s.kind));
   const has = (k: Signal["kind"]) => signals.find((s) => s.kind === k);
   const atr = f.atr1h;
@@ -64,7 +68,7 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
   const e = f.mark;
   const out: Idea[] = [];
   const push = (d: Draft) => {
-    const i = finish(d, f, signals);
+    const i = finish({ ...d, tf: "1h" }, atr, signals);
     if (i) out.push(i);
   };
 
@@ -109,34 +113,18 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
     }
   }
 
-  // 4. Sweep reclaim: a wick cleared the stops resting beyond an obvious level and the bar closed back inside. Long after
-  // a low sweep, short after a high one; the stop sits past the wick, the target is the 72h midpoint when that clears
-  // the R:R bar, else the far edge of the range.
-  const sw = has("liquidity_sweep") ? f.sweep : null;
-  if (sw && f.range72h) {
-    const long = sw.side === "low";
-    const lvl = `${sw.tf} ${sw.level.key} ${fmt(sw.level.px)}`;
-    const base: Omit<Draft, "target"> = long
-      ? { coin, side: "long", setup: "sweep_reclaim", entry: e, zone: sw.level.px, stop: sw.extreme - 0.25 * atr, thesis: `Swept the ${lvl} and closed back above it; the stops under it are cleared, a reclaim trades back into the 72h range.`, invalidation: `Trade under the sweep low ${fmt(sw.extreme - 0.25 * atr)} (wick − 0.25 ATR).` }
-      : { coin, side: "short", setup: "sweep_reclaim", entry: e, zone: sw.level.px, stop: sw.extreme + 0.25 * atr, thesis: `Swept the ${lvl} and closed back below it; the stops over it are cleared, a rejection trades back into the 72h range.`, invalidation: `Trade over the sweep high ${fmt(sw.extreme + 0.25 * atr)} (wick + 0.25 ATR).` };
-    const tries = [f.range72h.mid, long ? f.range72h.hi : f.range72h.lo].map((target) => finish({ ...base, target }, f, signals)).filter((i): i is Idea => i != null);
-    const pick = tries.find((i) => i.rr >= cfg.minRR) ?? tries.sort((a, b) => b.rr - a.rr)[0];
-    if (pick) out.push(pick);
-  }
-
-  out.push(...trendIdeas(coin, f, all, cfg.trendSetups));
-  out.push(...flowEventIdeas(coin, f, all));
-  return out.sort((a, b) => b.score - a.score);
+  out.push(...trendIdeas(coin, f, all), ...flowEventIdeas(coin, f, all));
+  return out.filter((i) => cfg.charts[chartOf(i)]?.on && cfg.charts[chartOf(i)]!.setups.includes(i.setup)).sort((a, b) => b.score - a.score);
 }
 
 /**
  * The trend pullback (src/auction.ts). The side comes from the daily trend, the levels from the auction: the entry zone
  * is yesterday's POC, the stop sits beyond yesterday's value, the target is the trend's 20-day extreme. Both sides.
  */
-export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled: Config["trendSetups"] = ["pullback"]): Idea[] {
+export function trendIdeas(coin: string, f: Features, signals: Signal[]): Idea[] {
   const out: Idea[] = [];
   const e = f.mark;
-  const p = enabled.includes("pullback") ? (f.auction?.pullback ?? null) : null;
+  const p = f.auction?.pullback ?? null;
   const psig = signals.find((s) => s.kind === "trend_pullback");
   if (p && psig) {
     const long = p.trend.side === "long";
@@ -153,7 +141,7 @@ export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled
         thesis: `Daily trend ${long ? "up" : "down"}, price back in yesterday's value; ladder toward the POC ${fmt(p.value.poc)}, target the 20-day ${long ? "high" : "low"}.`,
         invalidation: `A 4h close ${long ? "below" : "above"} yesterday's value ${fmt(long ? p.value.val : p.value.vah)}.`,
       },
-      f,
+      f.atr1h ?? 0,
       [psig],
     );
     if (i) out.push(i);
@@ -180,7 +168,7 @@ export function flowEventIdeas(coin: string, f: Features, signals: Signal[]): Id
       thesis: `The coin's largest ${long ? "up" : "down"} hour in 30 days with OI staying in. The trade is that it carries; target its usual 72h run of ${(ev.run72h * 100).toFixed(1)}%.`,
       invalidation: `A trade ${long ? "under" : "over"} ${fmt(stop)} (24h ${long ? "low" : "high"} and a quarter of the day's path), or ${HOLD} after the trigger.`,
     },
-    f,
+    f.atr1h ?? 0,
     [sig],
   );
   return i ? [i] : [];

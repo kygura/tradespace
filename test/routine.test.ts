@@ -43,7 +43,7 @@ describe("the scan's queue items", () => {
       ["ETH", "idea_below_bar", "low"],
     ]);
     const [hype] = scanItems(r);
-    expect(hype!.text).toStartWith("HYPE LONG (fade extension) score 7.0 R:R 2.5 · entry 68918 stop 67116 target 73500");
+    expect(hype!.text).toStartWith("HYPE LONG 1h (fade extension) score 7.0 R:R 2.5 · entry 68918 stop 67116 target 73500");
     expect(hype!.text).not.toContain("\n");
     expect(scanItems(r, { minScore: 8 }).filter((x) => x.kind === "idea")).toEqual([]);
   });

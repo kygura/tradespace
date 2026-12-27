@@ -2,6 +2,8 @@
 // runs in a browser (bun run build:browser) or a serverless function.
 import { rrSizeScale } from "./desk/risk.ts";
 import { DEFAULT_CONFIG, type Config } from "./config.ts";
+import { chartIdeas, readChart, type ChartRead } from "./charts/read.ts";
+import { chartOf, chartsOn, ideaKey } from "./charts/settings.ts";
 import { computeFeatures } from "./features.ts";
 import { pool, settle, type Fetch } from "./http.ts";
 import { buildIdeas } from "./setups.ts";
@@ -19,7 +21,8 @@ import { readVolatility, withEvidence, VOL_COINS } from "./volatility.ts";
 import { closedDays, readDayVol, withDayVol } from "./volatility-day.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
-import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue, Features } from "./types.ts";
+import { TF_HOURS, type Timeframe } from "./timeframe.ts";
+import type { Bar, CoinData, FundingQuote, HlCtx, Idea, Report, Venue, Features, LiqSummary } from "./types.ts";
 import type { LoadedNarratives } from "./narratives-load.ts";
 import { tagIdea } from "./watch/narratives.ts";
 import { fundingLean } from "./watch/units.ts";
@@ -27,7 +30,8 @@ import { fundingLean } from "./watch/units.ts";
 export type State = {
   /** Hyperliquid OI per coin at the last run: the OI fallback when no CEX history answers. */
   hlOi: Record<string, { t: number; oi: number }>;
-  /** Ideas already reported, so a repeat inside 12h is marked and not pushed again. */
+  /** Ideas already reported, by ideaKey, so a repeat inside 12h (or one bar of its chart, if longer) is marked and not
+   * pushed again. */
   sent: Record<string, { t: number; entry: number }>;
   /** The cycle overlay and when it was fetched, so the day's one fetch is reused by later runs (src/cycle/index.ts). */
   cycle?: CycleCache;
@@ -35,8 +39,12 @@ export type State = {
 export const emptyState = (): State => ({ hlOi: {}, sent: {} });
 
 const REPEAT_MS = 12 * 3_600_000;
+/** How long an idea stays known: a daily or weekly one stands until its chart has a new bar, so it is told once. */
+const repeatMs = (tf: Timeframe) => Math.max(REPEAT_MS, TF_HOURS[tf] * 3_600_000);
 /** Hourly history per coin: 45 days gives the 24h-return z about 44 independent days to stand on. */
 const HISTORY_DAYS = 45;
+/** 15m history, when that chart is on: about the same number of bars as the 1h one. */
+const FAST_DAYS = 11;
 
 /** The cycle overlay for this run, kept per UTC day in the state. Never throws. `venues.cycle` says where it came from. */
 export async function readCycle(prev: CycleCache | null, enabled: boolean, f: Fetch, now: number, env: Record<string, string | undefined>, venues: Record<string, string>): Promise<CycleCache | null> {
@@ -74,33 +82,59 @@ export const rrWeight = (rr: number, cfg: Config): number => rrSizeScale(rr, cfg
  * only pulls a thin R:R down, it never lifts a wide one above full weight. */
 export const rankOf = (i: Idea, cfg: Config): number => i.score * rrWeight(i.rr, cfg);
 
-/** The coin's idea for a run: the highest rank (score weighed by R:R). A coin's ideas share their signals, so their
- * scores tie unless the regime weights them; at full R:R weight the order buildIdeas made them in stands. */
+/** The highest rank (score weighed by R:R) of one coin's ideas on one chart. They share their signals, so their scores
+ * mostly tie; at full R:R weight the order buildIdeas made them in stands. */
 export function bestIdea(ideas: Idea[], cfg: Config): Idea | undefined {
   return [...ideas].sort((a, b) => rankOf(b, cfg) - rankOf(a, cfg))[0];
 }
 
-/** One run's candidates (one per coin) into the idea list and the watchlist: by rank (score weighed by R:R, no hard R:R
- * line). Every one with a reward after its stop is reported, however many there are, with a repeat marked when the same coin, side and setup was reported inside 12h within one ATR
- * of this entry. Only an idea with no reward after its stop (R:R 0 or less) goes to the watchlist for its R:R. Returns the
- * `sent` record for the next run. The replay (src/replay.ts) calls this too, so both paths rank and dedupe alike. */
-export function selectIdeas(candidates: Idea[], atrOf: (coin: string) => number, prevSent: State["sent"], now: number, cfg: Config): { ideas: Idea[]; watch: Report["watch"]; sent: State["sent"] } {
-  const sent = Object.fromEntries(Object.entries(prevSent).filter(([, v]) => now - v.t < REPEAT_MS));
+/** A coin's ideas for a run: the best on each chart, slowest first. A 1w idea and a 1h idea on one coin are two views,
+ * never rivals for one place. */
+export function bestPerChart(ideas: Idea[], cfg: Config): Idea[] {
+  return chartsOn(cfg.charts).flatMap((tf) => bestIdea(ideas.filter((i) => chartOf(i) === tf), cfg) ?? []);
+}
+
+/** Every idea one coin gives at `now`, on every chart that is on. The scan and the replay both come through here. */
+export function coinIdeas(coin: string, feats: Features, sigs: ReturnType<typeof detectSignals>, src: { bars1h: Bar[]; days?: Bar[]; fast?: Bar[]; liq?: LiqSummary | null }, now: number, cfg: Config): { ideas: Idea[]; reads: ChartRead[] } {
+  const reads: ChartRead[] = [];
+  const ideas = buildIdeas(coin, feats, sigs, cfg);
+  for (const tf of chartsOn(cfg.charts)) {
+    const r = tf === "1h" ? null : readChart(tf, cfg.charts[tf]!, src, now);
+    if (!r) continue;
+    reads.push(r);
+    ideas.push(...chartIdeas(coin, r, feats.mark, cfg.charts[tf]!, cfg));
+  }
+  return { ideas: ideas.map((i) => (cfg.charts[chartOf(i)]?.exit === "owner" ? { ...i, exit: "owner" as const } : i)), reads };
+}
+
+/** One run's candidates (at most one per coin and chart) into the idea list and the watchlist. Each chart is ranked on
+ * its own (score weighed by R:R, no hard R:R line) and `rank` is the place on that chart; the list then takes the best
+ * of every chart, the second of every chart, and so on, slowest chart first. Every idea with a reward after its stop is
+ * reported, however many there are, with a repeat marked when the same coin, side, setup and chart was reported inside
+ * repeatMs within one ATR of this entry. Only an idea with no reward after its stop (R:R 0 or less) goes to the watchlist
+ * for its R:R. Returns the `sent` record for the next run. The replay (src/replay.ts) calls this too, so both paths rank
+ * and dedupe alike. */
+export function selectIdeas(candidates: Idea[], atrOf: (coin: string, tf: Timeframe) => number, prevSent: State["sent"], now: number, cfg: Config): { ideas: Idea[]; watch: Report["watch"]; sent: State["sent"] } {
+  const tfOfKey = (k: string) => chartOf({ tf: k.split(":")[3] });
+  const sent = Object.fromEntries(Object.entries(prevSent).filter(([k, v]) => now - v.t < repeatMs(tfOfKey(k))));
   const ideas: Idea[] = [];
   const watch: Report["watch"] = [];
+  const places: Partial<Record<Timeframe, number>> = {};
   for (const c of [...candidates].sort((a, b) => rankOf(b, cfg) - rankOf(a, cfg))) {
     const w = rrWeight(c.rr, cfg);
     if (w > 0) {
-      const idea = { ...c };
-      const key = `${idea.coin}:${idea.side}:${idea.setup}`;
+      const tf = chartOf(c);
+      const idea = { ...c, rank: (places[tf] = (places[tf] ?? 0) + 1) };
+      const key = ideaKey(idea);
       const seen = sent[key];
-      idea.repeat = !!seen && Math.abs(seen.entry - idea.entry) < atrOf(idea.coin);
+      idea.repeat = !!seen && Math.abs(seen.entry - idea.entry) < atrOf(idea.coin, tf);
       if (!idea.repeat) sent[key] = { t: now, entry: idea.entry };
       ideas.push(idea);
     } else {
       watch.push({ ...c, why: `R:R ${c.rr.toFixed(2)}: no reward after the stop` });
     }
   }
+  ideas.sort((a, b) => a.rank! - b.rank! || TF_HOURS[chartOf(b)] - TF_HOURS[chartOf(a)]);
   return { ideas, watch: watch.slice(0, 5), sent };
 }
 
@@ -235,6 +269,7 @@ export async function scan(
   };
   const next: State = { hlOi: { ...prev.hlOi }, sent: prev.sent, ...(cycle ? { cycle } : {}) };
   const candidates: Idea[] = [];
+  const reads: NonNullable<Report["charts"]>["reads"] = {};
 
   for (const d of data) {
     const feats = computeFeatures(d, now, prev.hlOi[d.coin]);
@@ -242,12 +277,17 @@ export async function scan(
     report.features[d.coin] = feats;
     report.signals[d.coin] = sigs;
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
-    // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
-    const best = bestIdea(buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)), cfg);
-    if (best) candidates.push(withNarratives(withTape(withDayVol(volatility ? withEvidence(best, volatility, feats) : best, dayVol?.reads[d.coin])), feats));
+    // Closed days are the regime's and the volatility read's own (kept in process), so the slow charts cost no request.
+    const days = opts.regime === false ? [] : await settle(closedDays(d.coin, f, now, opts.env)).then((r) => (r.ok ? r.value : []));
+    const fast = cfg.charts["15m"]?.on ? await settle(hlCandles(d.coin, "15m", FAST_DAYS * 24, f, now)).then((r) => (r.ok ? r.value : [])) : [];
+    const read = coinIdeas(d.coin, feats, sigs, { bars1h: d.bars1h, days, fast, liq: d.liq }, now, cfg);
+    for (const r of read.reads) (reads[r.tf] ??= {})[d.coin] = r;
+    for (const best of bestPerChart(read.ideas.map((i) => (regime ? applyRegime(i, regime) : i)), cfg))
+      candidates.push(withNarratives(withTape(withDayVol(volatility ? withEvidence(best, volatility, feats) : best, dayVol?.reads[d.coin])), feats));
   }
+  report.charts = { settings: cfg.charts, reads };
 
-  const picked = selectIdeas(candidates, (c) => report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);
+  const picked = selectIdeas(candidates, (c, tf) => reads[tf]?.[c]?.atr ?? report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);
   report.ideas = picked.ideas;
   report.watch = picked.watch;
   next.sent = picked.sent;

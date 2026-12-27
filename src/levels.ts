@@ -178,12 +178,13 @@ export function liqInWindow(liq: LiqSummary | null, side: "long" | "short", t: n
   return liq.events.filter((e) => e.side === side && e.t >= t && e.t < t + span).reduce((a, e) => a + e.usd, 0);
 }
 
-/** Checks the last closed 1d bar, then the last closed 4h bar, against the levels standing before it. The daily sweep
- * wins when both swept. Shallow, small-wick or unreclaimed sweeps are ignored (MIN_SWEEP_ATR, MIN_WICK_SHARE). */
-export function sweepRead(bars1h: Bar[], now: number, liq: LiqSummary | null = null): SweepRead | null {
+/** Checks the last closed 1d bar, then the last closed 4h bar (or only the ones in `tfs`), against the levels standing
+ * before it. The daily sweep wins when both swept. Shallow, small-wick or unreclaimed sweeps are ignored (MIN_SWEEP_ATR, MIN_WICK_SHARE). */
+export function sweepRead(bars1h: Bar[], now: number, liq: LiqSummary | null = null, tfs: readonly Sweep["tf"][] = ["1d", "4h"]): SweepRead | null {
   const c4h = resample(bars1h, 4 * H, now);
   const c1d = resample(bars1h, D, now);
   for (const [tf, bars, span] of [["1d", c1d, D], ["4h", c4h, 4 * H]] as const) {
+    if (!tfs.includes(tf)) continue;
     const bar = bars.at(-1);
     if (!bar || bars.length < 16) continue;
     const prior = bars.slice(0, -1);

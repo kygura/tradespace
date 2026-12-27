@@ -14,6 +14,7 @@
 // review when nothing material changed. Without an API key the tick runs rules-only: the radar's best fresh idea goes
 // through the same guards and sizing as the decider's proposals, so the owner still gets alerts.
 import { ENTRY_AT } from "../setups.ts";
+import { chartOf, ideaKey } from "../charts/settings.ts";
 import { asTimeframe } from "../timeframe.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -186,7 +187,7 @@ const djb2 = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 export const heldCoins = (states: AccountState[]) => [...new Set(states.flatMap((s) => [...s.positions.map((p) => p.coin), ...s.pending.flatMap((t) => (t.intent.kind === "open" ? [t.intent.coin] : []))]))].sort();
 
 export function fingerprint(i: { now: number; states: AccountState[]; mids: Record<string, number>; thesis: string; radar: Radar | null }): Fingerprint {
-  const ideas = (i.radar?.ideas ?? []).map((x) => `${x.coin}:${x.side}:${x.setup}`).sort().join("|");
+  const ideas = (i.radar?.ideas ?? []).map(ideaKey).sort().join("|");
   return { at: i.now, book: bookKey(i.states), held: heldCoins(i.states), mids: { ...i.mids }, thesis: djb2(i.thesis), ideas };
 }
 
@@ -296,8 +297,8 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
   }
 
   for (const x of i.radar?.ideas ?? []) {
-    const key = `idea:${x.coin}:${x.side}:${x.setup}`;
-    if (x.score >= i.cfg.minIdeaScore && !x.repeat && !i.seen[key]) out.push({ tier: "soft", kind: "radar", coin: x.coin, key, reason: `radar: ${x.coin} ${x.side} ${x.setup} score ${x.score.toFixed(1)} R:R ${x.rr.toFixed(1)}` });
+    const key = `idea:${ideaKey(x)}`;
+    if (x.score >= i.cfg.minIdeaScore && !x.repeat && !i.seen[key]) out.push({ tier: "soft", kind: "radar", coin: x.coin, key, reason: `radar: ${x.coin} ${x.side} ${x.setup} on the ${chartOf(x)} chart, score ${x.score.toFixed(1)} R:R ${x.rr.toFixed(1)}` });
   }
   for (const x of i.radar?.signals ?? []) {
     const key = `signal:${x.id}`;
@@ -433,10 +434,10 @@ export function snapshotText(i: { now: number; why: string; accounts: DeskAccoun
  * idea's own level, or at the current price. A level price has already gone past is a better price now: enter there. */
 export async function rulesOnly(ctx: DeskCtx, radar: Radar, seen: Readonly<Record<string, number>>, minScore: number): Promise<{ lines: string[]; keys: string[] }> {
   const mids = await ctx.market.mids();
-  const fresh = radar.ideas.filter((x) => x.score >= minScore && !x.repeat && !seen[`idea:${x.coin}:${x.side}:${x.setup}`]).sort((a, b) => b.score - a.score);
+  const fresh = radar.ideas.filter((x) => x.score >= minScore && !x.repeat && !seen[`idea:${ideaKey(x)}`]).sort((a, b) => b.score - a.score);
   const lines: string[] = [], keys: string[] = [];
   for (const x of fresh) {
-    keys.push(`idea:${x.coin}:${x.side}:${x.setup}`);
+    keys.push(`idea:${ideaKey(x)}`);
     const mid = mids[x.coin] ?? x.entry;
     const waits = ENTRY_AT[x.setup] === "level" && x.zone != null && (x.side === "long" ? x.zone < mid : x.zone > mid);
     const at = waits ? { entry: x.zone!, level: x.zone! } : { atPrice: true };

@@ -10,6 +10,7 @@
 import { writeFileSync } from "node:fs";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { DEFAULT_REPLAY, renderReplay, runReplay } from "./replay.ts";
+import { DAY_VOL } from "./volatility-day.ts";
 import { hlCandles } from "./sources/hyperliquid.ts";
 
 const args = process.argv.slice(2);
@@ -31,7 +32,13 @@ const SUMMARY = new URL("./replay-summary.json", import.meta.url);
 const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean) ?? COINS;
 const days = Math.min(208, num("days", 200));
 const now = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-const { summary, failed } = await runReplay(coins, (coin) => hlCandles(coin, "1h", days * 24, fetch, now), {
+const { summary, failed } = await runReplay(coins, async (coin) => {
+  // Hyperliquid allows an address 1200 weight a minute and a coin's history is about 120, so a full list has to be spread out.
+  if (coin !== coins[0]) await Bun.sleep(6_000);
+  return hlCandles(coin, "1h", days * 24, fetch, now);
+}, {
+  // The daily and weekly charts read months of closed days before the window starts.
+  fetchDays: (coin) => hlCandles(coin, "1d", (days + DAY_VOL.historyDays) * 24, fetch, now),
   params: { feePct: num("fee", DEFAULT_REPLAY.feePct), horizonH: num("horizon", DEFAULT_REPLAY.horizonH) },
 });
 

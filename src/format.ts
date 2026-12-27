@@ -1,12 +1,14 @@
 // Human-readable output: the CLI table and the alert text pushed to a phone.
+import { chartOf } from "./charts/settings.ts";
 import type { MarketRegime } from "./regime.ts";
 import { replayLine, type ReplaySummary } from "./replay.ts";
 import summary from "./replay-summary.json" with { type: "json" };
+import type { Timeframe } from "./timeframe.ts";
 import type { Idea, Report } from "./types.ts";
 
 /** What the checked-in replay summary says about a setup (`bun run replay --write` regenerates the file). Counts and
  * rates, never a verdict. */
-export const replayNote = (setup: Idea["setup"], s: ReplaySummary | null = summary as unknown as ReplaySummary): string => replayLine(setup, s);
+export const replayNote = (setup: Idea["setup"], s: ReplaySummary | null = summary as unknown as ReplaySummary, tf: Timeframe = "1h"): string => replayLine(setup, s, tf);
 
 /** The regime block: one headline, one line per lead coin, the stance and the prop line. */
 export function regimeLines(m: MarketRegime): string[] {
@@ -24,12 +26,12 @@ const z = (x: number | null) => (x == null ? " — " : `${x >= 0 ? "+" : ""}${x.
 
 export function ideaLines(i: Idea): string[] {
   return [
-    `${i.coin} ${i.side.toUpperCase()} · ${i.setup.replace(/_/g, " ")} · R:R ${i.rr.toFixed(1)} · score ${i.score.toFixed(2)}${i.repeat ? " · repeat" : ""}`,
-    `  entry ${px(i.entry)}  stop ${px(i.stop)}  target ${px(i.target)}`,
+    `${i.coin} ${i.side.toUpperCase()} · ${chartOf(i)} · ${i.setup.replace(/_/g, " ")} · R:R ${i.rr.toFixed(1)} · score ${i.score.toFixed(2)}${i.repeat ? " · repeat" : ""}`,
+    `  entry ${px(i.entry)}  stop ${px(i.stop)}  ${i.exit === "owner" ? "first level" : "target"} ${px(i.target)}${i.exit === "owner" ? " (the exit is yours)" : ""}`,
     `  ${i.thesis}`,
     ...i.signals.map((s) => `  · ${s.text}`),
     `  invalid: ${i.invalidation}`,
-    `  ${replayNote(i.setup)}`,
+    `  ${replayNote(i.setup, undefined, chartOf(i))}`,
     ...(i.regime ? [`  regime: ${i.regime.note}`] : []),
     ...(i.narratives ? [`  ${i.narratives.note}`] : []),
     ...(i.evidence ? [`  ${i.evidence}`] : i.volatility ? [`  volatility: ${i.volatility.note}`] : []),
@@ -87,10 +89,10 @@ export function renderReport(r: Report): string {
  * score, R:R, levels, its signals, the replay note, the regime and narrative notes. */
 export function ideaAlert(i: Idea): string {
   return [
-    `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) score ${i.score.toFixed(1)} R:R ${i.rr.toFixed(1)}`,
-    `entry ${px(i.entry)} stop ${px(i.stop)} target ${px(i.target)}`,
+    `${i.coin} ${i.side.toUpperCase()} ${chartOf(i)} (${i.setup.replace(/_/g, " ")}) score ${i.score.toFixed(1)} R:R ${i.rr.toFixed(1)}`,
+    `entry ${px(i.entry)} stop ${px(i.stop)} ${i.exit === "owner" ? "first level" : "target"} ${px(i.target)}`,
     i.signals.map((s) => s.text).join("; "),
-    replayNote(i.setup),
+    replayNote(i.setup, undefined, chartOf(i)),
     i.regime?.note,
     i.narratives?.note,
     i.evidence ?? i.volatility?.note,

@@ -3,7 +3,8 @@ import { aggregate, auctionRead, dailyTrend, dailyValues, profile } from "../src
 import { DEFAULT_CONFIG as BASE } from "../src/config.ts";
 
 /** The pullback on, so it can be tested; the default turns it off (see the last test). */
-const DEFAULT_CONFIG = { ...BASE, trendSetups: ["pullback"] as typeof BASE.trendSetups };
+const DEFAULT_CONFIG = { ...BASE, charts: { ...BASE.charts, "1d": { ...BASE.charts["1d"]!, setups: SETUPS_ON["1d"] } } };
+import { SETUPS_ON } from "../src/charts/settings.ts";
 import { buildIdeas } from "../src/setups.ts";
 import { detectSignals } from "../src/signals.ts";
 import type { Bar, Features } from "../src/types.ts";

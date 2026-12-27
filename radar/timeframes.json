@@ -1,0 +1,9 @@
+{
+  "about": "The charts the desk reads for ideas, each on its own. One entry a chart: switch it off, change what it looks for, or add one, by commit; no code changes. The reader's instructions for a chart are prompts/timeframes/<chart>.md. Checked by src/charts/settings.ts, which says what each field means.",
+  "charts": {
+    "1h": { "on": true, "read_on": ["event"], "setups": ["fade_extension", "flush_reversion", "squeeze_exhaustion", "short_squeeze_loading", "long_squeeze_loading", "climax_follow"], "hold_bars": 72, "exit": "target" },
+    "4h": { "on": true, "read_on": ["bar", "event"], "setups": ["sweep_reclaim"], "note": "fade_extension is off here: it lost after costs in the replay.", "move_bars": [4, 24], "range_bars": 72, "hold_bars": 72, "exit": "target" },
+    "1d": { "on": true, "read_on": ["bar", "event"], "setups": ["sweep_reclaim"], "note": "fade_extension and trend_pullback are off here: they lost after costs in the replays.", "move_bars": [4, 24], "range_bars": 72, "hold_bars": 30, "exit": "owner" },
+    "1w": { "on": true, "read_on": ["bar", "event"], "setups": ["fade_extension"], "note": "Too few weeks in the replay to say either way.", "move_bars": [4, 12], "range_bars": 26, "hold_bars": 12, "exit": "owner" }
+  }
+}

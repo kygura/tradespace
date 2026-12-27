@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-27T18:25:23.714Z",
+  "generatedAt": "2026-12-27T18:33:24.696Z",
   "window": {
     "from": "2026-07-23",
     "to": "2026-12-24"
@@ -40,94 +40,180 @@
   },
   "rows": [
     {
+      "tf": "1h",
       "setup": "fade_extension",
       "side": "all",
-      "n": 997,
+      "n": 1045,
       "clusters": 135,
-      "hitRate": 0.305,
-      "meanRR": 2.694,
-      "breakevenHitRate": 0.271,
-      "meanNetR": -0.111,
+      "hitRate": 0.326,
+      "meanRR": 2.603,
+      "breakevenHitRate": 0.278,
+      "meanNetR": -0.091,
       "ci": [
-        -0.291,
-        0.083
+        -0.26,
+        0.097
       ],
       "insufficient": false
     },
     {
+      "tf": "1h",
       "setup": "fade_extension",
       "side": "long",
-      "n": 484,
-      "clusters": 89,
-      "hitRate": 0.31,
-      "meanRR": 2.545,
-      "breakevenHitRate": 0.282,
-      "meanNetR": -0.107,
+      "n": 507,
+      "clusters": 91,
+      "hitRate": 0.325,
+      "meanRR": 2.47,
+      "breakevenHitRate": 0.288,
+      "meanNetR": -0.089,
       "ci": [
-        -0.383,
-        0.165
+        -0.354,
+        0.2
       ],
       "insufficient": false
     },
     {
+      "tf": "1h",
       "setup": "fade_extension",
       "side": "short",
-      "n": 513,
-      "clusters": 105,
-      "hitRate": 0.3,
-      "meanRR": 2.835,
-      "breakevenHitRate": 0.261,
-      "meanNetR": -0.115,
+      "n": 538,
+      "clusters": 106,
+      "hitRate": 0.327,
+      "meanRR": 2.728,
+      "breakevenHitRate": 0.268,
+      "meanNetR": -0.092,
       "ci": [
-        -0.352,
-        0.153
+        -0.317,
+        0.167
       ],
       "insufficient": false
     },
     {
+      "tf": "4h",
       "setup": "sweep_reclaim",
       "side": "all",
-      "n": 717,
-      "clusters": 141,
-      "hitRate": 0.365,
-      "meanRR": 1.887,
-      "breakevenHitRate": 0.346,
-      "meanNetR": -0.011,
+      "n": 362,
+      "clusters": 125,
+      "hitRate": 0.271,
+      "meanRR": 3.544,
+      "breakevenHitRate": 0.22,
+      "meanNetR": -0.029,
       "ci": [
-        -0.143,
-        0.124
+        -0.224,
+        0.179
       ],
       "insufficient": false
     },
     {
+      "tf": "4h",
       "setup": "sweep_reclaim",
       "side": "long",
-      "n": 374,
-      "clusters": 97,
-      "hitRate": 0.318,
-      "meanRR": 1.9,
-      "breakevenHitRate": 0.345,
-      "meanNetR": -0.131,
+      "n": 156,
+      "clusters": 80,
+      "hitRate": 0.224,
+      "meanRR": 3.85,
+      "breakevenHitRate": 0.206,
+      "meanNetR": -0.183,
       "ci": [
-        -0.315,
-        0.062
+        -0.483,
+        0.147
       ],
       "insufficient": false
     },
     {
+      "tf": "4h",
       "setup": "sweep_reclaim",
       "side": "short",
-      "n": 343,
-      "clusters": 108,
-      "hitRate": 0.417,
-      "meanRR": 1.872,
-      "breakevenHitRate": 0.348,
-      "meanNetR": 0.121,
+      "n": 206,
+      "clusters": 99,
+      "hitRate": 0.306,
+      "meanRR": 3.312,
+      "breakevenHitRate": 0.232,
+      "meanNetR": 0.088,
       "ci": [
-        -0.075,
-        0.32
+        -0.195,
+        0.392
       ],
       "insufficient": false
+    },
+    {
+      "tf": "1d",
+      "setup": "sweep_reclaim",
+      "side": "all",
+      "n": 147,
+      "clusters": 66,
+      "hitRate": 0.184,
+      "meanRR": 3.59,
+      "breakevenHitRate": 0.218,
+      "meanNetR": -0.197,
+      "ci": [
+        -0.46,
+        0.118
+      ],
+      "insufficient": false
+    },
+    {
+      "tf": "1d",
+      "setup": "sweep_reclaim",
+      "side": "long",
+      "n": 87,
+      "clusters": 37,
+      "hitRate": 0.184,
+      "meanRR": 3.604,
+      "breakevenHitRate": 0.217,
+      "meanNetR": -0.262,
+      "ci": [
+        -0.58,
+        0.204
+      ],
+      "insufficient": false
+    },
+    {
+      "tf": "1d",
+      "setup": "sweep_reclaim",
+      "side": "short",
+      "n": 60,
+      "clusters": 36,
+      "hitRate": 0.183,
+      "meanRR": 3.57,
+      "breakevenHitRate": 0.219,
+      "meanNetR": -0.103,
+      "ci": [
+        -0.553,
+        0.425
+      ],
+      "insufficient": false
+    },
+    {
+      "tf": "1w",
+      "setup": "fade_extension",
+      "side": "all",
+      "n": 50,
+      "clusters": 17,
+      "hitRate": 0.38,
+      "meanRR": 1.641,
+      "breakevenHitRate": 0.379,
+      "meanNetR": -0.235,
+      "ci": [
+        -0.702,
+        0.257
+      ],
+      "insufficient": true
+    },
+    {
+      "tf": "1w",
+      "setup": "fade_extension",
+      "side": "short",
+      "n": 50,
+      "clusters": 17,
+      "hitRate": 0.38,
+      "meanRR": 1.641,
+      "breakevenHitRate": 0.379,
+      "meanNetR": -0.235,
+      "ci": [
+        -0.702,
+        0.257
+      ],
+      "insufficient": true
     }
   ],
   "limits": [

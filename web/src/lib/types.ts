@@ -165,6 +165,10 @@ export interface Idea {
   coin: string
   side: Side
   setup: string
+  /** The chart it is read on ("1h", "4h", "1D"); none on a run saved before ideas were kept by chart. */
+  tf?: string
+  /** "owner": the target is only the first level on the way, and the exit is the owner's. */
+  exit?: 'owner'
   entry: number
   stop: number
   target: number
