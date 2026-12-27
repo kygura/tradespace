@@ -14,6 +14,7 @@ import type { ChartSettings } from "../charts/settings.ts";
 import { InputError } from "../core/risk.ts";
 import { pool } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
+import { chartOptions, type OptionsBoard } from "../options/read.ts";
 import { atr, round } from "../stats.ts";
 import { TF_HOURS, type Timeframe } from "../timeframe.ts";
 import type { Bar } from "../types.ts";
@@ -144,7 +145,7 @@ export function pastFires(s: ManualSetup, bars: readonly Bar[], now: number): Pa
   };
 }
 
-export interface PacketDeps { kv: Kv; now: number; candles: (coin: string, interval: "1h" | "1d" | "15m", hours: number) => Promise<Bar[]> }
+export interface PacketDeps { kv: Kv; now: number; candles: (coin: string, interval: "1h" | "1d" | "15m", hours: number) => Promise<Bar[]>; /** The options board, when it can be read. */ options?: () => Promise<OptionsBoard> }
 /** Closed bars of its chart a plan comes with; the checker fetches more when it needs them. */
 const BARS = 30;
 const HISTORY_H = { fast: 90 * 24, slow: 200 * 24 };
@@ -157,6 +158,7 @@ export async function checkPacket(d: PacketDeps) {
   const due = doc.items.filter((s) => LIVE_STATES.includes(s.state) && s.checkDue);
   const byId = new Map(doc.items.map((s) => [s.id, s]));
   const forced = due.length ? await readForcedMap(d.kv).catch(() => null) : null;
+  const board = due.length && d.options ? await d.options().catch(() => null) : null;
   const slow = (s: ManualSetup) => s.timeframe === "1d" || s.timeframe === "1w";
   const hours = new Map<string, Bar[]>(), days = new Map<string, Bar[]>(), fast = new Map<string, Bar[]>();
   await pool([...new Set(due.map((s) => s.coin))], 3, async (coin) => {
@@ -178,6 +180,8 @@ export async function checkPacket(d: PacketDeps) {
     const f = forced?.coins[s.coin] ?? null, age = forced ? (now - Date.parse(forced.at)) / 60_000 : null;
     const crowd = f && age != null && age <= FRESH_MIN ? { at: forced!.at, trapped: f.trappedSide, breaking: f.breaking, crowding: f.crowding, evidence: f.evidence.slice(0, 6), pressure: f.pressure.slice(0, 6) } : null;
     if (!crowd) unknown.push(f && age != null ? `the crowd: its map is ${Math.round(age)} minutes old` : "the crowd: no map for this coin");
+    const o = board ? chartOptions(board, tf, [s.coin]) : null, options = o?.coins[s.coin] ?? null;
+    if (!options) unknown.push(!o || o.gaps.length ? "options and dealer gamma: the board could not be read" : "options and dealer gamma: none listed for this coin and chart");
     const old = (s.replaces ?? []).map((id) => byId.get(id)).find((x) => x?.check);
     return {
       id: s.id, key: planKey(s), due: { at: s.checkDue!.at, why: s.checkDue!.why }, from: s.plan?.from ?? null, coin: s.coin, side: s.side, chart: tf, setup: s.tags.join(", "),
@@ -185,7 +189,7 @@ export async function checkPacket(d: PacketDeps) {
       condition: s.plan?.condition ?? null, why: s.rationale, kills: s.invalidation, written_at: s.createdAt, expires_at: s.expiresAt,
       price: px == null ? null : { px, at: iso(now) },
       stop_pct: entry ? round((Math.abs(entry - s.stop) / entry) * 100, 2) : null, stop_atr: entry && a ? round(Math.abs(entry - s.stop) / a, 2) : null, reward_to_risk: entry && s.targets[0] != null ? round(Math.abs(s.targets[0] - entry) / Math.abs(entry - s.stop), 2) : null,
-      past: h1.length ? pastFires(s, h1, now) : null, crowd, unknown,
+      past: h1.length ? pastFires(s, h1, now) : null, crowd, options: options && { at: o!.at, assumes: o!.assumes, ...options }, unknown,
       before: old ? { id: old.id, call: old.check!.call, objection: old.check!.objection, entries: old.entries, stop: old.stop, targets: old.targets } : null,
     };
   });

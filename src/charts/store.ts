@@ -7,6 +7,7 @@
 //   charts:read:<tf>     the last read of one chart
 import { z } from "zod";
 import { InputError } from "../core/risk.ts";
+import { chartOptions, type OptionsBoard } from "../options/read.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Timeframe } from "../timeframe.ts";
 import type { Idea, Report } from "../types.ts";
@@ -138,10 +139,13 @@ export async function readCharts(kv: Kv, now: number): Promise<{ scannedAt: stri
 }
 
 /** One chart's packet for its reader: this chart's settings, prices, ideas, signals and last read. */
-export async function chartPacket(kv: Kv, tf: unknown, now: number) {
+export async function chartPacket(kv: Kv, tf: unknown, now: number, options?: () => Promise<OptionsBoard>) {
   const { last, items, list } = await views(kv, now);
   const view = list.find((v) => v.tf === tf);
   if (!view) throw new InputError(`timeframe must be one that is on: ${list.map((v) => v.tf).join(", ")}`);
+  // The coins this chart shows, on the expiries inside its own reach (src/options/read.ts). A board that fails is its gaps.
+  const lines = last.charts[view.tf] ?? [];
+  const opts = options ? chartOptions(await options(), view.tf, lines.map((l) => l.split(" ")[0]!)) : null;
   const event = (x: Pick<QueuedSignal, "id" | "ts" | "severity" | "coin" | "kind" | "text"> & { rang?: string }) => ({ id: x.id, at: x.ts, severity: x.severity, coin: x.coin, kind: x.kind, text: x.text, ...(x.rang ? { rang: x.rang } : {}) });
-  return { ...view, settings: last.settings[view.tf]!, scannedAt: last.at || null, charts: last.charts[view.tf] ?? [], ideas: last.ideas[view.tf] ?? [], items: items.filter((i) => i.tf === view.tf).map((i) => event(i.x)) };
+  return { ...view, settings: last.settings[view.tf]!, scannedAt: last.at || null, charts: lines, options: opts, ideas: last.ideas[view.tf] ?? [], items: items.filter((i) => i.tf === view.tf).map((i) => event(i.x)) };
 }
