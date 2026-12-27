@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.02,
+  "odds": 0.01,
   "assets": [
     {
       "symbol": "LIT",
@@ -204,6 +204,11 @@
       "at": "2026-12-26T17:50:00Z",
       "odds": 0.02,
       "note": "17:45Z radar wake (narrative_crowded, idea_below_bar): LIT 2.573 (HL), 43% over the 1.80 line with 5 days left. OKX accounts L/S fell to 0.85-0.90 from 1.61 at 10:55Z, but HL funding is +11% APR at baseline and OKX OI in coins is flat since 10Z, so no unlock hedging shows in funding. HL 24h volume $12M. One search found no Lighter primary source for the date. A 30% fall in 5 days is over 3 sigma at its 7d realized volatility (105%). Odds 0.04 to 0.02."
+    },
+    {
+      "at": "2026-12-27T18:05:00Z",
+      "odds": 0.01,
+      "note": "18:00Z radar wake (narrative_crowded, range_break): LIT 2.690 (HL), 49% over the 1.80 line with under 4 days left, after a 1h close at 2.6855 over the 24h high. HL funding between +11% and +23% APR and HL OI +1.6% over 24h, so no unlock hedging shows; OKX accounts L/S 0.90. The date is still open, read through search only: Tokenomist is quoted with about 3.2M LIT a week from Dec 27, and a social post says no written schedule exists. HL 24h volume $6.3M. Odds 0.02 to 0.01 on distance and time."
     }
   ]
 }
