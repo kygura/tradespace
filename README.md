@@ -392,7 +392,7 @@ The owner can pause a key, or every agent at once, and set limits on a key: its 
 trade (% of the account) and its entries a day (UTC). Limits only refuse a call or lower its risk
 (`src/agent/key-limits.ts`); the account's own checks run after them. A pause stops calls, not orders already out.
 `GET /api/agent-activity?agent=&refused=1&cursor=` (owner's session) reads the log as plain sentences, 50 a page.
-Every call (key, tool, args, result, time) goes to the audit log (`agent:audit`): rows older than `AUDIT_KEEP` (a timeframe, default `30d`) leave once a day, and the newest 20,000 is the hard cap.
+Every call (key, tool, args, time) goes to the audit log (`agent:audit`), with its full answer unless it was a plain read that worked: rows older than `AUDIT_KEEP` (a timeframe, default `30d`) leave once a day, and the newest 20,000 is the hard cap.
 
 ```bash
 bun run agent key create claude journal:read,journal:write

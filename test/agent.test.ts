@@ -257,6 +257,18 @@ describe("REST /api/v1", () => {
       ["journal_add_entry", 403, "reader", "rest"],
     ]);
   });
+  test("the log keeps the full answer of a change and of a refusal, and of a plain read only that it was made", async () => {
+    const { call, journalKey, readKey, kv } = await setup();
+    expect((await call("/api/v1/journal", journalKey, { method: "POST", json: { kind: "lesson", raw: "kept words" } })).status).toBeLessThan(300);
+    expect((await call("/api/v1/journal?q=kept", readKey)).status).toBe(200);
+    expect((await call("/api/v1/journal/nope", readKey)).status).toBe(404);
+    const [missing, read, added] = (await readAudit(kv, 3)) as Array<{ tool: string; at: string; key_name: string; args: unknown; result: Record<string, unknown> }>;
+    expect(added).toMatchObject({ tool: "journal_add_entry", result: { status: "created" } });
+    expect(read).toMatchObject({ tool: "journal_search", key_name: "reader", at: new Date(NOW).toISOString(), args: { q: "kept" }, result: {} });
+    expect(Object.keys(read!.result)).toEqual([]);
+    expect(String(missing!.result.error)).toContain("no entry");
+  });
+
   test("the desk's password session does not open the agent API, and agent keys don't open the desk", async () => {
     const { call, journalKey } = await setup();
     expect((await call("/api/state", journalKey)).status).toBe(401);

@@ -5,7 +5,7 @@
 //   snapshots      one stop map per coin every cycle (15 min): the 25 bp cells, mark, OI and coverage
 //   liq_snapshots  one measured liquidation map per coin every cycle, from positions.liq_px (src/stops/liqmap.ts)
 // Every table is CREATE IF NOT EXISTS, so a file from before a table existed gains it on open with its data kept.
-// Old snapshots go after STOPS_RETENTION_DAYS, idle wallets after 14 days unseen, and the file is held under
+// Snapshots older than THIN_AFTER_DAYS are thinned to one an hour, and go after STOPS_RETENTION_DAYS; idle wallets after 14 days unseen, and the file is held under
 // STOPS_MAX_MB by dropping the oldest snapshots first. Nothing here is mirrored to the shared store: a fresh host starts
 // an empty map and fills it within a cycle or two.
 import { Database } from "bun:sqlite";
@@ -13,6 +13,11 @@ import { mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Cell } from "../watch/clusters.ts";
 import type { Candidate, PolledPosition } from "./crawl.ts";
+
+const HOUR = 3_600_000;
+/** Snapshots older than this keep one an hour: the last one, so an hourly bar's open still has a map minutes before it
+ * and any other bar has one about an hour old at most (src/watch/sweep-fuel.ts). */
+export const THIN_AFTER_DAYS = 30;
 
 export interface Snapshot {
   coin: string;
@@ -260,13 +265,17 @@ export class StopStore {
   }
 
   /**
-   * Retention: snapshots (stop and liquidation maps) older than `retentionDays`, wallets idle and unseen for 14 days with
+   * Retention: snapshots (stop and liquidation maps) older than THIN_AFTER_DAYS keep only the last of each clock hour
+   * per coin; those older than `retentionDays` go, as do wallets idle and unseen for 14 days with
    * their positions; then, while the file is over `maxBytes`, the oldest tenth of snapshots. Returns what went (both
    * kinds of snapshot counted together).
    */
   prune(now: number, o: { retentionDays: number; maxBytes: number }): { snapshots: number; addresses: number; bytes: number } {
     const cutoff = now - o.retentionDays * 86_400_000;
     let snaps = this.db.prepare("DELETE FROM snapshots WHERE ts < ?").run(cutoff).changes + this.db.prepare("DELETE FROM liq_snapshots WHERE ts < ?").run(cutoff).changes;
+    const thinBefore = Math.floor((now - THIN_AFTER_DAYS * 86_400_000) / HOUR) * HOUR;
+    for (const t of ["snapshots", "liq_snapshots"])
+      snaps += this.db.prepare(`DELETE FROM ${t} WHERE ts < ?1 AND EXISTS (SELECT 1 FROM ${t} AS later WHERE later.coin = ${t}.coin AND later.ts > ${t}.ts AND later.ts < (${t}.ts / ${HOUR} + 1) * ${HOUR})`).run(thinBefore).changes;
     const idle = this.db.prepare("DELETE FROM addresses WHERE position_count = 0 AND last_seen < ?").run(now - IDLE_DROP_MS).changes;
     this.db.prepare("DELETE FROM positions WHERE address NOT IN (SELECT address FROM addresses)").run();
     this.compact();

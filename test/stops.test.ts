@@ -144,6 +144,28 @@ describe("the SQLite store", () => {
     s.close();
   });
 
+  test("snapshots over 30 days old keep the last of each hour per coin, both kinds; newer ones all stay", () => {
+    const s = new StopStore(":memory:");
+    const H = 3_600_000, Q = 900_000;
+    const start = Math.floor(T0 / H) * H;
+    for (let i = 0; i < 12; i++)
+      for (const coin of ["BTC", "ETH"]) {
+        s.saveSnapshots([{ coin, ts: start + i * Q + 1000, mark: 1, oi: 1, bucketBps: 25, cells: [], wallets: 1, stopWalletsUsd: 1, trackedUsd: 1 }]);
+        s.saveLiqSnapshots([{ coin, ts: start + i * Q + 1000, mark: 1, oi: 1, bucketBps: 25, cells: [], positions: 1, wallets: 1, trackedUsd: 1, pollAgeP50Sec: null, pollAgeP90Sec: null }]);
+      }
+    // Two of the three hours are past 30 days; the third is only partly, so it waits whole.
+    const now = start + 2 * H + 30 * 60_000 + 30 * 86_400_000;
+    const keep = { retentionDays: 365, maxBytes: 1e12 };
+    expect(s.prune(now, keep).snapshots).toBe(24);
+    const left = [3, 7, 8, 9, 10, 11].map((i) => start + i * Q + 1000);
+    for (const coin of ["BTC", "ETH"]) {
+      expect(s.snapshots(coin, 50).map((x) => x.ts).reverse()).toEqual(left);
+      expect(s.liqSnapshots(coin, 50).map((x) => x.ts).reverse()).toEqual(left);
+    }
+    expect(s.prune(now, keep).snapshots).toBe(0);
+    s.close();
+  });
+
   test("a file on disk is created with its folder", () => {
     const dir = mkdtempSync(join(tmpdir(), "stops-"));
     const s = new StopStore(join(dir, "nested", "stops.db"));

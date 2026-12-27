@@ -78,6 +78,9 @@ watch a few dozen. The stops loop defaults to 120 + 150 = 270, which leaves head
 Every table is `CREATE TABLE IF NOT EXISTS`, so a file from before `liq_snapshots` gains it on open with its data kept.
 Retention and the size cap cover both kinds of snapshot.
 
+Thinning: once a snapshot of either kind is 30 days old, only the last one of each hour per coin stays
+(`THIN_AFTER_DAYS` in `src/stops/store.ts`). The other three are deleted for good.
+
 Retention: `STOPS_RETENTION_DAYS` (365: the measured liquidation map cannot be bought or rebuilt, and grading it needs
 a year of sweeps). Hard cap: `STOPS_MAX_MB` (500); over it, the oldest tenth of snapshots goes
 until the file fits. Measured on the server on Dec 23 2026: 37.5 MB, of which about 32 MB is wallets and positions, and
