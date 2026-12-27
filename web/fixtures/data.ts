@@ -505,7 +505,7 @@ function withAsk(path: string, s: Scenario, out: unknown): unknown {
   if (path.startsWith('/api/goals/')) return { ...(out as object), ask: askOf(s, 'goal', null, 'I moved the stop on the short to break even.') }
   if (path === '/api/state') {
     const st = out as DeskState
-    return { ...st, plans: st.plans?.map((p, i) => (i ? p : { ...p, research: null, research_status: s === 'asking' ? 'running' : 'failed', research_error: s === 'asking' ? null : 'Claude never answered. The run may have stopped, or never started.' })) }
+    return { ...st, plans: st.plans?.map((p, i) => (i ? p : { ...p, research: null, research_status: s === 'asking' ? 'running' : 'failed', research_until: s === 'asking' ? new Date(Date.now() + 15 * 60_000).toISOString() : null, research_error: s === 'asking' ? null : 'Claude never answered. The run may have stopped, or never started.' })) }
   }
   return out
 }
