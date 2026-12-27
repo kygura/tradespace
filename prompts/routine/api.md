@@ -11,7 +11,7 @@ Unknown fields are refused. No body takes a confidence, probability or size.
 ## Ack and verdicts: `POST /api/v1/signals/ack`
 
 ```json
-{"ids":["<id>"],"verdicts":{"<id>":{"verdict":"take","side":"long","kill":2900,"target":3200,"reason":"<one line: the cause and why>","consensus":{"side":"short","evidence":"<one line: funding, L/S, OI build, narrative>"},"against_consensus":true,"crowd":{"stance":"against","why":"<one line>"},"timeframe":"4h"}}}
+{"ids":["<id>"],"verdicts":{"<id>":{"verdict":"take","side":"long","kill":"<price>","target":"<price past it>","reason":"<one line: the cause and why>","consensus":{"side":"short","evidence":"<one line: funding, L/S, OI build, narrative>"},"against_consensus":true,"crowd":{"stance":"against","why":"<one line>"},"timeframe":"4h"}}}
 ```
 
 - `verdict`: take, watch, pass. `side`: long, short; on a pass, the side the signal set up.
@@ -33,7 +33,7 @@ Answers:
 ## Thesis: `POST /api/v1/thesis/asset/<COIN>/revise`
 
 ```json
-{"stance":"long","summary":"<the whole view after this revision>","reason":"<what changed since rev N and why>","addClaims":[{"kind":"invalidation","text":"ETH holds under 2000 for 4h","check":{"kind":"price_held","asset":"ETH","op":"<","level":2000,"window_h":4}}],"retireClaimIds":["<live id>"],"evidence":[{"claimRef":null,"polarity":"confirms","source":{"url":"https://...","title":"...","ts":"<ISO time of the source>"},"note":"<one line>"}]}
+{"stance":"long","summary":"<the whole view after this revision>","reason":"<what changed since rev N and why>","addClaims":[{"kind":"invalidation","text":"ETH holds under <price> for 4h","check":{"kind":"price_held","asset":"ETH","op":"<","level":"<price>","window_h":4}}],"retireClaimIds":["<live id>"],"evidence":[{"claimRef":null,"polarity":"confirms","source":{"url":"https://...","title":"...","ts":"<ISO time of the source>"},"note":"<one line>"}]}
 ```
 
 - Read first: `thesis.status`, the head `summary` and `stance`, each live claim's `id`, `check`, `status` and `lastValue`, and the evidence already cited. Research only what changed since the head's `at`.
@@ -61,13 +61,13 @@ HTF covers 1d and 4h: the week's bias, key levels, what flips it. LTF covers 1h 
 
 - The whole document, not a diff, at most 8000 characters, both sides. Sections: `## Bias`, `## Levels`, `## Plan` (long and short, each with zone, trigger, stop and target, or why there is none), `## Flips it`.
 - `## Levels` is required and must be a table with at least one level, or the write is refused. Name coins as columns (`| Level | BTC | ETH | What happens |`) or in a `coin` column, one row per level. A range like `88,000-89,000` is a zone.
-- One bias line per coin you trade: `BTC: BIAS short below 92,000` (long, short or flat). A line with no coin applies to every coin without its own.
+- One bias line per coin you trade: `BTC: BIAS short below <price>` (long, short or flat). A line with no coin applies to every coin without its own.
 - Code reads both: entries must sit at one of these levels or a real 4h or daily swing, a chase only goes with the coin's BIAS, and the desk wakes when price nears a level.
 - HTF: read the newest Glassnode report first, from `sources` or the newest file in `glassnode-reports/` (the Glassnode watch writes both, the first through `PUT /api/v1/frames/glassnode`; you only read). Put its 1d and 4h levels in the table with source and week in the last cell, and use only numbers it holds. If it is stale (data over 8 days old) or a teaser, say so in the Bias and weigh it less than price.
 
 ## Goals: `POST /api/v1/goals/<goalId>/revise`
 
-`{"reason":"<one line>","ops":[{"op":"review","node":"<id>","note":"<one line>"}]}`: a `review` on every due node, plus `update_node` or `add_node` only where data changed the picture (a level that moved, a dead proposal, a new long or short the thesis implies).
+`{"reason":"<one line>","ops":[{"op":"review","node":"<id>","note":"<one line>"}]}`: a `review` on every due node, plus `update_node` or `add_node` only where data changed the picture (what the thesis rests on, a step done or dead). Words only: an order or a price check is refused. A trade is a setup in the inbox (`setups.md`).
 
 ## Guard review: `POST /api/v1/guard/upkeep/<id>`
 

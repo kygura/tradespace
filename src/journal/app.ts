@@ -98,8 +98,6 @@ import { getMacro, type MacroGate } from "../macro.ts";
 import { goalErrorResponse, goalService } from "../goals/service.ts";
 import { DECOMPOSE_PROMPT, MAX_TEXT as GOAL_MAX_TEXT, goalChat } from "../goals/chat.ts";
 import { goalsPass, passLine } from "../goals/recheck.ts";
-import { seedGoals } from "../goals/seed.ts";
-import { applyPlanUpdates } from "../goals/updates.ts";
 import { liveHolder } from "../server/lease.ts";
 import { appPassword } from "../app-password.ts";
 import { providerKeys, type ProviderKeysDeps } from "../providers/keys.ts";
@@ -1313,7 +1311,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         throw e;
       }
     }
-    // Calendar view: one branch (a saved one or a 2025 backtest one) replayed January 2025 to December 2026
+    // Calendar view: one branch (a saved one or a 2025 backtest one) replayed January 2025 to today
     // (src/branches/calendar.ts). GET lists the branches it can show; POST { id } runs one. Nothing is saved.
     if (path === "/api/branches/calendar") {
       const saved = async (): Promise<CalendarSource[]> =>
@@ -1327,9 +1325,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
       const src = (await all()).find((x) => x.id === b?.id);
       if (!src) return bad("No such branch", 404);
-      const config = windowConfig(src.config);
-      if (Date.parse(config.startDate) > Date.now()) return bad(`This branch starts ${config.startDate}, after today`, 422);
       const now = Date.now();
+      const config = windowConfig(src.config, now);
+      if (Date.parse(config.startDate) > now) return bad(`This branch starts ${config.startDate}, after today`, 422);
       const { candles, notes } = await candleLoader()(config, now);
       try {
         return json(calendarPayload(src, config, runBranch(config, candles, now), notes, now));
@@ -1625,11 +1623,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return goalChat(id, text, { goals, call, model: researchModel(env), now: goalsNow, gate: liveGate });
       };
       try {
-        if (!gid && method === "GET") {
-          await seedGoals(journal.kv, goalsNow).catch((e: unknown) => console.warn(`goals seed: ${e instanceof Error ? e.message : e}`));
-          await applyPlanUpdates(journal.kv, goalsNow).catch((e: unknown) => console.warn(`goal updates: ${e instanceof Error ? e.message : e}`));
-          return json({ goals: await goals.list(), chat: await aiOn() });
-        }
+        if (!gid && method === "GET") return json({ goals: await goals.list(), chat: await aiOn() });
         if (!gid && method === "POST") {
           const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
           const goal = await goals.create(b, "operator");
@@ -1837,8 +1831,6 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const now = g.now ?? Date.now();
     const gateRead = await recordGate({ kv: journal.kv, env, force, fetch: g.fetch, now, gate: g.gate }).catch((e: unknown) => ({ status: "failed" as const, reason: e instanceof Error ? e.message : String(e) }));
     const gate = g.gate ?? (await getMacro(g.fetch ?? fetch, new Date(now)).then((m) => m.gate as MacroGate, () => null));
-    await seedGoals(journal.kv, () => now).catch(() => false);
-    await applyPlanUpdates(journal.kv, () => now).catch(() => []);
     const pass = await goalsPass({ kv: journal.kv, now, sources: { gate }, reviews: true });
     console.log(`goals: gate ${gateRead.status}${"reason" in gateRead ? ` (${gateRead.reason})` : ""}; ${passLine(pass)}`);
     return json({ gate: gateRead, goals: pass });

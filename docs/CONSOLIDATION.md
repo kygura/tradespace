@@ -155,7 +155,7 @@ frozen** 20, **drop** 18, plus 3 tradespace-only rows listed for completeness. (
 
 ### Tradespace-only capabilities (not to be traded away in the move)
 
-Watch zones, lines and the a/b/c sweep machine (`src/watch/sweep.ts`, `radar/zones.json`); event narratives with
+Watch zones and the a/b/c sweep machine (`src/watch/sweep.ts`, `src/watch/zones.ts`); event narratives with
 odds and crowding (`narratives/`, `src/watch/narratives.ts`); account profiles and plan (`radar/profiles.json`,
 `docs/account-plan.md`); calm-desk cooldowns and the pre-trade gate (`src/journal/cooldown.ts`, `engine.ts`); plan
 research, desk note and weekly review (`src/research/`); journal editor with style lint (`src/core/editor.ts`); agent

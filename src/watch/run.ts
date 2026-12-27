@@ -10,7 +10,7 @@ import { defaultConfig, type RadarConfig } from "./config.ts";
 import { narrativeCandidates, tagEvent, type Narrative } from "./narratives.ts";
 import { pricedInLookup } from "./priced-in.ts";
 import { fundingLean, ratioZ } from "./units.ts";
-import type { CoinRaw, CoinSnapshot, MeasuredLiq, RadarEvent, WatchState, ZonesFile } from "./types.ts";
+import type { CoinRaw, CoinSnapshot, Line, MeasuredLiq, RadarEvent, WatchState, Zone } from "./types.ts";
 
 export type Tick = { generatedAt: string; coins: Record<string, CoinSnapshot>; events: RadarEvent[]; state: WatchState };
 
@@ -26,6 +26,8 @@ export type TickOptions = {
   factors?: Record<string, string | null>;
   /** Coins whose bar z is read by US session (assets.ts sessionCoins: the equities); none when absent. */
   session?: string[];
+  /** The price lines that stand now (src/watch/lines.ts). */
+  lines?: Line[];
   /** The event calendar: expiries and unlocks on it feed the trapped-side map (src/watch/forced.ts). */
   events?: CalEvent[];
   /** The measured liquidation maps the stops loop last published in this process (src/stops/loop.ts), one per coin.
@@ -36,7 +38,7 @@ export type TickOptions = {
 /** The accounts ratio the watch reads and its venue: the one it picked, Binance's on older raws. */
 const accountsOf = (ls: CoinRaw["longShort"]) => ({ ratio: ls.accounts ?? ls.binanceAccounts, venue: ls.accounts != null ? (ls.accountsVenue ?? "binance") : "binance" });
 
-export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number, opts: TickOptions = {}): Tick {
+export function tick(raws: CoinRaw[], zones: Zone[], prev: WatchState, now: number, opts: TickOptions = {}): Tick {
   const cfg = opts.config ?? defaultConfig();
   const cooldown = opts.cooldown ?? null;
   const narratives = opts.narratives ?? [];
@@ -58,10 +60,10 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
     const seen = state.accounts1h?.[raw.coin];
     const past = seen && seen.venue === venue ? seen.points : [];
     if (ratio != null) (state.accounts1h ??= {})[raw.coin] = { venue, points: pushHourly(past, now, ratio) };
-    const measured = measure(raw, ring, zones.zones, now, marketOf(raw.coin), session.has(raw.coin));
+    const measured = measure(raw, ring, zones, now, marketOf(raw.coin), session.has(raw.coin));
     const base = { ...measured, longShortZ: ratioZ(ratio, past), clusters: pickClusters(measured.clusters.estimated, opts.measuredLiq?.find((m) => m.coin === raw.coin), measured.mark, now, cfg.forced) };
     const done: Record<string, Array<"a" | "b" | "c" | "abc">> = {};
-    const sweeps = zones.zones
+    const sweeps = zones
       .filter((z) => z.coin === raw.coin)
       .map((z) => {
         const key = `${raw.coin}|${z.id}`;
@@ -77,12 +79,12 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
     coins[raw.coin] = snap;
     cands.push(
       ...coinCandidates(snap, done, state, cfg.triggers),
-      ...lineCandidates(zones.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)),
+      ...lineCandidates(opts.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)),
       ...rangeBreakCandidates(raw.coin, raw.bars1h, now),
       ...narrativeCandidates(snap, narratives, now, cfg.narratives),
     );
   }
-  // A zone removed from the file takes its machine with it.
+  // A zone whose setup is over takes its machine with it.
   for (const k of Object.keys(state.sweeps)) if (!liveZones.has(k) && raws.some((r) => k.startsWith(`${r.coin}|`))) delete state.sweeps[k];
   const priced = pricedInLookup(raws, state.hlOi, state.hlOi1h, now);
   const events = applyCooldown(dedupe(cands, state, now, cfg.triggers).map((e) => tagEvent(e, narratives, priced)), cooldown, now);

@@ -86,7 +86,7 @@ describe("watch replay", () => {
   const factors = { BTC: null, ALT: "BTC" };
 
   test("parity: the replay's tick at T gives exactly the events the live tick gives on the same bars", () => {
-    const live = tick(series.map((s) => liveRaw(s, T)), { zones: [], lines: [] }, emptyWatchState(), T, { config: cfg, factors });
+    const live = tick(series.map((s) => liveRaw(s, T)), [], emptyWatchState(), T, { config: cfg, factors });
     // The fixture must fire something real (a 6% own-move bar and a 175% APR funding), or parity would be vacuous.
     const kinds = live.events.map((e) => `${e.coin}:${e.kind}:${e.severity}`);
     expect(kinds).toContain("ALT:move_2sigma:high");
@@ -98,7 +98,7 @@ describe("watch replay", () => {
     expect(run.events.map(({ at: _a, mark: _m, ...e }) => e)).toEqual(live.events);
     // The same with ALT read by US session (as an equity is): the replay hands the tick the same session list.
     const opts = { config: cfg, factors, session: ["ALT"] };
-    const liveS = tick(series.map((s) => liveRaw(s, T)), { zones: [], lines: [] }, emptyWatchState(), T, opts);
+    const liveS = tick(series.map((s) => liveRaw(s, T)), [], emptyWatchState(), T, opts);
     expect(liveS.coins.ALT!.gapPct).toBeDefined();
     expect(replayWatch(series, { ...opts, from: T - 30 * M, to: T }).events.map(({ at: _a, mark: _m, ...e }) => e)).toEqual(liveS.events);
   });

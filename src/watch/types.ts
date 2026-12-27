@@ -11,9 +11,7 @@ import type { SpotPerpFlow, SpotPerpRaw } from "./spot-perp.ts";
 export type Side = "long" | "short";
 export type Severity = "low" | "medium" | "high";
 
-/** A range zone or liquidation pocket to watch, written by the interpretation layer (radar/zones.json on the zones
- * branch). `side` is the trade the zone sets up after a sweep: a long pocket below price (longs' liquidations) sets up
- * a long once flushed, a short pocket above sets up a short once squeezed. */
+/** Where a live setup waits (src/watch/zones.ts): the span of its entries. `side` is the setup's side. */
 export type Zone = {
   id: string;
   coin: string;
@@ -21,19 +19,14 @@ export type Zone = {
   lo: number;
   hi: number;
   side: Side;
-  /** The ready order the interpretation layer attached, passed through untouched. */
-  order?: { entry: number; stop: number; target: number; size?: number; riskUsd?: number };
-  sweepOdds?: string;
-  overshoot?: string;
-  note?: string;
-  /** ISO time after which the zone no longer stands. Without it, ZONE_MAX_AGE_MS from the file's updatedAt. */
+  /** The setup's chart, when its levels were set and when it ends. */
+  timeframe?: string | null;
+  setAt?: string;
   validUntil?: string;
 };
 
-/** A line whose close beyond it matters (range invalidation, a bull or bear marker). */
-export type Line = { id: string; coin: string; label: string; px: number; when: "close_above" | "close_below"; tf: "1h" | "4h" | "1d"; validUntil?: string };
-
-export type ZonesFile = { updatedAt?: string; zones: Zone[]; lines?: Line[] };
+/** A price line he drew (src/watch/lines.ts): a closed bar beyond it alerts. */
+export type Line = { id: string; coin: string; label: string; px: number; when: "close_above" | "close_below"; tf: "1h" | "4h" | "1d"; setAt: string; validUntil: string };
 
 /** Everything one tick fetched for a coin. Nulls are venues that did not answer. */
 export type CoinRaw = {
@@ -91,7 +84,7 @@ export type MeasuredLiq = ClusterSet & {
   trackedUsd: number;
 };
 
-export type ZoneRead = { id: string; label: string; side: Side; lo: number; hi: number; /** % from mark to the nearest edge, 0 inside. */ distPct: number; inside: boolean; order?: Zone["order"]; sweepOdds?: string; overshoot?: string };
+export type ZoneRead = { id: string; label: string; side: Side; lo: number; hi: number; /** % from mark to the nearest edge, 0 inside. */ distPct: number; inside: boolean } & Pick<Zone, "timeframe" | "setAt" | "validUntil">;
 
 export type SweepFlags = {
   zoneId: string;

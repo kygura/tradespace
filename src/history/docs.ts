@@ -46,6 +46,7 @@ export const DOC_KEYS: ReadonlyArray<{ key: string; kind: DocKind }> = [
   { key: "engine:log", kind: "versioned" },
   { key: "engine:resting", kind: "versioned" },
   { key: "propr:proposals", kind: "versioned" },
+  { key: "watch:lines", kind: "versioned" }, // LINES_KEY (src/watch/lines.ts)
   { key: "desk:inbox:state", kind: "plain" },
   { key: "desk:roster", kind: "plain" },
   { key: "guard:upkeep", kind: "plain" },

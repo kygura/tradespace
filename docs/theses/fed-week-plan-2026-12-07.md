@@ -1,4 +1,4 @@
-# Fed week plan: pass the evals, blow nothing (7 Dec 2026)
+# RETIRED 9 Dec 2026: Fed week plan: pass the evals, blow nothing (7 Dec 2026)
 
 Status: **RETIRED 9 Dec 11:30 UTC: every ticket below is off.** BTC rungs: superseded (8 Dec setup B, then 9 Dec
 setup C in the setups inbox). S&P fade 1.12R and breakdown 0.88R to TP1 after fees, ETH 1.95R, Nasdaq

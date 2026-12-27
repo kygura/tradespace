@@ -3,8 +3,8 @@
 //     (the thesis ledger's kinds, evaluated by src/thesis/checks.ts);
 //   - the daily goals job (GET /api/cron/goals, vercel.json "schedules"): every gate check against the macro gate
 //     (src/macro.ts), then the review queue.
-// A check that goes from true to false or back queues one `goal_check` desk event per goal (high when it is on a trade
-// proposal: its trigger went live or died). Nodes whose review cycle came round queue one low `goal_review` event per
+// A check that goes from true to false or back queues one `goal_check` desk event per goal. A goal that still
+// holds an order or a price check from before 27 Dec 2026 has it retired first (src/goals/retire.ts). Nodes whose review cycle came round queue one low `goal_review` event per
 // goal and day; the radar routine reviews them (prompts/routine.md) and stamps them with a `review` op. The desk queue
 // (src/watch/queue.ts) is the one channel to the owner: these ride the same wake as every other desk event.
 import type { Kv } from "../journal/store.ts";
@@ -12,6 +12,7 @@ import type { MacroGate } from "../macro.ts";
 import { cmp, evaluateCheck, type Tape } from "../thesis/checks.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import type { CheckState, GoalCheck, GoalDoc, GoalNode, NodeCheck } from "./contract.ts";
+import { retireOrders } from "./retire.ts";
 import { dueNodes } from "./service.ts";
 import { GoalStore, NO_CHANGE } from "./store.ts";
 import { thesisCheckText } from "./text.ts";
@@ -96,10 +97,12 @@ export async function goalsPass(o: { kv: Kv; now: number; sources: Sources; revi
       let goal: GoalDoc["goal"] | null = null;
       const wrote = await store.mutate(row.id, (doc) => {
         if (!doc) return NO_CHANGE;
-        const r = recheckDoc(doc, o.sources, o.now);
+        const retired = retireOrders(doc, at);
+        const r = recheckDoc(retired ?? doc, o.sources, o.now);
         flips = r.flips;
         goal = doc.goal;
-        return r.doc ? { doc: r.doc, value: true } : NO_CHANGE;
+        const next = r.doc ?? retired;
+        return next ? { doc: next, value: true } : NO_CHANGE;
       });
       if (wrote !== NO_CHANGE) res.written++;
       if (flips.length && goal) {
@@ -111,8 +114,8 @@ export async function goalsPass(o: { kv: Kv; now: number; sources: Sources; revi
             deskItem({
               id: `goal-${row.id}-${at.slice(0, 13)}-${key}`.slice(0, 200),
               kind: "goal_check",
-              severity: flips.some((f) => f.node.kind === "proposal") ? "high" : "medium",
-              coin: flips.find((f) => f.node.proposal)?.node.proposal?.asset ?? "",
+              severity: "medium",
+              coin: "",
               at,
               text: flipText(goal, flips),
               detail: { goalId: row.id, flips: flips.map((f) => ({ node: f.node.id, kind: f.node.kind, title: f.node.title, check: f.check.id, text: f.check.text, from: f.from, to: f.to, value: f.check.value, source: f.check.source })) },

@@ -1,6 +1,6 @@
-// Calendar view of a branch: one branch replayed over a fixed window (January 2025 to December 2026) so its days and
+// Calendar view of a branch: one branch replayed from January 2025 to today so its days and
 // months can be laid out as a calendar. The branch's own config is kept; only its dates move: the start is clamped into
-// the window (moves dated before it fold into the starting holdings), the end becomes the window's end, and the rolling
+// the window (moves dated before it fold into the starting holdings), the end becomes today, and the rolling
 // windows and the projection are left out because the calendar shows neither. Pure: no I/O.
 import calendar from "../../backtest/2025-short-long/branch-calendar.json" with { type: "json" };
 import capFixed from "../../backtest/2025-short-long/branch-cap-fixed.json" with { type: "json" };
@@ -10,7 +10,8 @@ import { parseBranchConfig, type BranchConfig } from "./config.ts";
 import type { SimResult } from "./sim.ts";
 
 export const CALENDAR_FROM = "2025-01-01";
-export const CALENDAR_TO = "2026-12-31";
+/** The window ends on the day it is read. */
+export const calendarTo = (now: number) => new Date(now).toISOString().slice(0, 10);
 
 /** The branches the 2025 flip backtest wrote (backtest/2025-short-long, PR 66). The first is the headline run. */
 const BACKTEST: { key: string; name: string; raw: unknown }[] = [
@@ -34,7 +35,7 @@ const day = (s: string) => s.slice(0, 10);
 
 /** The branch's config moved onto the window. A start before the window opens on the window's first day, holding what
  * the branch held by then (the last move dated before it); a start inside the window stays. */
-export function windowConfig(c: BranchConfig, from = CALENDAR_FROM, to = CALENDAR_TO): BranchConfig {
+export function windowConfig(c: BranchConfig, now: number, from = CALENDAR_FROM, to = calendarTo(now)): BranchConfig {
   const start = day(c.startDate) < from ? from : day(c.startDate);
   const steps = [...(c.schedule ?? [])].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   // A move whose fill window ends before the start has already happened: its holdings are the starting ones.
@@ -56,7 +57,7 @@ export function calendarPayload(src: CalendarSource, config: BranchConfig, resul
     name: src.name,
     source: src.source,
     from: CALENDAR_FROM,
-    to: CALENDAR_TO,
+    to: config.endDate ?? calendarTo(now),
     computed_at: new Date(now).toISOString(),
     config,
     equity: result.equity,

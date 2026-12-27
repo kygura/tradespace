@@ -254,16 +254,16 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   return out;
 }
 
-/** Closed bars of `tf` from 1h bars (or the 15m ones for 1h), for the line checks. */
+/** Bar lengths the lines are checked on. */
 const TF_MS = { "1h": H, "4h": 4 * H, "1d": 24 * H } as const;
 
-/** A line fires once per closed bar of its timeframe that closes beyond it. */
+/** A line fires once per bar of its timeframe that closes beyond it, from the first one to close after it was set. */
 export function lineCandidates(lines: Line[], coin: string, closed: Record<Line["tf"], Bar | null>): Candidate[] {
   return lines
     .filter((l) => l.coin === coin)
     .flatMap((l) => {
       const b = closed[l.tf];
-      if (!b) return [];
+      if (!b || b.t + TF_MS[l.tf] <= Date.parse(l.setAt)) return [];
       const hit = l.when === "close_above" ? b.c > l.px : b.c < l.px;
       return hit ? [{ key: `${coin}|line_close|${l.id}|${b.t}`, coin, kind: "line_close" as const, severity: "high" as const, text: `${coin} ${l.tf} closed ${fmt(b.c)}, ${l.when === "close_above" ? "above" : "below"} ${l.label} (${fmt(l.px)})`, facts: { line: l, bar: b } }] : [];
     });
@@ -299,20 +299,6 @@ export function rangeBreakCandidates(coin: string, bars1h: Bar[], now: number, f
   }];
 }
 
-/** The last bar of each timeframe that closed within the last `fresh` ms (so a line fires near its close, not later). */
-export function lastClosed(bars1h: Bar[], now: number, fresh = 30 * M): Record<Line["tf"], Bar | null> {
-  const out = { "1h": null, "4h": null, "1d": null } as Record<Line["tf"], Bar | null>;
-  for (const tf of ["1h", "4h", "1d"] as const) {
-    const span = TF_MS[tf];
-    const end = Math.floor(now / span) * span;
-    if (now - end > fresh) continue;
-    const parts = bars1h.filter((b) => b.t >= end - span && b.t < end);
-    if (parts.length < span / H) continue;
-    out[tf] = { t: end - span, o: parts[0]!.o, h: Math.max(...parts.map((b) => b.h)), l: Math.min(...parts.map((b) => b.l)), c: parts.at(-1)!.c, v: parts.reduce((a, b) => a + b.v, 0) };
-  }
-  return out;
-}
-
 /** Drop candidates inside their cooldown, stamp the rest, record them in state. Highest severity first, then furthest
  * past its cut. */
 export function dedupe(cands: Candidate[], state: WatchState, now: number, cfg: Triggers = DEFAULT_TRIGGERS): RadarEvent[] {
@@ -327,4 +313,18 @@ export function dedupe(cands: Candidate[], state: WatchState, now: number, cfg: 
   // Keys older than two days can go; nothing cools down for longer.
   for (const [k, t] of Object.entries(state.fired)) if (now - t > 48 * H) delete state.fired[k];
   return out.sort((a, b) => RANK[a.severity] - RANK[b.severity] || (b.pastCut ?? 0) - (a.pastCut ?? 0));
+}
+
+/** The last bar of each timeframe that closed within the last `fresh` ms (so a line fires near its close, not later). */
+export function lastClosed(bars1h: Bar[], now: number, fresh = 30 * M): Record<Line["tf"], Bar | null> {
+  const out = { "1h": null, "4h": null, "1d": null } as Record<Line["tf"], Bar | null>;
+  for (const tf of ["1h", "4h", "1d"] as const) {
+    const span = TF_MS[tf];
+    const end = Math.floor(now / span) * span;
+    if (now - end > fresh) continue;
+    const parts = bars1h.filter((b) => b.t >= end - span && b.t < end);
+    if (parts.length < span / H) continue;
+    out[tf] = { t: end - span, o: parts[0]!.o, h: Math.max(...parts.map((b) => b.h)), l: Math.min(...parts.map((b) => b.l)), c: parts.at(-1)!.c, v: parts.reduce((a, b) => a + b.v, 0) };
+  }
+  return out;
 }

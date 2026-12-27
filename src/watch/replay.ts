@@ -6,8 +6,8 @@
 // fetching is replay-cli.ts.
 //
 // What it cannot replay: anything reading OI (oi_drop, crowded_asymmetry: HL has no OI history), CEX funding
-// (funding_spread), liquidations (liq_burst) and the zone-bound kinds (edge, sweeps, line_close: zones.json is the
-// owner's current view, not history). Move, funding_extreme and level_sweep events are all that fire, and the report
+// (funding_spread), liquidations (liq_burst) and the zone-bound kinds (edge, sweeps: a zone is a setup live
+// today, not history). Move, funding_extreme and level_sweep events are all that fire, and the report
 // says so rather than showing a zero.
 import { clusterStats, dayBucket, type ClusterStats } from "../stats.ts";
 import type { Bar } from "../types.ts";
@@ -27,7 +27,8 @@ export const HORIZONS_H = [4, 24, 72] as const;
 export const NOT_REPLAYED: Array<{ kinds: string; why: string }> = [
   { kinds: "oi_drop, crowded_asymmetry", why: "HL has no OI history" },
   { kinds: "funding_spread, liq_burst", why: "need CEX funding and OKX liquidations, which have no history here" },
-  { kinds: "edge, sweep_a/b/c/abc, line_close", why: "zones and lines in radar/zones.json are today's view, not history" },
+  { kinds: "edge, sweep_a/b/c/abc", why: "zones are the setups live in the inbox today, not history" },
+  { kinds: "line_close", why: "the lines standing today are not history" },
   { kinds: "narrative_crowded", why: "needs narratives, long/short and funding agreement as of then" },
 ];
 
@@ -104,7 +105,7 @@ export function replayWatch(series: CoinSeries[], opts: ReplayOptions): ReplayRu
   const events: ReplayEvent[] = [];
   for (const now of times) {
     const raws = series.flatMap((s) => rawAt(s, now) ?? []);
-    const t = tick(raws, { zones: [], lines: [] }, state, now, { config: cfg, ...(opts.factors ? { factors: opts.factors } : {}), ...(opts.session ? { session: opts.session } : {}) });
+    const t = tick(raws, [], state, now, { config: cfg, ...(opts.factors ? { factors: opts.factors } : {}), ...(opts.session ? { session: opts.session } : {}) });
     state = t.state;
     for (const e of t.events) events.push({ ...e, at: now, mark: t.coins[e.coin]!.mark });
   }

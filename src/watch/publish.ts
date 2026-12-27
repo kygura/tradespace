@@ -4,7 +4,7 @@
 //                  Written only when a signal fires; a quiet tick writes nothing.
 //   narratives/<slug>.json   open and resolved narratives (src/watch/narratives.ts), written by research and the
 //                  routine, read every tick.
-//   radar/zones.json, radar/config.json, radar/desk-accounts.json, radar/assets.json   the settings, edited by commit (by Claude or by hand)
+//   radar/config.json, radar/desk-accounts.json, radar/assets.json   the settings, edited by commit (by Claude or by hand)
 //                  and read every tick; a bad or missing file keeps the last good one.
 //
 // Both on the default branch. No other branch, no database.
@@ -17,7 +17,7 @@
 // the code. Writes (signal files) always need the token.
 import type { Fetch } from "../http.ts";
 import { formatTimeframe, tfEnv } from "../timeframe.ts";
-import type { Line, RadarEvent, WatchState, Zone, ZonesFile } from "./types.ts";
+import type { RadarEvent, WatchState } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -165,50 +165,6 @@ export async function writeSignal(cfg: GhConfig, path: string, content: string, 
   if (r.status === 201 || r.status === 200) return "written";
   if (r.status === 422) return "exists";
   throw new Error(`github ${r.status} writing ${path}`);
-}
-
-const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
-const str = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 120;
-
-/** Parse radar/zones.json. Drops any zone or line that does not hold together and says why; throws only on non-JSON. */
-export function parseZones(text: string): { file: ZonesFile; dropped: string[] } {
-  const raw = JSON.parse(text) as { updatedAt?: unknown; zones?: unknown; lines?: unknown };
-  const dropped: string[] = [];
-  const zones: Zone[] = [];
-  for (const z of Array.isArray(raw.zones) ? (raw.zones as Array<Record<string, any>>) : []) {
-    const ok = str(z?.id) && str(z.coin) && str(z.label) && num(z.lo) && num(z.hi) && z.lo <= z.hi && (z.side === "long" || z.side === "short");
-    if (!ok) {
-      dropped.push(`zone ${String(z?.id)}`);
-      continue;
-    }
-    const o = z.order;
-    const order = o && num(o.entry) && num(o.stop) && num(o.target) ? { entry: o.entry, stop: o.stop, target: o.target, ...(num(o.size) ? { size: o.size } : {}), ...(num(o.riskUsd) ? { riskUsd: o.riskUsd } : {}) } : undefined;
-    zones.push({ id: z.id, coin: z.coin, label: z.label, lo: z.lo, hi: z.hi, side: z.side, ...(order ? { order } : {}), ...(str(z.sweepOdds) ? { sweepOdds: z.sweepOdds } : {}), ...(str(z.overshoot) ? { overshoot: z.overshoot } : {}), ...(typeof z.note === "string" ? { note: z.note.slice(0, 300) } : {}), ...(str(z.validUntil) ? { validUntil: z.validUntil } : {}) });
-  }
-  const lines: Line[] = [];
-  for (const l of Array.isArray(raw.lines) ? (raw.lines as Array<Record<string, any>>) : []) {
-    const ok = str(l?.id) && str(l.coin) && str(l.label) && num(l.px) && (l.when === "close_above" || l.when === "close_below") && ["1h", "4h", "1d"].includes(l.tf);
-    if (!ok) {
-      dropped.push(`line ${String(l?.id)}`);
-      continue;
-    }
-    lines.push({ id: l.id, coin: l.coin, label: l.label, px: l.px, when: l.when, tf: l.tf, ...(str(l.validUntil) ? { validUntil: l.validUntil } : {}) });
-  }
-  return { file: { updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined, zones, lines }, dropped };
-}
-
-/** How long a zone or line stands after the file's updatedAt when it names no end of its own. */
-export const ZONE_MAX_AGE_MS = 7 * 24 * 3_600_000;
-
-/** The zones and lines that still stand at `now`: a drawn level is a view of one market on one day, so it lapses at its
- * `validUntil`, or a week after the file was written. One with neither date does not stand. Pure. */
-export function liveZones(file: ZonesFile, now: number): ZonesFile {
-  const written = Date.parse(file.updatedAt ?? "");
-  const live = (x: { validUntil?: string }) => {
-    const until = x.validUntil ? Date.parse(x.validUntil) : written + ZONE_MAX_AGE_MS;
-    return Number.isFinite(until) && now < until;
-  };
-  return { ...file, zones: file.zones.filter(live), lines: (file.lines ?? []).filter(live) };
 }
 
 export const EVENTS_KEEP_MS = 7 * 24 * 3_600_000;

@@ -28,6 +28,20 @@ describe("the routine's prompt", () => {
     for (const t of [main, ...refs.map(read)]) for (const [f] of t.matchAll(/(?:prompts|docs)\/[\w/-]+\.md/g)) expect([f, existsSync(new URL(f, root))]).toEqual([f, true]);
   });
 
+  test("levels come from the app's dated records, never from a file in docs/", () => {
+    const levels = main.slice(main.indexOf("## Levels"), main.indexOf("## Check"));
+    for (const w of ["no order or level is typed in anywhere", "not a goal", "No setup stands.", "unknown, not none", "the run ends flat"]) expect(levels).toContain(w);
+    for (const w of ["GET /api/v1/inbox", "GET /api/public/accounts", "GET /api/v1/frames"]) expect(main).toContain(w);
+    for (const t of [main, read("prompts/brief.md"), ...refs.map(read)]) for (const w of ["docs/history", "docs/theses", "zones.json", "goal `proposal`"]) expect(t).not.toContain(w);
+  });
+
+  test("the account plan holds no price level", () => {
+    const plan = read("docs/account-plan.md");
+    // 53.3K, 61.7-66K, 62,800: a decimal K, a K range, or a five-digit price with no dollar sign (account sizes are 100K, balances $).
+    expect(plan.match(/\b\d+\.\d+K\b|\b\d+(\.\d+)?-\d+(\.\d+)?K\b|(?<![$\d,])\b\d{2,3},\d{3}\b/g)).toBeNull();
+    expect(plan).not.toMatch(/\b(stop|daily close|entry|target) (near |over |under |at )?\d/i);
+  });
+
   test("covers every desk event the queue can carry", () => {
     const events = file("events");
     expect(DESK_KINDS.filter((k) => !events.includes(`\`${k}\``) && !events.includes(`## ${k}`))).toEqual([]);
@@ -48,7 +62,7 @@ describe("the routine's prompt", () => {
   });
 
   test("its example bodies pass the server's own schemas", () => {
-    const filled = (x: unknown) => JSON.parse(JSON.stringify(x).replaceAll(/<(live )?id>/g, "id1").replaceAll("<one line>", "one line of why").replaceAll("<ISO time of the source>", "2026-12-01T00:00:00Z")) as unknown;
+    const filled = (x: unknown) => JSON.parse(JSON.stringify(x).replaceAll('"<price>"', "1234").replaceAll('"<price past it>"', "1300").replaceAll(/<(live )?id>/g, "id1").replaceAll("<one line>", "one line of why").replaceAll("<ISO time of the source>", "2026-12-01T00:00:00Z")) as unknown;
     // "<id>" and "<one line>" stand for the routine's own text: an id's characters, a why of 10 or more.
     expect(parseAck(filled(example(file("api"), "## Ack and verdicts")) as Record<string, unknown>).ids).toEqual(["id1"]);
     expect(parseRevisionInput(filled(example(file("api"), "## Thesis")), "agent").addClaims[0]!.kind).toBe("invalidation");

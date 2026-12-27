@@ -19,14 +19,16 @@ import { defaultConfig, parseConfig, triggeredTtlMin, type Profiles, type RadarC
 import { profilesFromFile, readRoster } from "../desk/roster.ts";
 import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type AssetsFile } from "./assets.ts";
 import { parseNarrative, type Narrative } from "./narratives.ts";
-import { ghConfig, ghReadConfig, listDir, liveZones, PUBLIC_READ_CACHE_DEFAULT_MIN, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
+import { ghConfig, ghReadConfig, listDir, PUBLIC_READ_CACHE_DEFAULT_MIN, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
 import { tick } from "./run.ts";
+import { setupZones, type ZoneSetup } from "./zones.ts";
+import { lineLive, readLines } from "./lines.ts";
 import { VenueGate } from "./sources.ts";
 import { SpotPerpCache } from "./spot-perp.ts";
 import { EXTRA_VENUES, NotListed } from "../sources/venues.ts";
 import { HlTakerFlow } from "./hlflow.ts";
 import { CEX_FEED_1H_KEY, CEX_FEED_KEY, cexFeedReadOn, cexFeedUrl, fetchFeedUrl, isCexFeed, isCexFeedHourly, mergeFeed, type CexFeed, type CexFeedHourly } from "./cexfeed.ts";
-import { emptyWatchState, type MeasuredLiq, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
+import { emptyWatchState, type Line, type MeasuredLiq, type RadarEvent, type WatchState } from "./types.ts";
 import { atOrAbove, isQuiet, wakeConfig } from "./wake.ts";
 import { loadEvents, type CalEvent } from "../intel/events.ts";
 import { ForcedWriter } from "./forced-store.ts";
@@ -34,6 +36,7 @@ import { forcedBrief } from "./forced.ts";
 import { DEFAULT_WINDOW_WAKE, windowItems } from "./windows.ts";
 import { seedFired, type SignalPayload } from "./queue.ts";
 import { WatchDesk, runThesisPass } from "./desk.ts";
+import { readInboxIfMoved } from "../desk/inbox-store.ts";
 import { timingPass } from "../desk/timing.ts";
 import { tapeFromTick } from "../thesis/checks.ts";
 import { goalsPass, passLine } from "../goals/recheck.ts";
@@ -230,12 +233,13 @@ async function runNovelty(now: number, assets: ReturnType<typeof active>, market
 
 /** What the readers control, from the control branch (or local files without a token). The last good copy stays. */
 const control = {
-  zones: { zones: [], lines: [] } as ZonesFile,
+  setups: [] as ZoneSetup[],
+  lines: [] as Line[],
   config: defaultConfig() as RadarConfig,
   profiles: { accounts: [] } as Profiles,
   assets: { assets: defaultAssets() } as AssetsFile,
   sectors: { sectors: [] } as SectorsFile,
-  notes: { assets: "CORE", zones: "none yet", config: "defaults", profiles: "none yet", narratives: "none yet", sectors: "none yet" } as Record<"assets" | "zones" | "config" | "profiles" | "narratives" | "sectors", string>,
+  notes: { assets: "CORE", zones: "none yet", lines: "none yet", config: "defaults", profiles: "none yet", narratives: "none yet", sectors: "none yet" } as Record<"assets" | "zones" | "lines" | "config" | "profiles" | "narratives" | "sectors", string>,
 };
 const cache: SlowCache = {};
 /** OKX spot and swap 1h candles for the spot-vs-perp flow, one fetch per coin per hour, in memory. */
@@ -255,7 +259,7 @@ if (!feedOn && !dry) log("CEX feed off (RADAR_CEX_FEED not set): Binance and Byb
 /** Settings files read from GitHub at least once in this process. A tokenless read that fails before then falls back to
  * the deployed copy; after it, the last good copy is kept. */
 const readFromGit = new Set<string>();
-async function readControlFile(name: "assets" | "zones" | "config" | "desk-accounts" | "sectors"): Promise<string | null> {
+async function readControlFile(name: "assets" | "config" | "desk-accounts" | "sectors"): Promise<string | null> {
   if (ghRead) {
     try {
       const text = await readFile(ghRead, ghRead.branch, `radar/${name}.json`);
@@ -274,7 +278,7 @@ async function readControlFile(name: "assets" | "zones" | "config" | "desk-accou
 
 async function refreshControl() {
   const where = ghRead ? ghRead.branch : (env.RADAR_CONTROL_DIR ?? "radar");
-  const step = async (file: "assets" | "zones" | "config" | "desk-accounts" | "sectors", apply: (text: string) => string) => {
+  const step = async (file: "assets" | "config" | "desk-accounts" | "sectors", apply: (text: string) => string) => {
     const name = file === "desk-accounts" ? "profiles" : file;
     try {
       const text = await readControlFile(file);
@@ -292,12 +296,6 @@ async function refreshControl() {
       control.assets = file;
       const eq = file.assets.filter((a) => a.class === "equity").length;
       return `${file.assets.length} assets, ${eq} equities (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
-    }),
-    step("zones", (t) => {
-      const { file, dropped: d } = parseZones(t);
-      control.zones = file;
-      const live = liveZones(file, Date.now());
-      return `${live.zones.length} of ${file.zones.length} zones and ${live.lines?.length ?? 0} of ${file.lines?.length ?? 0} lines still stand (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
     }),
     step("config", (t) => {
       const { config, dropped: d } = parseConfig(t);
@@ -424,9 +422,28 @@ async function refreshRegime(now: number, venues: Record<string, string>) {
   venues.regime = regime.note;
 }
 
+/** The live setups, whose entries are the zones this tick measures against, and the price lines he drew. A failed read
+ * keeps the last ones, which still end at their own expiry. */
+async function refreshSetups(now: number) {
+  if (!storeKv) return void (control.notes.zones = control.notes.lines = "none (no desk store)");
+  try {
+    control.setups = (await readInboxIfMoved(storeKv)).items;
+    control.notes.zones = `${setupZones(control.setups, control.assets.assets, now).length} from live setups`;
+  } catch (err) {
+    control.notes.zones = `kept the last setups read (${err instanceof Error ? err.message : err})`;
+  }
+  try {
+    control.lines = await readLines(storeKv, now);
+    control.notes.lines = `${control.lines.length} standing`;
+  } catch (err) {
+    control.notes.lines = `kept the last lines read (${err instanceof Error ? err.message : err})`;
+  }
+}
+
 async function runTick() {
   const now = Date.now();
   await refreshControl();
+  await refreshSetups(now);
   const nvenues: Record<string, string> = {};
   await refreshNarratives(nvenues);
   const assets = active();
@@ -446,7 +463,7 @@ async function runTick() {
       log(`queue not read before the tick: ${err instanceof Error ? err.message : err}`);
     }
   }
-  const t = tick(raws, liveZones(control.zones, now), state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets), events: calendar?.events ?? [], measuredLiq: o.measuredLiq?.() ?? null });
+  const t = tick(raws, setupZones(control.setups, control.assets.assets, now), state, now, { config: control.config, lines: control.lines.filter((l) => lineLive(l, now)), narratives, factors: marketsOf(assets), session: sessionCoins(assets), events: calendar?.events ?? [], measuredLiq: o.measuredLiq?.() ?? null });
   state = t.state;
   const wcfg = wakeConfig(env, control.config.wake);
   // A level sweep that fired gets what it cleared (src/watch/sweep-fuel.ts): the stop and liquidation maps before the bar,

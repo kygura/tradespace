@@ -8,7 +8,7 @@ import { ago, dayText, px, spaced } from '../../lib/num'
 import { prefersReducedMotion } from '../../lib/ease'
 import { GOALS, THESES } from '../../lib/places'
 
-// Goals (src/goals): any goal as a live tree on three horizons, down to trade proposals. Checks are written by code
+// Goals (src/goals): any goal as a live tree on three horizons. It holds no orders or price levels; old ones show as history. Checks are written by code
 // (tape every 15 minutes, macro gate daily); a flip or a review coming due reaches him on the desk channel. He changes
 // the tree here directly (choose an option, mark reviewed, met or dropped) or by talking to the goal: Claude answers
 // and revises the tree itself, at once or a few minutes later (lib/asks.ts). Nothing here places orders.
@@ -78,20 +78,14 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
         )}
       </div>
       {node.body && <p className="m-0 text-xs text-text-secondary leading-relaxed whitespace-pre-wrap">{node.body}</p>}
-      {node.proposal && (
-        <p className="m-0 text-xs text-text-primary tabular-nums">
-          <span className={node.proposal.side === 'long' ? 'text-green-text' : 'text-red-text'}>{node.proposal.side === 'long' ? 'Long' : 'Short'}</span>{' '}
-          {[
-            `${node.proposal.asset} on the ${node.proposal.timeframe}, entry ${spaced(node.proposal.entry)}`,
-            node.proposal.stop && `stop ${px(node.proposal.stop)}`,
-            node.proposal.targets.length > 0 && `target ${node.proposal.targets.map(px).join(', ')}`,
-            node.proposal.size,
-            node.proposal.expires && `until ${dayText(node.proposal.expires)}`,
-          ]
-            .filter(Boolean)
-            .join(', ')}
+      {node.retired?.map((r) => (
+        <p key={r.at} className="m-0 text-xs text-text-muted tabular-nums">
+          {`Retired ${dayText(r.at)}, not in use. `}
+          {r.proposal
+            ? `It was a ${r.proposal.side} on ${r.proposal.asset}, ${r.proposal.timeframe}: ${[`entry ${spaced(r.proposal.entry)}`, r.proposal.stop && `stop ${px(r.proposal.stop)}`, r.proposal.targets.length > 0 && `target ${r.proposal.targets.map(px).join(', ')}`].filter(Boolean).join(', ')}.`
+            : r.checks.length > 0 ? `Price checks: ${r.checks.map((c) => c.text).join('; ')}.` : ''}
         </p>
-      )}
+      ))}
       {node.checks.length > 0 && (
         <ul className="m-0 pl-0 list-none flex flex-col gap-1 text-xs">
           {node.checks.map((c) => (
@@ -136,7 +130,7 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
           </Button>
         </div>
       )}
-      {quiet && (
+      {quiet && node.kind !== 'proposal' && (
         <div>
           <Button tier="plain" disabled={busy} onClick={() => act('Reopened on the page', [{ op: 'update_node', node: node.id, status: 'active' }])}>
             Reopen

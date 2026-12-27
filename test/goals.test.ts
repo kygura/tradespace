@@ -10,8 +10,7 @@ import { applyRevision, emptyGoal } from "../src/goals/apply.ts";
 import { GoalInputError, parseRevision, type GoalDoc } from "../src/goals/contract.ts";
 import { goalService, dueNodes } from "../src/goals/service.ts";
 import { goalsPass, recheckDoc } from "../src/goals/recheck.ts";
-import { FIVE_YEAR_ID, fiveYearRevision, seedGoals } from "../src/goals/seed.ts";
-import { accounts1221Revision, applyPlanUpdates, UPDATE_KEY, wick40kRevision } from "../src/goals/updates.ts";
+import { retireOrders } from "../src/goals/retire.ts";
 import { GATE_LOG_KEY, LOG_MAX, diffReads, readGateLog, recordGate, toLogged } from "../src/goals/gate-log.ts";
 import { REVISE_TOOL_NAME, goalChat } from "../src/goals/chat.ts";
 
@@ -31,17 +30,17 @@ function gate(states: GateState[], conf: GateState[] = ["closed", "closed"], pha
 }
 const closed = (): GateState[] => KEYS.map(() => "closed");
 
-function snap(coin: string, mark: number, now: number): CoinSnapshot {
+function snap(coin: string, mark: number, now: number, hl = 1): CoinSnapshot {
   return {
     coin, t: iso(now), mark,
     chg: { m15: 0, h1: 0, h4: 0, h24: 0 }, atrPct: { h1: 1, d1: 3 }, z: { m15: 0, h1: 0 },
-    funding: { hl: 1, binance: null, bybit: null, okx: null, spread: null },
+    funding: { hl, binance: null, bybit: null, okx: null, spread: null },
     oi: { hlCoins: 1, hlUsd: 100, hl: { h1: null, h4: null, h24: null }, cex: null, h1: 0, h4: 0, h24: 0 },
     longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, takerBuyPct: { h1: null, h4: null },
     liq: null, clusters: { estimated: null }, zones: [], sweeps: [], levelSweep: null,
   } as CoinSnapshot;
 }
-const btc = (mark: number, now = T0): Tape => ({ now, coins: { BTC: { snapshot: snap("BTC", mark, now), bars1h: [], oiRing: [], liq: null } } });
+const btc = (mark: number, now = T0, hl = 1): Tape => ({ now, coins: { BTC: { snapshot: snap("BTC", mark, now, hl), bars1h: [], oiRing: [], liq: null } } });
 
 function msg(content: unknown[], stop_reason = "end_turn"): BetaMessage {
   return { id: "m", type: "message", role: "assistant", model: "claude-test", content, stop_reason, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } as unknown as BetaMessage;
@@ -65,22 +64,32 @@ const blank = (): GoalDoc => emptyGoal("g", "Goal", "", iso(T0));
 const rev = (doc: GoalDoc, ops: unknown[]) => applyRevision(doc, parseRevision({ reason: "test", ops }), "operator", iso(T0));
 
 describe("goal contract and revisions", () => {
-  test("refs, thesis_ref, proposal rules, gate checks", () => {
+  test("refs, thesis_ref, gate checks", () => {
     const { doc, changes } = rev(blank(), [
       { op: "add_node", ref: "top", kind: "objective", horizon: "long", title: "End state" },
-      { op: "add_node", ref: "t", parent: "top", kind: "thesis", horizon: "short", title: "Bottom", thesis_ref: "asset:BTC", checks: [{ text: "BTC under 54K", check: { kind: "price_vs_level", asset: "BTC", op: "<", level: 54000 } }] },
-      { op: "add_node", parent: "t", kind: "proposal", horizon: "short", title: "Short the rally", proposal: { asset: "BTC", side: "short", timeframe: "4h", entry: "62,800", stop: 63550, targets: [60550] } },
+      { op: "add_node", ref: "t", parent: "top", kind: "thesis", horizon: "short", title: "Bottom", thesis_ref: "asset:BTC", checks: [{ text: "BTC funding negative", check: { kind: "funding_sign", asset: "BTC", sign: "negative" } }] },
       { op: "add_node", parent: "top", kind: "milestone", horizon: "long", title: "Deploy", checks: [{ text: "gate 5+", check: { kind: "gate_open", op: ">=", count: 5 } }] },
     ]);
-    expect(doc.nodes.map((n) => n.id)).toEqual(["n1", "n2", "n3", "n4"]);
+    expect(doc.nodes.map((n) => n.id)).toEqual(["n1", "n2", "n3"]);
     expect(doc.nodes[1]).toMatchObject({ parent: "n1", thesisRef: "asset:BTC", cadence: "weekly" });
-    expect(doc.nodes[2]).toMatchObject({ parent: "n2", cadence: "tick", proposal: { side: "short", stop: 63550, targets: [60550] } });
-    expect(doc.nodes[3]!.checks[0]).toMatchObject({ id: "c1", state: "unknown", check: { kind: "gate_open", count: 5 } });
+    expect(doc.nodes[2]!.checks[0]).toMatchObject({ id: "c1", state: "unknown", check: { kind: "gate_open", count: 5 } });
     expect(doc.goal.headRev).toBe(1);
-    expect(changes.length).toBe(4);
-    expect(() => parseRevision({ reason: "x", ops: [{ op: "add_node", kind: "proposal", horizon: "short", title: "no proposal" }] })).toThrow(GoalInputError);
-    expect(() => parseRevision({ reason: "x", ops: [{ op: "add_node", kind: "thesis", horizon: "short", title: "t", proposal: { asset: "BTC", side: "long", timeframe: "1h", entry: "x" } }] })).toThrow(GoalInputError);
+    expect(changes.length).toBe(3);
     expect(() => parseRevision({ reason: "x", ops: [{ op: "add_node", kind: "thesis", horizon: "short", title: "t", checks: [{ text: "g", check: { kind: "gate_phase", phase: 9 } }] }] })).toThrow(GoalInputError);
+  });
+
+  test("an order or a price check is refused, and the answer names the inbox", () => {
+    const proposal = { asset: "BTC", side: "short", timeframe: "4h", entry: "100", stop: 110, targets: [90] };
+    const level = { kind: "price_vs_level", asset: "BTC", op: "<", level: 100 };
+    for (const op of [
+      { op: "add_node", kind: "proposal", horizon: "short", title: "t", proposal },
+      { op: "add_node", kind: "thesis", horizon: "short", title: "t", proposal },
+      { op: "add_node", kind: "thesis", horizon: "short", title: "t", checks: [{ text: "x", check: level }] },
+      { op: "update_node", node: "n1", proposal },
+      { op: "update_node", node: "n1", kind: "proposal" },
+      { op: "add_check", node: "n1", text: "x", check: level },
+      { op: "add_check", node: "n1", text: "x", check: { ...level, kind: "price_held", window_h: 4 } },
+    ]) expect(() => parseRevision({ reason: "x", ops: [op] })).toThrow(/inbox/);
   });
 
   test("all or none; no parent cycles; removing a node removes what is under it", () => {
@@ -103,79 +112,42 @@ describe("goal contract and revisions", () => {
   });
 });
 
-describe("the five-year goal", () => {
-  test("its revision parses and is seeded once", async () => {
-    expect(() => parseRevision(fiveYearRevision())).not.toThrow();
-    const kv = new MemoryKv();
-    expect(await seedGoals(kv, () => T0)).toBe(true);
-    expect(await seedGoals(kv, () => T0)).toBe(false);
-    const goals = goalService(kv, () => T0);
-    const doc = await goals.read(FIVE_YEAR_ID);
-    expect(doc.nodes.length).toBeGreaterThan(8);
-    expect(new Set(doc.nodes.map((n) => n.horizon))).toEqual(new Set(["long", "mid", "short"]));
-    expect(doc.nodes.filter((n) => n.kind === "proposal").map((n) => n.proposal!.side).sort()).toEqual(["long", "short"]);
-    // Dropped goals stay dropped: the seed never comes back.
-    await goals.remove(FIVE_YEAR_ID);
-    expect(await seedGoals(kv, () => T0)).toBe(false);
-    expect(await goals.list()).toEqual([]);
-  });
-});
+/** A goal as stored before 27 Dec 2026: a thesis with a price check beside another check, and an order. Made-up levels. */
+function oldGoal(): GoalDoc {
+  const { doc } = rev(blank(), [
+    { op: "add_node", kind: "thesis", horizon: "short", title: "My words, 100 is the low", body: "Stays as written.", checks: [{ text: "phase 3", check: { kind: "gate_phase", phase: 3 } }] },
+    { op: "add_node", parent: "n1", kind: "thesis", horizon: "short", title: "Short the rally" },
+  ]);
+  const check = (id: string, op: "<" | ">") => ({ id, text: `BTC ${op} 100`, check: { kind: "price_vs_level" as const, asset: "BTC", op, level: 100 }, state: "false" as const, value: 90, source: "tape", checkedAt: iso(T0), changedAt: null });
+  doc.nodes[0]!.checks.push(check("c2", "<"));
+  Object.assign(doc.nodes[1]!, { kind: "proposal", cadence: "tick", checks: [check("c1", ">")], proposal: { asset: "BTC", side: "short", timeframe: "4h", entry: "100 to 110", stop: 115, targets: [80], size: "", expires: null } });
+  return doc;
+}
 
-describe("plan updates", () => {
-  test("the 40.8K wick update applies once to the seeded goal", async () => {
-    const kv = new MemoryKv();
-    await seedGoals(kv, () => T0);
-    const goals = goalService(kv, () => T0);
-    const wick = wick40kRevision(await goals.view(FIVE_YEAR_ID));
-    expect(() => parseRevision(wick)).not.toThrow();
-    expect(await applyPlanUpdates(kv, () => T0)).toEqual(["2026-12-06-wick-40k"]);
-    expect(await applyPlanUpdates(kv, () => T0)).toEqual([]);
-    const doc = await goals.read(FIVE_YEAR_ID);
-    expect(doc.revisions[0]!.author).toBe("agent");
-    const bottom = doc.nodes.find((n) => n.title.startsWith("BTC bottom: the 40.8K wick"))!;
-    expect(bottom.checks.map((c) => c.check)).toEqual([
-      { kind: "price_vs_level", asset: "BTC", op: "<", level: 40800 },
-      { kind: "price_vs_level", asset: "BTC", op: ">", level: 53000 },
-      { kind: "price_vs_level", asset: "BTC", op: "<", level: 30000 },
-    ]);
-    const ladder = doc.nodes.find((n) => n.title === "BTC long ladder under the new floor")!;
-    expect(ladder.proposal).toMatchObject({ side: "long", stop: 29000, targets: [48000, 53000] });
-    expect(ladder.checks.map((c) => c.text)).toEqual(["BTC at the first rung (41K or under)", "BTC at the stop (29K or under)"]);
-    expect(doc.nodes.find((n) => n.title === "BTC short into the old 48-53K band")!.parent).toBe(bottom.id);
-    expect(doc.nodes.find((n) => n.title === "Break: the 150K top stops holding")!.horizon).toBe("long");
-    expect(doc.nodes.find((n) => n.title === "When the next bull run starts")!.body).toContain("the 40.8K low holds");
+describe("goals hold no orders", () => {
+  test("a stored order and its price checks are retired once, kept as dated history, his words untouched", async () => {
+    const old = oldGoal();
+    const d = retireOrders(old, iso(T0))!;
+    expect(d.nodes[1]).toMatchObject({ status: "dropped", proposal: null, checks: [], title: "Short the rally", retired: [{ at: iso(T0), status: "active", proposal: old.nodes[1]!.proposal, checks: old.nodes[1]!.checks }] });
+    expect(d.nodes[0]).toMatchObject({ status: "active", title: old.nodes[0]!.title, body: old.nodes[0]!.body, retired: [{ proposal: null, checks: [old.nodes[0]!.checks[1]] }] });
+    expect(d.nodes[0]!.checks.map((c) => c.id)).toEqual(["c1"]);
+    expect(d.revisions[0]).toMatchObject({ rev: old.goal.headRev + 1, author: "system" });
+    expect(d.revisions.slice(1)).toEqual(old.revisions);
+    expect(retireOrders(d, iso(T0 + DAY))).toBeNull();
   });
 
-  test("the Dec 21 accounts update drops the Propr 25K Turbo a store seeded before it still holds", async () => {
+  test("the goals pass does it on the stored goal, alerts on none of it, and writes nothing the second time", async () => {
     const kv = new MemoryKv();
-    await seedGoals(kv, () => T0);
     const goals = goalService(kv, () => T0);
-    // A fresh seed has nothing to drop.
-    expect(accounts1221Revision(await goals.view(FIVE_YEAR_ID))).toBeNull();
-    // The stored goal as seeded before 21 Dec 2026.
-    const fund = (await goals.read(FIVE_YEAR_ID)).nodes.find((n) => n.title === "$300K funded by end Q1 2027")!;
-    await goals.revise(FIVE_YEAR_ID, { reason: "old seed", ops: [
-      { op: "update_node", node: fund.id, body: "Pass Propr 25K Turbo (running). Buy Propr 2-Step 100K, then 200K." },
-      { op: "add_node", parent: fund.id, kind: "action", horizon: "short", title: "Pass Propr 25K Turbo", body: "Running. Then buy Propr 2-Step 100K.", cadence: "weekly" },
-    ] }, "system");
-    const drop = accounts1221Revision(await goals.view(FIVE_YEAR_ID))!;
-    expect(() => parseRevision(drop)).not.toThrow();
-    expect(await applyPlanUpdates(kv, () => T0)).toContain("2026-12-21-accounts");
-    const doc = await goals.read(FIVE_YEAR_ID);
-    expect(doc.nodes.some((n) => n.title.includes("25K Turbo"))).toBe(false);
-    expect(doc.nodes.find((n) => n.id === fund.id)!.body).toStartWith("Pass the live Propr evaluation");
-    expect(doc.nodes.find((n) => n.id === fund.id)!.body).toContain("Buy Propr 2-Step 100K");
-  });
-
-  test("skips a dropped goal and a renamed thesis, and frees the key to try again", async () => {
-    const kv = new MemoryKv();
-    expect(await applyPlanUpdates(kv, () => T0)).toEqual([]);
-    await seedGoals(kv, () => T0);
-    const goals = goalService(kv, () => T0);
-    const bottom = (await goals.read(FIVE_YEAR_ID)).nodes.find((n) => n.title.startsWith("BTC bottom"))!;
-    await goals.revise(FIVE_YEAR_ID, { reason: "rename", ops: [{ op: "update_node", node: bottom.id, title: "My own bottom call" }] }, "operator");
-    expect(await applyPlanUpdates(kv, () => T0)).toEqual([]);
-    expect(await kv.get(UPDATE_KEY("2026-12-06-wick-40k"))).toBeNull();
+    await goals.create({ title: "Old" }, "operator", "g");
+    await goals.store.mutate("g", () => ({ doc: oldGoal(), value: true }));
+    // The price is past the old check: before, this was a flip on an order.
+    expect(await goalsPass({ kv, now: T0, sources: { tape: btc(120) } })).toMatchObject({ written: 1, flips: 0, alerts: 0 });
+    expect((await goals.read("g")).nodes[1]!.retired).toHaveLength(1);
+    expect((await goalsPass({ kv, now: T0 + 60_000, sources: { tape: btc(120) } })).written).toBe(0);
+    // A retired node can still be edited, and a review of it is never due.
+    await goals.revise("g", { reason: "x", ops: [{ op: "update_node", node: "n2", body: "why" }] }, "operator");
+    expect(dueNodes(await goals.read("g"), T0 + 400 * DAY).map((n) => n.id)).toEqual(["n1"]);
   });
 });
 
@@ -189,8 +161,7 @@ describe("live checks", () => {
       {
         reason: "setup",
         ops: [
-          { op: "add_node", ref: "t", kind: "thesis", horizon: "short", title: "Bottom", cadence: "daily", checks: [{ text: "BTC under 54K", check: { kind: "price_vs_level", asset: "BTC", op: "<", level: 54000 } }] },
-          { op: "add_node", parent: "t", kind: "proposal", horizon: "short", title: "Long ladder", proposal: { asset: "BTC", side: "long", timeframe: "1d", entry: "53.3K" }, checks: [{ text: "BTC at 53.3K or under", check: { kind: "price_vs_level", asset: "BTC", op: "<=", level: 53300 } }] },
+          { op: "add_node", ref: "t", kind: "thesis", horizon: "short", title: "Bottom", cadence: "daily", checks: [{ text: "BTC funding positive", check: { kind: "funding_sign", asset: "BTC", sign: "positive" } }] },
           { op: "add_node", kind: "milestone", horizon: "long", title: "Deploy", cadence: "weekly", checks: [{ text: "phase 3", check: { kind: "gate_phase", phase: 3 } }] },
         ],
       },
@@ -199,7 +170,7 @@ describe("live checks", () => {
     return { kv, goals };
   }
 
-  test("the first read is a baseline; unknown never alerts; a flip on a proposal is high", async () => {
+  test("the first read is a baseline; unknown never alerts; a flip queues one event", async () => {
     const { kv } = await setup();
     const first = await goalsPass({ kv, now: T0, sources: { tape: btc(60000) } });
     expect(first).toMatchObject({ goals: 1, written: 1, flips: 0, alerts: 0 });
@@ -207,12 +178,12 @@ describe("live checks", () => {
     const gone = await goalsPass({ kv, now: T0 + 15 * 60_000, sources: { tape: { now: T0, coins: {} } } });
     expect(gone.flips).toBe(0);
     await goalsPass({ kv, now: T0 + 30 * 60_000, sources: { tape: btc(60000) } });
-    const flip = await goalsPass({ kv, now: T0 + 45 * 60_000, sources: { tape: btc(53000) } });
-    expect(flip.flips).toBe(2);
+    const flip = await goalsPass({ kv, now: T0 + 45 * 60_000, sources: { tape: btc(60000, T0, -1) } });
+    expect(flip.flips).toBe(1);
     const items = (await readQueue(kv)).queue.items;
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ kind: "goal_check", severity: "high", coin: "BTC" });
-    expect(items[0]!.text).toContain("now true");
+    expect(items[0]).toMatchObject({ kind: "goal_check", severity: "medium" });
+    expect(items[0]!.text).toContain("now false");
   });
 
   test("gate checks read the gate; the tape pass leaves them alone", async () => {
@@ -250,11 +221,11 @@ describe("talking to a goal", () => {
     await goals.create({ title: "Test goal" }, "operator", "tg");
     const s = stub(
       toolUse("c1", { reason: "bad", ops: [{ op: "remove_node", node: "n9" }] }),
-      toolUse("c2", { reason: "He wants a SOL short", ops: [{ op: "add_node", kind: "proposal", horizon: "short", title: "SOL short under 70", proposal: { asset: "SOL", side: "short", timeframe: "4h", entry: "loses 70" } }] }),
-      text("Added the SOL short."),
+      toolUse("c2", { reason: "He is bearish on SOL", ops: [{ op: "add_node", kind: "thesis", horizon: "short", title: "SOL is weak against BTC" }] }),
+      text("Added the SOL thesis."),
     );
-    const out = await goalChat("tg", "add a SOL short on the 4h if it loses 70", { goals, call: s.call, model: "m", now: () => T0, gate: async () => gate(closed()) });
-    expect(out.reply).toBe("Added the SOL short.");
+    const out = await goalChat("tg", "I am bearish on SOL", { goals, call: s.call, model: "m", now: () => T0, gate: async () => gate(closed()) });
+    expect(out.reply).toBe("Added the SOL thesis.");
     expect(out.goal.nodes).toHaveLength(1);
     expect(out.changes.length).toBe(1);
     const err = (s.calls[1]!.messages.at(-1)!.content as { is_error: boolean }[])[0]!;
@@ -268,32 +239,40 @@ describe("talking to a goal", () => {
 });
 
 describe("goal routes", () => {
+  const GID = "five-year";
+  const stored = (kv: MemoryKv, at = T0) => {
+    const g = goalService(kv, () => at);
+    return g.create({ title: "Plan" }, "operator", GID).then(() => g.revise(GID, { reason: "r", ops: [{ op: "add_node", kind: "thesis", horizon: "short", title: "T", cadence: "daily" }] }, "operator"));
+  };
   const regime = (async (_e: unknown, now: number) => ({ at: new Date(now).toISOString(), m: null, error: null })) as never;
   const down = (async () => new Response("down", { status: 503 })) as unknown as typeof fetch;
 
-  test("the list seeds the five-year goal; revise and chat work; chat is 503 without a key", async () => {
+  test("an empty store lists no goal: none is typed into the code; revise and chat work; chat is 503 without a key", async () => {
     const kv = new MemoryKv();
+    const none = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, goals: { now: T0 } });
+    expect(((await (await none(new Request("http://x/api/goals"))).json()) as { goals: unknown[] }).goals).toEqual([]);
+    await stored(kv);
     const s = stub(toolUse("c1", { reason: "r", ops: [{ op: "update_goal", statement: "New statement" }] }), text("Done."));
     const app = createApp({ env: { ANTHROPIC_API_KEY: "k" }, journal: new Journal(kv), readRegimeFn: regime, research: { messagesStream: s.call }, goals: { now: T0, gate: gate(closed()) } });
     const list = (await (await app(new Request("http://x/api/goals"))).json()) as { goals: { id: string }[]; chat: boolean };
-    expect(list.goals.map((g) => g.id)).toEqual([FIVE_YEAR_ID]);
+    expect(list.goals.map((g) => g.id)).toEqual([GID]);
     expect(list.chat).toBe(true);
     const post = (p: string, body: unknown) => app(new Request(`http://x${p}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }));
-    const r = await post(`/api/goals/${FIVE_YEAR_ID}/revise`, { reason: "page", ops: [{ op: "review", node: "n1" }] });
+    const r = await post(`/api/goals/${GID}/revise`, { reason: "page", ops: [{ op: "review", node: "n1" }] });
     expect(r.status).toBe(200);
-    expect((await post(`/api/goals/${FIVE_YEAR_ID}/revise`, { reason: "bad", ops: [{ op: "nope" }] })).status).toBe(400);
-    const c = (await (await post(`/api/goals/${FIVE_YEAR_ID}/chat`, { text: "change the statement" })).json()) as { reply: string; goal: GoalDoc };
+    expect((await post(`/api/goals/${GID}/revise`, { reason: "bad", ops: [{ op: "nope" }] })).status).toBe(400);
+    const c = (await (await post(`/api/goals/${GID}/chat`, { text: "change the statement" })).json()) as { reply: string; goal: GoalDoc };
     expect(c.reply).toBe("Done.");
     expect(c.goal.goal.statement).toBe("New statement");
     expect((await app(new Request("http://x/api/goals/missing"))).status).toBe(404);
     const off = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, goals: { now: T0 } });
-    expect((await off(new Request(`http://x/api/goals/${FIVE_YEAR_ID}/chat`, { method: "POST", body: JSON.stringify({ text: "x" }) }))).status).toBe(503);
+    expect((await off(new Request(`http://x/api/goals/${GID}/chat`, { method: "POST", body: JSON.stringify({ text: "x" }) }))).status).toBe(503);
   });
 
   test("the cron needs CRON_SECRET, records the gate and runs the gate pass with reviews", async () => {
     const kv = new MemoryKv();
-    // Seeded a while ago, so its daily and weekly nodes have come due.
-    await seedGoals(kv, () => T0 - 100 * DAY);
+    // Written a while ago, so its daily node has come due.
+    await stored(kv, T0 - 100 * DAY);
     const app = createApp({ env: { CRON_SECRET: "s" }, journal: new Journal(kv), readRegimeFn: regime, goals: { now: T0, gate: gate(closed()) } });
     expect((await app(new Request("http://x/api/cron/goals"))).status).toBe(401);
     const res = await app(new Request("http://x/api/cron/goals", { headers: { authorization: "Bearer s" } }));
@@ -306,15 +285,16 @@ describe("goal routes", () => {
 
   test("the agent key lists, reads and revises goals", async () => {
     const kv = new MemoryKv();
+    await stored(kv);
     const KEY = "k".repeat(40);
     const app = createApp({ env: { AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: regime, goals: { fetch: down, now: T0 }, agent: { editor: null, fetch: down, now: () => T0 } });
     const auth = { authorization: `Bearer ${KEY}`, "content-type": "application/json" };
     const list = (await (await app(new Request("http://x/api/v1/goals", { headers: auth }))).json()) as { goals: { id: string }[] };
-    expect(list.goals.map((g) => g.id)).toEqual([FIVE_YEAR_ID]);
-    expect((await app(new Request(`http://x/api/v1/goals/${FIVE_YEAR_ID}`, { headers: auth }))).status).toBe(200);
-    const r = await app(new Request(`http://x/api/v1/goals/${FIVE_YEAR_ID}/revise`, { method: "POST", headers: auth, body: JSON.stringify({ reason: "radar review", ops: [{ op: "review", node: "n1", note: "nothing new" }] }) }));
+    expect(list.goals.map((g) => g.id)).toEqual([GID]);
+    expect((await app(new Request(`http://x/api/v1/goals/${GID}`, { headers: auth }))).status).toBe(200);
+    const r = await app(new Request(`http://x/api/v1/goals/${GID}/revise`, { method: "POST", headers: auth, body: JSON.stringify({ reason: "radar review", ops: [{ op: "review", node: "n1", note: "nothing new" }] }) }));
     expect(r.status).toBe(200);
-    expect((await goalService(kv, () => T0).read(FIVE_YEAR_ID)).revisions[0]!.author).toBe("agent");
+    expect((await goalService(kv, () => T0).read(GID)).revisions[0]!.author).toBe("agent");
     expect((await app(new Request("http://x/api/v1/goals/missing", { headers: auth }))).status).toBe(404);
   });
 });

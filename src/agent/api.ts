@@ -155,6 +155,14 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     const lc = /^\/api\/v1\/coins\/([^/]+)\/levels\/?$/.exec(path);
     if (lc && method === "GET") return Promise.resolve({ tool: "levels_read", args: { ...q(), coin: decodeURIComponent(lc[1]!) } });
   }
+  const ln = /^\/api\/v1\/lines(?:\/([A-Za-z0-9]+))?\/?$/.exec(path);
+  if (ln) {
+    const id = ln[1];
+    if (!id && method === "GET") return Promise.resolve({ tool: "lines_list", args: q() });
+    if (!id && method === "POST") return body().then((b) => ({ tool: "line_add", args: b }));
+    if (id && method === "DELETE") return Promise.resolve({ tool: "line_remove", args: { id } });
+    return null;
+  }
   const gl = /^\/api\/v1\/goals(?:\/([a-z0-9-]+)(\/revise)?)?\/?$/.exec(path);
   if (gl) {
     const [, id, rev] = gl;

@@ -1,9 +1,14 @@
 # Account plan: Breakout and Propr
 
 Written 25 Nov 2026 from the owner's own words that night. The scan, the "tradespace events" routine, the hourly radar
-and the daily brief read this file next to the live account list (`GET /api/public/accounts`). It describes what each firm's accounts are for. It sets no
-fixed risk numbers: size from the profile, the regime and the setup (his words, Nov 22: "you should not hard code any
-specific risk rules"). Longs and shorts get the same rigour on both accounts.
+and the daily brief read this file next to the live account list (`GET /api/public/accounts`). It says what each firm's
+accounts are for and what each firm's rules are.
+
+It holds no ladder, entry, stop, target or price level, and is never a source for one: those come from the dated records
+listed in `prompts/routine.md` (Levels). The November ones are in `docs/history/account-plan-2026-11.md`, which no job reads.
+
+It sets no fixed risk numbers: size from the profile, the regime and the setup (his words, Nov 22: "you should not hard
+code any specific risk rules"). Longs and shorts get the same rigour on both accounts.
 
 ## Why these accounts at all
 
@@ -40,11 +45,8 @@ What that means for a setup (summary, not his words):
 
 ## Propr reserve risk
 
-Read 25 Nov 2026 from DefiLlama (summary):
-- Fees about $1.3M a month, $5.9M since launch.
-- Revenue after payouts $1.7M since launch, a small loss in October, about $34K over the last 30 days.
-- Propr publishes no total reserve. Backing: a $1.5M seed round and SwissBorg as a backer.
-- Earlier reads in this project: $262.5K on 14 Nov (payoutjunction), $48K in the 22 Nov range note.
+Propr publishes no total reserve. Backing: a $1.5M seed round and SwissBorg as a backer. Its fees and payouts are on
+DefiLlama: read them fresh, a figure from another day says nothing about today.
 
 How it is used: a reason to take Propr payouts early and to keep profit on Breakout, never a fixed size cap. When a
 fresh read shows payouts capped, delayed or the margin turning negative again, say so with the setup.
@@ -55,16 +57,11 @@ From "Propr Max vs the crypto cycle plan" (claude.ai doc, 25 Nov). He agreed it 
 asked for it to be folded into the plan (his words: "I still want it folded in and explored in depth. Just comparing
 against our crypto plans.").
 
-- No core slot. Max trades indices, gold and oil only; for multi-day holds the 3% daily limit caps leverage near 0.5x
-  on Nasdaq and 0.75x on the S&P while volatility is this high, so the 40x is never used and the 10% target needs a
-  cycle-sized move.
+- No core slot. Max trades indices, gold and oil only, under a 3% daily limit.
 - The regular Propr challenges already trade S&P and Nasdaq at 10x and gold at 8x next to crypto, so Max adds no reach.
 - Max cannot hedge the crypto book: Propr bans hedges across Propr accounts and against outside accounts.
-- The only fit: a small weekend-dislocation account. Index and gold perps price off the Hyperliquid book over the
-  weekend and snap back to the real market at Sunday 23:00 UTC. Fading a weekend overshoot back toward Friday's close
-  fits his dislocation style. Only after a Propr reserve check, and only if he wants a separate weekend playbook.
-- Signal use without Max: a Nasdaq capitulation, or the 30-session BTC and Nasdaq correlation dropping under 0.3, as
-  a sign BTC is setting its own pace. These are read for the crypto book whether or not Max is held.
+- The only fit: a small weekend-dislocation account, only after a Propr reserve check, and only if he wants a separate
+  weekend playbook.
 
 ## Current accounts (updated 21 Dec 2026)
 
@@ -81,7 +78,7 @@ like Breakout accounts which have no APIs." So:
 - **Propr**: every active challenge or funded account Propr's API lists for `PROPR_API_KEY`, with its live status and
   balance. A new one shows up by itself; a breached or closed one drops out.
 - **Hand-listed** (no API, Breakout): the `accounts` array of `radar/desk-accounts.json`, added or marked breached
-  only when the owner says so. Empty today: the Breakout 10K Pro and 25K Pro evaluations are breached and removed.
+  only when the owner says so.
 
 The combined active list, with each account's balance, target, floor, daily-limit equity and risk per trade, is served
 at `GET /api/public/accounts` (balances only with the read key); the routine and the hourly brief read it there. The desk (`src/desk/`,
@@ -97,7 +94,6 @@ lives"). Check them against the owner's latest word before sizing; he places eve
 His words (Nov 26): "Get a high value account on proper or breakout or multiple ones, so that by the time we buy the
 dip, we have accounts that have passed an evaluation and we can hold positions for the upcoming bull cycle."
 This is the 14 Nov plan (10K → 100K per firm, evaluations passed before the capitulation) with the hold rules added.
-Leg-down odds and zones: `docs/theses/btc-next-leg-2026-11-26.md`.
 
 ### Rules that decide whether a funded account can hold for months
 Propr read on propr.xyz/rules and /facts (26 Nov, rulebook v1.0.5). Breakout's own pages blocked the browser; its rules
@@ -131,54 +127,31 @@ regimes, we'll probably need proper."
   hold needs room to add; realized profit only protects against the static floor and funding.
 - Skipping payouts keeps everything. The floor only resets on a payout, and a payout needs every position closed and
   sweeps all profit. No time limit, no inactivity rule, no position-size rule beyond leverage.
-- Leverage is a margin setting, cross margin in our executor (`src/exec`). Exposure is the notional, so a hold at
-  0.2-0.4x of the account with leverage set at 2-3x keeps liquidation far past the stop.
-- Funding (Hyperliquid perps) is deducted from balance with no cap. Near the bottom it is often negative and pays the
-  long; in a hot bull it can run well above 10% a year, which at 0.3x is about 3%+ of the account a year against the
-  static floor. Trim when funding runs hot.
+- Leverage is a margin setting, cross margin in our executor (`src/exec`). Exposure is the notional, not the
+  leverage set.
+- Funding (Hyperliquid perps) is deducted from balance with no cap, against the static floor. Trim when funding runs hot.
 - Grey area, Section 16 item 12: "exceedingly large swings in unrealized P&L" and trades that "would trigger
   auto-deleveraging" count as farming. No number is given. Low leverage, gradual adds and no single outsized
   position keep a hold on the right side of it.
-
-#### Worst days, for sizing (BTCUSDT 4h candles Jan 2024 to Sep 2026, project file `trading/velas`)
-Worst open-to-low days: -16.5% (10 Oct 2025), -15.9% (5 Aug 2024), -14.9% (5 Feb 2026). 1 day in 100 is worse than
--8.6%. A hold sized for a 17% day survives every day in that set; a stop does the same job if it fills.
-
-#### Size per account (speculation)
-Open loss at the stop kept to 80% of the limit, for slippage. Stop in the gap near 44.6K, about 12.7% under the
-average of the three bottom tranches (53.3K, 51.3K, 48.0K, average about 51.1K).
-| Account | Open-loss limit | Hold at the stop | On 100K | On 200K |
-|---|---|---|---|---|
-| 1-Step Classic or Turbo | 3% | ~0.19x | ~$19K BTC | ~$38K BTC |
-| 2-Step (funded) | 5% | ~0.31x | ~$31K BTC | ~$62K BTC |
-Turbo holds the same as Classic (same 3% daily); its 3% static floor only bites on realized losses and funding.
-2-Step is the hold account: 5% daily, cheaper (200K $1,499 vs Classic $1,998), but two phases (5% then 10%), and on
-the funded stage the 8% max loss trails the equity high until it reaches the start balance.
-
-#### Adding as it works
-Each add must keep the open P&L at the stop above -80% of the limit. Raise the stop on higher lows, then add.
-Example, Classic 100K: 0.19x at 51.1K. At a 66K reclaim the gain is about +$5.5K. Stop raised to 58K leaves +$2.6K
-locked at the stop, so an add at 66K with the same 58K stop can be about $40K. Total about 0.6x, all from open profit.
 
 #### Shorts and hedges
 Both firms ban opposite positions across accounts and against other venues, correlated assets included. While a
 Propr hold is open, no crypto short anywhere, Breakout included. Shorts belong to the leg down, before the hold opens.
 
 ### Playbook (his orders, his purchases)
-1. **Now, the leg down (updated 21 Dec):** pass the active evaluations (`GET /api/public/accounts`), trading in both
-   directions, the same direction on every account. Shorts into 61.7-66K, bounce longs only as trades. Once funded,
-   payouts in USDC buy the next evaluations (14 Nov rule: every rung paid from payouts). The Breakout 10K and 25K
-   evaluations this step was first written for are breached.
-2. **Evaluations to buy, in order:** Propr 2-Step 100K ($749), then 2-Step 200K ($1,499). Caps: $200K in Propr
-   challenges at once, $300K funded. No time limit, so a half-passed 2-Step can wait for the dip. `bun run desk path`
-   shows how many the payouts cover.
+No levels here: where to enter, stop and take profit comes from the live records on the day.
+1. **The leg down:** pass the active evaluations (`GET /api/public/accounts`), trading in both directions, the same
+   direction on every account. Once funded, payouts in USDC buy the next evaluations (14 Nov rule: every rung paid from
+   payouts).
+2. **Evaluations to buy, in order:** Propr 2-Step 100K, then 2-Step 200K. Caps: $200K in Propr challenges at once, $300K
+   funded. No time limit, so a half-passed 2-Step can wait for the dip. `bun run desk path` shows how many the payouts
+   cover.
 3. **Before the first hold tranche:** close every crypto short on every account.
-4. **Bottom build on the funded Propr accounts:** 53.3K (40%), 51.3K (30%), 48.0K (30%), stop 44.6K, sized from the
-   table. Leverage set 2-3x. If only the first tranche fills and price turns, keep it and add on higher lows.
-5. **Recovery:** leave gains open, raise the stop, add only within the open-P&L check. Trim when funding runs hot.
-6. **Payouts:** the hold account pays out only at a cycle checkpoint (a daily close over 66K, then the prior highs)
-   or at once if the Propr reserve read turns bad (reserve falling for a month, payouts capped or delayed). After a
-   payout it restarts at base size. The Propr trading account and Breakout keep paying out often.
+4. **Bottom build:** on the funded Propr accounts, in tranches.
+5. **Recovery:** leave gains open, raise the stop, add only while the open loss at the stop stays inside the daily limit.
+6. **Payouts:** the hold account pays out only at a cycle checkpoint, or at once if the Propr reserve read turns bad
+   (reserve falling for a month, payouts capped or delayed). After a payout it restarts at base size. The Propr trading
+   account and Breakout keep paying out often.
 
 ### What Breakout keeps (speculation)
 - Swings and quick wins, both directions before the hold, long-only once a Propr hold is open.

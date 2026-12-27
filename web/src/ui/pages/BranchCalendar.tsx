@@ -4,7 +4,7 @@ import { errText } from '../../lib/api'
 import { dayText, fmt, pct, signClass, usd, usdCompact } from '../../lib/num'
 import { dayCells, flatFrom, heat, listCalendar, MONTHS, monthWeeks, runCalendar, windowMonths, yearRows, type CalendarOption, type CalendarRun } from '../../lib/calendar'
 
-// Branch calendar: one branch replayed January 2025 to December 2026 (src/branches/calendar.ts), laid out as a month
+// Branch calendar: one branch replayed January 2025 to today (src/branches/calendar.ts), laid out as a month
 // table (years down, months across, the year compounded at the end) and, under it, the days of the month picked in it.
 
 const pct1 = (n: number) => pct(n, 1)
@@ -160,7 +160,7 @@ export function BranchCalendar() {
         {run && !loading && (
           <>
             <div className="text-xs text-text-secondary">
-              Jan 2025 to Dec 2026{reached && reached < run.to ? `, replayed to ${dayText(reached)}` : ''}. Starts {dayText(run.config.startDate)} with {usd(run.config.initialCapitalUsd)}
+              {monthName(run.from)} to {monthName(run.to)}{reached && reached < run.to ? `, replayed to ${dayText(reached)}` : ''}. Starts {dayText(run.config.startDate)} with {usd(run.config.initialCapitalUsd)}
               {flat && `. All in USDC from ${dayText(flat)}, flat after that`}
             </div>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
