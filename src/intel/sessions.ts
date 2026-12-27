@@ -7,9 +7,10 @@
 // clock answers which windows `now` is in, which venues are open and what comes next, as labels such as
 // "US open (NYSE) in 25m" or "Asia close (Tokyo) 10m ago".
 //
-// Holidays: NYSE, LSE and Xetra full-day closures for 2026-2027 and NYSE early closes; Tokyo, Hong Kong and Shanghai
-// only their longest closures (year end, Lunar New Year, Golden Week, National Day). CHECK EVERY YEAR, as macro.ts's
-// release dates. CME crypto futures are modelled as the Sunday 17:00 CT weekly open and Friday 16:00 CT weekly close
+// Holidays: NYSE, LSE and Xetra full-day closures for 2026-2027 and NYSE early closes; Tokyo and Hong Kong only their
+// longest closures (year end, Lunar New Year, Golden Week, National Day); Shanghai the same for 2026 and every weekday
+// closure for 2027. Each list says how far it runs (`listed`), and test/sessions.test.ts fails 60 days before it ends:
+// add the next year from the exchange's own calendar, with its address and date. CME crypto futures are modelled as the Sunday 17:00 CT weekly open and Friday 16:00 CT weekly close
 // only (the daily 16:00-17:00 CT halt sits inside the US close window anyway); CME holiday hours are not modelled.
 
 const MIN = 60_000;
@@ -33,6 +34,8 @@ export type Venue = {
   closeDays?: number[];
   /** Local dates (YYYY-MM-DD) with no session at all. */
   holidays?: string[];
+  /** The last day the closures above cover, and where they came from: the exchange's page and the date of its notice. */
+  listed?: { through: string; source?: string; dated?: string };
   /** Local dates that close early, and the local close time. */
   earlyClose?: Record<string, string>;
   /** Overrides the edge label ("weekly open" for CME). */
@@ -42,7 +45,7 @@ export type Venue = {
 export const REGION_LABEL: Record<Region, string> = { asia: "Asia", europe: "Europe", us: "US" };
 const WEEKDAYS = [1, 2, 3, 4, 5];
 
-/** The venues, in one place. CHECK EVERY YEAR: the holiday lists. */
+/** The venues, in one place. */
 export const VENUES: Venue[] = [
   {
     id: "tokyo",
@@ -53,6 +56,7 @@ export const VENUES: Venue[] = [
     close: "15:30", // TSE since 2024-11-05
     // prettier-ignore
     holidays: ["2026-01-01", "2026-01-02", "2026-01-12", "2026-02-11", "2026-02-23", "2026-03-20", "2026-04-29", "2026-05-04", "2026-05-05", "2026-05-06", "2026-07-20", "2026-08-11", "2026-09-21", "2026-09-22", "2026-09-23", "2026-10-12", "2026-11-03", "2026-11-23", "2026-12-31", "2027-01-01", "2027-01-11", "2027-02-11", "2027-02-23", "2027-03-22", "2027-04-29", "2027-05-03", "2027-05-04", "2027-05-05", "2027-07-19", "2027-08-11", "2027-09-20", "2027-09-23", "2027-10-11", "2027-11-03", "2027-11-23", "2027-12-31"],
+    listed: { through: "2027-12-31" },
   },
   {
     id: "hongkong",
@@ -62,6 +66,7 @@ export const VENUES: Venue[] = [
     open: "09:30",
     close: "16:00",
     holidays: ["2026-01-01", "2026-02-17", "2026-02-18", "2026-02-19", "2026-04-03", "2026-04-06", "2026-12-25", "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-26", "2027-03-29", "2027-12-27"],
+    listed: { through: "2027-12-31" },
   },
   {
     id: "shanghai",
@@ -70,7 +75,9 @@ export const VENUES: Venue[] = [
     tz: "Asia/Shanghai",
     open: "09:30",
     close: "15:00",
-    holidays: ["2026-01-01", "2026-01-02", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20", "2026-10-01", "2026-10-02", "2026-10-05", "2026-10-06", "2026-10-07", "2027-01-01"],
+    // prettier-ignore
+    holidays: ["2026-01-01", "2026-01-02", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20", "2026-10-01", "2026-10-02", "2026-10-05", "2026-10-06", "2026-10-07", "2027-01-01", "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-04-05", "2027-05-03", "2027-05-04", "2027-05-05", "2027-06-09", "2027-09-15", "2027-10-01", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07"],
+    listed: { through: "2027-12-31", source: "https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml", dated: "2026-12-23" },
   },
   {
     id: "frankfurt",
@@ -80,6 +87,7 @@ export const VENUES: Venue[] = [
     open: "09:00",
     close: "17:30", // Xetra
     holidays: ["2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01", "2027-03-26", "2027-03-29", "2027-12-24", "2027-12-31"],
+    listed: { through: "2027-12-31" },
   },
   {
     id: "london",
@@ -89,6 +97,7 @@ export const VENUES: Venue[] = [
     open: "08:00",
     close: "16:30",
     holidays: ["2026-01-01", "2026-04-03", "2026-04-06", "2026-05-04", "2026-05-25", "2026-08-31", "2026-12-25", "2026-12-28", "2027-01-01", "2027-03-26", "2027-03-29", "2027-05-03", "2027-05-31", "2027-08-30", "2027-12-27", "2027-12-28"],
+    listed: { through: "2027-12-31" },
   },
   {
     id: "nyse",
@@ -99,6 +108,7 @@ export const VENUES: Venue[] = [
     close: "16:00",
     // prettier-ignore
     holidays: ["2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"],
+    listed: { through: "2027-12-31" },
     earlyClose: { "2026-11-27": "13:00", "2026-12-24": "13:00", "2027-11-26": "13:00" },
   },
   {

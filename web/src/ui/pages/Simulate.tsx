@@ -214,7 +214,7 @@ const TABS = [
 ] as const
 type View = (typeof TABS)[number]['value']
 
-/** Simulate has three views: a portfolio in words, the calendar of one branch replayed Jan 2025 to Dec 2026, and one
+/** Simulate has three views: a portfolio in words, the calendar of one branch replayed Jan 2025 to today, and one
  * perp trade's paper gain against what the volume would have let him cash out. */
 export function Simulate() {
   const { tab } = useParams()

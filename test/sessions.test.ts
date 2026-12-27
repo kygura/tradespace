@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clockLines, inSessionWindow, localDate, openVenues, rel, sessionClock, sessionEdges, span, zonedToUtc } from "../src/intel/sessions.ts";
+import { clockLines, inSessionWindow, localDate, openVenues, rel, sessionClock, sessionEdges, span, VENUES, zonedToUtc } from "../src/intel/sessions.ts";
 
 const T = (iso: string) => Date.parse(iso);
 const at = (id: string, from: string, to: string) =>
@@ -54,6 +54,26 @@ describe("session edges in UTC, daylight saving per region", () => {
     expect(sessionEdges(T("2026-11-27T00:00Z"), T("2026-11-27T23:59Z")).find((e) => e.id === "nyse-close")?.early).toBe(true);
     expect(at("london-open", "2026-12-28T00:00Z", "2026-12-28T23:59Z")).toEqual([]); // Boxing Day observed
     expect(at("tokyo-open", "2026-12-31T00:00Z", "2026-12-31T23:59Z")).toEqual([]);
+  });
+
+  test("Shanghai's 2027 closures, as the exchange published them on 2026-12-23", () => {
+    const opens = new Set(at("shanghai-open", "2027-01-01T00:00Z", "2027-12-31T23:59Z").map((t) => t.slice(0, 10)));
+    const closed: string[] = [];
+    for (let t = T("2027-01-01T00:00Z"); t <= T("2027-12-31T00:00Z"); t += 86_400_000) {
+      const d = new Date(t);
+      if (d.getUTCDay() % 6 && !opens.has(d.toISOString().slice(0, 10))) closed.push(d.toISOString().slice(5, 10));
+    }
+    expect(closed).toEqual(["01-01", "02-05", "02-08", "02-09", "02-10", "02-11", "02-12", "04-05", "05-03", "05-04", "05-05", "06-09", "09-15", "10-01", "10-04", "10-05", "10-06", "10-07"]);
+  });
+
+  // On today's clock on purpose: it goes red 60 days before a list ends, and adding the next year turns it green.
+  const runsOut = (now: number) => VENUES.filter((v) => v.holidays && !(Date.parse(v.listed?.through ?? "") - now > 60 * 86_400_000)).map((v) => `${v.name} ends ${v.listed?.through ?? "with no date"}`);
+  test("no venue's holiday list runs out within 60 days: add the next year from the exchange's calendar", () => {
+    expect(runsOut(Date.now())).toEqual([]);
+  });
+  test("and that check does fail when one is about to, and no closure sits past the end a list claims", () => {
+    expect(runsOut(T("2027-11-02T00:00Z"))).toHaveLength(VENUES.filter((v) => v.holidays).length);
+    expect(VENUES.filter((v) => v.holidays?.some((d) => d > v.listed!.through))).toEqual([]);
   });
 
   test("zonedToUtc and localDate around a clock change", () => {

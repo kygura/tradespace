@@ -2,6 +2,9 @@
 // the stored goal (the goal lives in the store, so a change to the seed never reaches it). Each update finds its nodes
 // by the titles the seed gave them; a node he renamed or removed is left alone. Applied on the goals list read and by
 // the daily goals job, right after the seed; a key per update keeps it to once, and a failed apply frees the key.
+//
+// CLOSED on 27 Dec 2026: no new entry here. A goal change is a dated revision through the goals API
+// (POST /api/v1/goals/:id/revise, or the goal's chat). These three stay because a fresh store still needs them after the seed.
 import type { Kv } from "../journal/store.ts";
 import type { GoalNode } from "./contract.ts";
 import { FIVE_YEAR_ID } from "./seed.ts";

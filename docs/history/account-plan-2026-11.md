@@ -1,6 +1,6 @@
-# Account plan: the levels and figures of November 2026
+# RETIRED 27 Dec 2026: the account plan's levels and figures of November 2026
 
-**History. Not a plan, and no job reads it.** Taken out of `docs/account-plan.md` on 27 Dec 2026 in its own words;
+Not a plan, and no job reads it. Taken out of `docs/account-plan.md` on 27 Dec 2026 in its own words;
 only the headings and the first two bullets under Cycle hold were trimmed. Everything here is from 25 and 26 Nov 2026 unless a line names another day. BTC wicked to 40.8K on
 5 Dec 2026, through every rung and the stop below, and the ladder in the five-year goal was replaced on 7 Dec (PR 73).
 What stands now is in the goal, the setups inbox, the frames and `radar/zones.json`.

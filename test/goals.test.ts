@@ -11,7 +11,7 @@ import { GoalInputError, parseRevision, type GoalDoc } from "../src/goals/contra
 import { goalService, dueNodes } from "../src/goals/service.ts";
 import { goalsPass, recheckDoc } from "../src/goals/recheck.ts";
 import { FIVE_YEAR_ID, fiveYearRevision, seedGoals } from "../src/goals/seed.ts";
-import { accounts1221Revision, applyPlanUpdates, UPDATE_KEY, wick40kRevision } from "../src/goals/updates.ts";
+import { accounts1221Revision, applyPlanUpdates, PLAN_UPDATES, UPDATE_KEY, wick40kRevision } from "../src/goals/updates.ts";
 import { GATE_LOG_KEY, LOG_MAX, diffReads, readGateLog, recordGate, toLogged } from "../src/goals/gate-log.ts";
 import { REVISE_TOOL_NAME, goalChat } from "../src/goals/chat.ts";
 
@@ -122,6 +122,10 @@ describe("the five-year goal", () => {
 });
 
 describe("plan updates", () => {
+  test("the list is closed: a goal change goes through the goals API, not into code", () => {
+    expect(PLAN_UPDATES.map((u) => u.id)).toEqual(["2026-12-06-wick-40k", "2026-12-21-accounts", "2026-12-21-live-accounts"]);
+  });
+
   test("the 40.8K wick update applies once to the seeded goal", async () => {
     const kv = new MemoryKv();
     await seedGoals(kv, () => T0);

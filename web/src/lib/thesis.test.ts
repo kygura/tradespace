@@ -108,8 +108,10 @@ describe('evidence', () => {
 
   const base = { id: 'e1', thesisId: 't1', claimId: null, polarity: 'confirms' as const, at: '2026-11-29T10:00:00Z', runId: null, note: '', dedupeKey: 'k' }
   test('web, tape and record rows', () => {
-    const web: LedgerEvidence = { ...base, kind: 'web', source: { url: 'https://example.com/etf', title: 'ETF flows', ts: '2026-11-28T08:00:00Z', observed: false } }
-    expect(evidenceView(web)).toEqual({ title: 'ETF flows', href: 'https://example.com/etf', meta: 'page dated Nov 28' })
+    // A day of this year shows no year (dayText), so the page's date follows the clock.
+    const year = new Date().getUTCFullYear()
+    const web: LedgerEvidence = { ...base, kind: 'web', source: { url: 'https://example.com/etf', title: 'ETF flows', ts: `${year}-01-01T08:00:00Z`, observed: false } }
+    expect(evidenceView(web)).toEqual({ title: 'ETF flows', href: 'https://example.com/etf', meta: 'page dated Jan 1' })
     const bad: LedgerEvidence = { ...base, kind: 'web', source: { url: 'javascript:alert(1)', title: '', ts: null, observed: false } }
     expect(evidenceView(bad)).toEqual({ title: 'javascript:alert(1)', href: null, meta: 'web' })
     const tape: LedgerEvidence = { ...base, kind: 'tape', source: { value: 1972.5, source: { label: 'Hyperliquid mark' }, ts: '2026-11-29T10:00:00Z' } }

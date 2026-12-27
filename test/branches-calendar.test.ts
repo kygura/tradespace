@@ -1,17 +1,18 @@
 // Branch calendar (src/branches/calendar.ts): the window applied to a branch, the backtest branches it offers, and the
 // route that runs one.
 import { describe, expect, test } from "bun:test";
-import { backtestBranches, CALENDAR_FROM, CALENDAR_TO, windowConfig } from "../src/branches/calendar.ts";
+import { backtestBranches, CALENDAR_FROM, calendarTo, windowConfig } from "../src/branches/calendar.ts";
 import type { BranchConfig } from "../src/branches/config.ts";
 import type { DailyClose } from "../src/branches/sim.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 
 const DAY = 86_400_000;
+const NOW = Date.parse("2027-03-04T09:00:00Z");
 const base: BranchConfig = { startDate: "2024-06-01", initialCapitalUsd: 1000, allocations: [{ coin: "BTC", weightPct: 100 }], rebalance: "none" };
 
 describe("windowConfig", () => {
-  test("a start before the window opens on Jan 1 2025 holding what the last earlier move bought; end is Dec 31 2026", () => {
+  test("a start before the window opens on Jan 1 2025 holding what the last earlier move bought; it ends today, whatever the year", () => {
     const c = windowConfig({
       ...base,
       endDate: "2025-03-01",
@@ -21,9 +22,9 @@ describe("windowConfig", () => {
         { date: "2025-02-01", allocations: [{ coin: "USDC", weightPct: 100 }] },
         { date: "2024-09-01", allocations: [{ coin: "ETH", weightPct: 100 }] },
       ],
-    });
+    }, NOW);
     expect(c.startDate).toBe(CALENDAR_FROM);
-    expect(c.endDate).toBe(CALENDAR_TO);
+    expect(c.endDate).toBe("2027-03-04");
     expect(c.allocations).toEqual([{ coin: "ETH", weightPct: 100 }]);
     expect(c.schedule).toEqual([{ date: "2025-02-01", allocations: [{ coin: "USDC", weightPct: 100 }] }]);
     expect(c.rollingWindowDays).toBe(0);
@@ -31,8 +32,8 @@ describe("windowConfig", () => {
   });
 
   test("a start inside the window stays; a move whose fill window straddles the start fills from the start", () => {
-    expect(windowConfig({ ...base, startDate: "2025-01-02" }).startDate).toBe("2025-01-02");
-    const c = windowConfig({ ...base, schedule: [{ date: "2024-12-20", until: "2025-01-20", at: "high", allocations: [{ coin: "USDC", weightPct: 100 }] }] });
+    expect(windowConfig({ ...base, startDate: "2025-01-02" }, NOW).startDate).toBe("2025-01-02");
+    const c = windowConfig({ ...base, schedule: [{ date: "2024-12-20", until: "2025-01-20", at: "high", allocations: [{ coin: "USDC", weightPct: 100 }] }] }, NOW);
     expect(c.allocations).toEqual(base.allocations);
     expect(c.schedule![0]!.date).toBe(CALENDAR_FROM);
     expect(c.schedule![0]!.until).toBe("2025-01-20");
@@ -65,7 +66,7 @@ describe("calendar route", () => {
     const run = await call(f, "POST", "/api/branches/calendar", { id: "backtest:flip-calendar" });
     expect(run.status).toBe(200);
     expect(run.body.config.startDate).toBe("2025-01-02");
-    expect(run.body.config.endDate).toBe(CALENDAR_TO);
+    expect([run.body.config.endDate, run.body.to]).toEqual([calendarTo(Date.now()), calendarTo(Date.now())]);
     expect(run.body.monthly[0].month).toBe("2025-01");
     expect(run.body.monthly.at(-1).month).toBe("2026-12");
     expect(run.body.moves.at(-1).date).toBe("2025-09-30");

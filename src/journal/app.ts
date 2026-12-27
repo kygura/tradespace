@@ -1313,7 +1313,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         throw e;
       }
     }
-    // Calendar view: one branch (a saved one or a 2025 backtest one) replayed January 2025 to December 2026
+    // Calendar view: one branch (a saved one or a 2025 backtest one) replayed January 2025 to today
     // (src/branches/calendar.ts). GET lists the branches it can show; POST { id } runs one. Nothing is saved.
     if (path === "/api/branches/calendar") {
       const saved = async (): Promise<CalendarSource[]> =>
@@ -1327,9 +1327,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
       const src = (await all()).find((x) => x.id === b?.id);
       if (!src) return bad("No such branch", 404);
-      const config = windowConfig(src.config);
-      if (Date.parse(config.startDate) > Date.now()) return bad(`This branch starts ${config.startDate}, after today`, 422);
       const now = Date.now();
+      const config = windowConfig(src.config, now);
+      if (Date.parse(config.startDate) > now) return bad(`This branch starts ${config.startDate}, after today`, 422);
       const { candles, notes } = await candleLoader()(config, now);
       try {
         return json(calendarPayload(src, config, runBranch(config, candles, now), notes, now));
