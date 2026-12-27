@@ -5,7 +5,6 @@
 //   bun run replay --days 120           less history (Hyperliquid serves at most 5000 candles, about 208 days of 1h)
 //   bun run replay --fee 0.15           round-trip fee in percent of notional
 //   bun run replay --horizon 72         hours until an idea that touched neither level is closed
-//   bun run replay --max-ideas 99       lift the scan's cap of three ideas per run
 //   bun run replay --json               the summary as JSON
 //   bun run replay --write              also write src/replay-summary.json, the file the idea text quotes
 import { writeFileSync } from "node:fs";
@@ -33,7 +32,6 @@ const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean) ?? C
 const days = Math.min(208, num("days", 200));
 const now = Math.floor(Date.now() / 3_600_000) * 3_600_000;
 const { summary, failed } = await runReplay(coins, (coin) => hlCandles(coin, "1h", days * 24, fetch, now), {
-  config: { ...DEFAULT_CONFIG, maxIdeas: num("max-ideas", DEFAULT_CONFIG.maxIdeas) },
   params: { feePct: num("fee", DEFAULT_REPLAY.feePct), horizonH: num("horizon", DEFAULT_REPLAY.horizonH) },
 });
 

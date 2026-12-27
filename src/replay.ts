@@ -64,7 +64,7 @@ export type ReplaySummary = {
   window: { from: string; to: string } | null;
   coins: string[];
   scans: number;
-  params: (ReplayParams & { minRR: number; maxIdeas: number }) | null;
+  params: (ReplayParams & { minRR: number }) | null;
   rows: StatRow[];
   limits: string[];
 };
@@ -256,7 +256,7 @@ export function replaySummary(all: Record<string, Bar[]>, opts: { config?: Confi
     window: runs.length ? { from: day(runs[0]!.t), to: day(runs.at(-1)!.t) } : null,
     coins: Object.keys(all),
     scans: runs.length,
-    params: { ...params, minRR: cfg.minRR, maxIdeas: cfg.maxIdeas },
+    params: { ...params, minRR: cfg.minRR },
     rows: summarize(graded, params).map((r) => ({ ...r, hitRate: r3(r.hitRate), meanRR: r3(r.meanRR), breakevenHitRate: r3(r.breakevenHitRate), meanNetR: r3(r.meanNetR), ci: [r3(r.ci[0]), r3(r.ci[1])] })),
     limits: REPLAY_LIMITS,
   };
@@ -269,7 +269,7 @@ export function renderReplay(s: ReplaySummary): string {
   const p = s.params;
   const out = [
     `replay · ${s.window ? `${s.window.from} .. ${s.window.to}` : "no scan hour covered"} · ${s.scans} scans · ${s.coins.length} coins (${s.coins.join(", ")})`,
-    `scan hours ${p.scanHoursUtc.join("/")} UTC · rank = score × R:R weight (full from ${p.minRR}) · top ${p.maxIdeas} per scan · fresh ideas only · exit at stop, target or ${p.horizonH}h · fee ${p.feePct}% round trip`,
+    `scan hours ${p.scanHoursUtc.join("/")} UTC · rank = score × R:R weight (full from ${p.minRR}) · every idea with a reward after its stop · fresh ideas only · exit at stop, target or ${p.horizonH}h · fee ${p.feePct}% round trip`,
     "",
     "setup            side     n  days   hit  breakeven  mean R:R   net R  95% interval",
   ];

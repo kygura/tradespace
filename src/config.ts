@@ -9,8 +9,6 @@ export type Config = {
   emergingSlots: number;
   /** A perp needs this much 24h notional volume (USD) to be an emerging candidate. */
   emergingMinVolumeUsd: number;
-  /** Max ideas reported per run. */
-  maxIdeas: number;
   /** The reward:risk from which an idea ranks at full weight; under it the rank shrinks smoothly (src/scan.ts rrWeight). No
    * hard line: ideas are never sent to the watchlist for a thin R:R alone. */
   minRR: number;
@@ -36,7 +34,6 @@ export const DEFAULT_CONFIG: Config = {
   core: [...CORE],
   emergingSlots: 5,
   emergingMinVolumeUsd: 25_000_000,
-  maxIdeas: 3,
   minRR: 2,
   trendSetups: ["breakout_1d"],
   thresholds: { returnZ: 2, rangeZ: 2.5, oiZ: 2, fundingZ: 2.5 },
