@@ -690,11 +690,12 @@ describe("config without a deploy", () => {
     expect(coinCandidates(snap(), {}, st, config.triggers).map((e) => e.kind)).toEqual(["edge"]);
     expect(coinCandidates(snap({ atrPct: { h1: 0.4, d1: 3 } }), {}, emptyWatchState(), config.triggers)).toEqual([]);
   });
-  test("profiles come from the one account list: active accounts only, with the plan path", async () => {
+  test("profiles come from the one account list: active accounts only, with the file on each firm's role", async () => {
     const { profilesFromFile } = await import("../src/desk/roster.ts");
     const text = await Bun.file(new URL("../test/fixtures/desk-accounts.json", import.meta.url)).text();
     const both = profilesFromFile(text, "2026-12-21T00:00:00Z");
-    expect(both.plan).toBe("docs/account-plan.md");
+    expect(both.roles).toBe("docs/account-plan.md");
+    expect(both).not.toHaveProperty("plan");
     expect(both.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
     expect(both.accounts[0]).toMatchObject({ platform: "breakout", status: "active", size: 10000, floor: 9500, riskPctPerTrade: 0.5, riskUsdPerTrade: 50, maxOpenTrades: 2, minRR: 2 });
     const j = JSON.parse(text);

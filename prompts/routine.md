@@ -47,13 +47,26 @@ With `-H "Authorization: Bearer $KEY"`, once per run:
 - `GET /api/v1/macro`: `{asOf, lines[], tells{on,of,items[]}, gaps[], cachedAt?}`, cached 30 min, `?fresh=1` refetches.
 - `GET /api/v1/thesis?status=open`, then `GET /api/v1/thesis/asset/<COIN>` for each asset in play (404: none).
 - `GET /api/v1/frames`: the HTF and LTF documents, each with `due`, and `sources`.
+- `GET /api/v1/inbox`: the live setups, and `GET /api/v1/goals/five-year`: the plan's proposals. With the zones, these are the plan orders (Levels, below).
 - `GET /api/public/accounts`: the only list of live accounts, each with `balance`, `targetEquity`, `floorEquity`, `dailyLossEquity`, `riskPctPerTrade`, `riskUsdPerTrade`, `maxOpenTrades` and `minRR`. Never size for or route to one in `breached` or one named anywhere else. Empty list: no orders. `figures: false` means the key was not read, so nothing can be sized in dollars.
 - `GET /api/v1/tape` when a call touches BTC, ETH or a coin in its `movers`.
 - `GET /api/v1/cases?review_due=1&limit=3`: ended trades that need a reason (`setups.md`).
 
-From fresh main (`git fetch origin main`, then `git show origin/main:<path>` and `git ls-tree --name-only origin/main <dir>/`): `docs/account-plan.md`, `radar/zones.json`, `radar/assets.json`, `radar/config.json` if present, open `narratives/*.json`, and the newest `docs/theses/` on the assets in play.
+From fresh main (`git fetch origin main`, then `git show origin/main:<path>` and `git ls-tree --name-only origin/main <dir>/`): `docs/account-plan.md` (what each firm is for and its rules, no levels), `radar/zones.json`, `radar/assets.json`, `radar/config.json` if present, open `narratives/*.json`, and the newest `docs/theses/` on the assets in play, for background only.
 
 If a read fails, carry on without it. A source marked STALE, `n/a` or listed in `gaps` is missing: say unknown, never fill it from a search or a guess.
+
+## Levels
+
+Every entry, stop, target, ladder or zone you use comes from one of these. Give a plan order's source and date when you quote it:
+
+- this run's market data: price, 4H and daily structure, clusters;
+- the frames and the live claims of an open thesis;
+- a plan order that still stands: a setup in the inbox that is `logged`, `armed` or `held`; a goal `proposal` node that is `active`, whose text doesn't park it and none of whose checks says it is off (its date is `lastReviewedAt`, else `createdAt`); a zone or line in `radar/zones.json` that has not lapsed.
+
+A file under `docs/` is never a source for a level, even when it names one, and neither is an older run's summary. When these disagree, the newest date wins: say so.
+
+When all three plan sources were read and nothing in them stands, write "No plan order stands." in the summary, and don't fill the gap from a file or from memory. When one could not be read, say which instead: that is unknown, not none.
 
 ## Check
 
@@ -78,9 +91,9 @@ Positions first, any without a stop before the rest. Then one verdict per signal
 
 A narrative never picks a side, vetoes a trade or creates one. Compare it only with a trade on the same horizon, and check its tells first.
 
-Orders for the owner, when a signal earned a take or price is within one daily ATR of a plan order or zone that still stands:
+Orders for the owner, when a signal earned a take or price is within one daily ATR of a plan order that still stands (Levels):
 
-- Per account from `profiles`, routed by role in `docs/account-plan.md`: side, limit entries, stop, target, size, R:R. No R:R cutoff. If a profile lacks a number you need, say which.
+- Per account from `profiles`, routed by the firm's role in `docs/account-plan.md` (the role only, never a level): side, limit entries, stop, target, size, R:R. No R:R cutoff. If a profile lacks a number you need, say which.
 - Put the entry beyond an unswept pocket and the stop outside the next one, using ATR and the clusters for distance. Previews and submits read the clusters again and name one that the stop or entry sits at (`warnings`, `market`): move the stop past it and size down. An account on auto refuses a stop at a cluster unless the trade carries `stop_at_cluster` (`prompts/routine/setups.md`). Give it only when the stop belongs there, never to get past the refusal.
 - Never opposite positions on two accounts, correlated assets included.
 - `blockedBy` or `blocked`: the coin is cooling down after a stop-out, so no order.
@@ -112,8 +125,9 @@ An item with `rang` is one the server already sent to the owner's phone, at that
 1. First line: what the owner has to do, or "Nothing to act on.", then the window now and the next one with its UTC time.
 2. What needs the owner, in this order, one line each: limit breach; position without a stop; manual order ticket, verbatim; thesis break; order awaiting approval, with its expiry and "approve on the Today page"; failed order, halt or server problem; fills, stops and guard changes; gate change.
 3. One line per coin with a take, a watch or a live plan: price, what each side with a setup waits for, limit, stop, target, R:R, and what cancels it. An order to place now has its account and size on a line of their own, so the levels can go on the relay.
-4. One line for headlines, and one for narratives, theses, goals or thresholds that changed.
-5. A step that failed: what, and what the owner should do.
+4. "No plan order stands." when none does, or which plan source could not be read.
+5. One line for headlines, and one for narratives, theses, goals or thresholds that changed.
+6. A step that failed: what, and what the owner should do.
 
 Leave out passes, unchanged items, balances that did not move, housekeeping, and tools, acks, commits or files unless one failed. Format:
 

@@ -179,5 +179,5 @@ export type AccountProfile = {
   [k: string]: unknown;
 };
 /** `plan`: the repo path of the account plan (roles, payout cadence), passed to the reader with every signal. */
-export type Profiles = { updatedAt?: string; plan?: string; accounts: AccountProfile[] };
+export type Profiles = { updatedAt?: string; roles?: string; accounts: AccountProfile[] };
 

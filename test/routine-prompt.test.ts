@@ -28,6 +28,20 @@ describe("the routine's prompt", () => {
     for (const t of [main, ...refs.map(read)]) for (const [f] of t.matchAll(/(?:prompts|docs)\/[\w/-]+\.md/g)) expect([f, existsSync(new URL(f, root))]).toEqual([f, true]);
   });
 
+  test("levels come from the app's dated records, never from a file in docs/", () => {
+    const levels = main.slice(main.indexOf("## Levels"), main.indexOf("## Check"));
+    for (const w of ["`docs/` is never a source for a level", "No plan order stands.", "unknown, not none"]) expect(levels).toContain(w);
+    for (const w of ["GET /api/v1/inbox", "GET /api/v1/goals/five-year", "GET /api/v1/frames"]) expect(main).toContain(w);
+    for (const t of [main, read("prompts/brief.md"), ...refs.map(read)]) expect(t).not.toContain("docs/history");
+  });
+
+  test("the account plan holds no price level", () => {
+    const plan = read("docs/account-plan.md");
+    // 53.3K, 61.7-66K, 62,800: a decimal K, a K range, or a five-digit price with no dollar sign (account sizes are 100K, balances $).
+    expect(plan.match(/\b\d+\.\d+K\b|\b\d+(\.\d+)?-\d+(\.\d+)?K\b|(?<![$\d,])\b\d{2,3},\d{3}\b/g)).toBeNull();
+    expect(plan).not.toMatch(/\b(stop|daily close|entry|target) (near |over |under |at )?\d/i);
+  });
+
   test("covers every desk event the queue can carry", () => {
     const events = file("events");
     expect(DESK_KINDS.filter((k) => !events.includes(`\`${k}\``) && !events.includes(`## ${k}`))).toEqual([]);

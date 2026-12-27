@@ -720,8 +720,8 @@ A zone or line is a view of one market on one day: it lapses at its `validUntil`
 The desk writes its live list (the file plus the Propr accounts its API lists) to the store as `desk:roster` at start
 and after each hourly Propr read; the watch carries that while it is under 3 hours old, else the file's active accounts
 alone. Each entry has the account's id, platform, label, status, size, stage, broker, target, floor, daily loss, risk
-per trade (% and $), max open trades, min R:R and leverage, and the top-level `plan` names the account plan
-(`docs/account-plan.md`: each account's role and payout cadence). `radar/profiles.json`, the hand-kept copy this
+per trade (% and $), max open trades, min R:R and leverage, and the top-level `roles` names
+`docs/account-plan.md` (what each firm is for and its rules; no levels). `radar/profiles.json`, the hand-kept copy this
 replaced, is gone (21 Dec 2026).
 
 ## Set up

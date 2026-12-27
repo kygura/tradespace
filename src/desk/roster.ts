@@ -11,7 +11,8 @@ import type { DeskAccount } from "./types.ts";
 export const ROSTER_KEY = "desk:roster";
 /** Older than this, the desk's copy is ignored and the file is read instead (the desk re-reads Propr hourly). */
 export const ROSTER_MAX_AGE_MS = 3 * 3_600_000;
-export const ACCOUNT_PLAN = "docs/account-plan.md";
+/** What each firm is for, and its rules. It holds no levels, so it goes out as `roles` and not as a plan. */
+export const ACCOUNT_ROLES = "docs/account-plan.md";
 
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
 
@@ -43,7 +44,7 @@ export function accountProfile(a: DeskAccount): Profiles["accounts"][number] {
 
 /** The profiles the routine gets: active accounts only. */
 export function rosterProfiles(accounts: DeskAccount[], at: string): Profiles {
-  return { updatedAt: at, plan: ACCOUNT_PLAN, accounts: activeAccounts(accounts).map(accountProfile) };
+  return { updatedAt: at, roles: ACCOUNT_ROLES, accounts: activeAccounts(accounts).map(accountProfile) };
 }
 
 /** From the account file's text alone (no Propr API accounts: the desk's copy carries those). */
