@@ -177,7 +177,7 @@ describe("statistics", () => {
 
   test("zero edge: on driftless random walks no setup's net R interval sits above zero", () => {
     const coins = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`W${i}`, walk(100 + i, 125, 50)]));
-    const s = replaySummary(coins, { config: { ...DEFAULT_CONFIG, maxIdeas: 99 }, now: T0 });
+    const s = replaySummary(coins, { now: T0 });
     const all = s.rows.filter((r) => r.side === "all");
     expect(all.reduce((a, r) => a + r.n, 0)).toBeGreaterThan(30);
     for (const r of all) expect(r.ci[0]).toBeLessThanOrEqual(0);
@@ -191,7 +191,7 @@ describe("evidence line and the injected fetch", () => {
     window: { from: "2026-06-17", to: "2026-11-18" },
     coins: ["BTC"],
     scans: 600,
-    params: { scanHoursUtc: [9, 13, 17, 21], historyDays: 45, horizonH: 72, feePct: 0.15, minClusters: 30, bootstrap: 2000, seed: 7, minRR: 2, maxIdeas: 3 },
+    params: { scanHoursUtc: [9, 13, 17, 21], historyDays: 45, horizonH: 72, feePct: 0.15, minClusters: 30, bootstrap: 2000, seed: 7, minRR: 2 },
     rows: [
       { setup: "fade_extension", side: "all", n: 500, clusters: 120, hitRate: 0.17, meanRR: 3.5, breakevenHitRate: 0.22, meanNetR: -0.17, ci: [-0.41, 0.15], insufficient: false },
       { setup: "sweep_reclaim", side: "all", n: 9, clusters: 7, hitRate: 0.33, meanRR: 3, breakevenHitRate: 0.25, meanNetR: 0.3, ci: [-0.5, 1.1], insufficient: true },
@@ -264,15 +264,15 @@ describe("no hard R:R line between ideas and the watchlist", () => {
     expect(rrWeight(-0.5, DEFAULT_CONFIG)).toBe(0);
   });
 
-  test("an idea under 2:1 is reported, not sent to the watchlist; only no reward or the cap sends one there", () => {
+  test("an idea under 2:1 is reported, not sent to the watchlist; only no reward sends one there, and nothing limits how many are reported", () => {
     const thin = idea({ coin: "A", rr: 1.6, score: 5 });
     const none = idea({ coin: "B", rr: 0, score: 9 });
     const r = selectIdeas([thin, none], () => 0.01, {}, 0, DEFAULT_CONFIG);
     expect(r.ideas.map((i) => i.coin)).toEqual(["A"]);
     expect(r.watch.map((w) => [w.coin, w.why])).toEqual([["B", "R:R 0.00: no reward after the stop"]]);
-    const many = [1, 2, 3, 4].map((n) => idea({ coin: `C${n}`, rr: 1.5, score: n }));
-    const capped = selectIdeas(many, () => 0.01, {}, 0, DEFAULT_CONFIG);
-    expect(capped.ideas.map((i) => i.coin)).toEqual(["C4", "C3", "C2"]);
-    expect(capped.watch.map((w) => w.why)).toEqual(["beyond the idea cap"]);
+    const many = Array.from({ length: 12 }, (_, n) => n + 1).map((n) => idea({ coin: `C${n}`, rr: 1.5, score: n }));
+    const all = selectIdeas(many, () => 0.01, {}, 0, DEFAULT_CONFIG);
+    expect(all.ideas.map((i) => i.coin)).toEqual(many.map((i) => i.coin).reverse());
+    expect(all.watch).toEqual([]);
   });
 });

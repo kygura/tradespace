@@ -44,7 +44,7 @@ export type CoinData = {
 };
 
 export type Signal = {
-  kind: "price_deviation" | "oi_collapse" | "funding_extreme" | "funding_divergence" | "squeeze_loading" | "liq_flush" | "liquidity_sweep" | "range_breakout" | "trend_pullback" | "flow_event";
+  kind: "price_deviation" | "oi_collapse" | "funding_extreme" | "funding_divergence" | "squeeze_loading" | "liq_flush" | "liquidity_sweep" | "trend_pullback" | "flow_event";
   /** The class it counts toward for confluence. */
   source: "price" | "positioning" | "flow";
   /** Signed: + means the reading points up (price stretched up, funding positive, OI up). */
@@ -89,7 +89,7 @@ export type Features = {
 export type Idea = {
   coin: string;
   side: "long" | "short";
-  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading" | "sweep_reclaim" | "balance_breakout" | "trend_pullback" | "climax_follow";
+  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading" | "sweep_reclaim" | "trend_pullback" | "climax_follow";
   /** The timeframe the setup is read on ("4h", "1D", "1D trend, 4h entry", or "1h trigger, 72h hold"); HTF and LTF are separate views. */
   tf?: string;
   thesis: string;

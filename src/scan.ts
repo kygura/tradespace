@@ -81,7 +81,7 @@ export function bestIdea(ideas: Idea[], cfg: Config): Idea | undefined {
 }
 
 /** One run's candidates (one per coin) into the idea list and the watchlist: by rank (score weighed by R:R, no hard R:R
- * line) and the idea cap, with a repeat marked when the same coin, side and setup was reported inside 12h within one ATR
+ * line). Every one with a reward after its stop is reported, however many there are, with a repeat marked when the same coin, side and setup was reported inside 12h within one ATR
  * of this entry. Only an idea with no reward after its stop (R:R 0 or less) goes to the watchlist for its R:R. Returns the
  * `sent` record for the next run. The replay (src/replay.ts) calls this too, so both paths rank and dedupe alike. */
 export function selectIdeas(candidates: Idea[], atrOf: (coin: string) => number, prevSent: State["sent"], now: number, cfg: Config): { ideas: Idea[]; watch: Report["watch"]; sent: State["sent"] } {
@@ -90,7 +90,7 @@ export function selectIdeas(candidates: Idea[], atrOf: (coin: string) => number,
   const watch: Report["watch"] = [];
   for (const c of [...candidates].sort((a, b) => rankOf(b, cfg) - rankOf(a, cfg))) {
     const w = rrWeight(c.rr, cfg);
-    if (w > 0 && ideas.length < cfg.maxIdeas) {
+    if (w > 0) {
       const idea = { ...c };
       const key = `${idea.coin}:${idea.side}:${idea.setup}`;
       const seen = sent[key];
@@ -98,8 +98,7 @@ export function selectIdeas(candidates: Idea[], atrOf: (coin: string) => number,
       if (!idea.repeat) sent[key] = { t: now, entry: idea.entry };
       ideas.push(idea);
     } else {
-      const why = w > 0 ? "beyond the idea cap" : `R:R ${c.rr.toFixed(2)}: no reward after the stop`;
-      watch.push({ ...c, why });
+      watch.push({ ...c, why: `R:R ${c.rr.toFixed(2)}: no reward after the stop` });
     }
   }
   return { ideas, watch: watch.slice(0, 5), sent };

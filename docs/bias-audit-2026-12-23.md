@@ -53,7 +53,7 @@ a trade at a range edge could use 10x and now stops at 3x. The desk's size steps
 | --- | --- |
 | Account and firm limits, stop and order safety, data age and sources | Safety, not a market view. |
 | A setup with no crowd line, the owner's included: against a crowd it waits until the crowd breaks | The rule of 8 Dec, kept so the owner's setups work as they do now. Add `crowd` to a setup and the line decides instead. |
-| `trendSetups` in `src/config.ts`: only the 1d breakout is proposed | An on/off list that works both ways. It was picked from a replay, which is a view on what works. **The owner's call.** |
+| `trendSetups` in `src/config.ts`: which trend setups are proposed | An on/off list that works both ways. It was picked from a replay, which is a view on what works. The breakout setup was removed at the owner's word on 27 Dec 2026; the pullback stays off. |
 | `docs/account-plan.md`: long-only once a cycle hold is open, no crypto short beside it | The owner's plan, in the owner's words. |
 | On-chain labels (`src/chain/signals.ts`), such as 3% weekly loss is "capitulation" | Labels on a page. A conjecture reads the raw series against its own past year, not the label. |
 | Macro tells (`src/macro.ts`) | They only count risk-off. They decide no trade, and the prompt now says that none on is no reason for a long. |

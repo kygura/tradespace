@@ -1,6 +1,6 @@
 # tradespace
 
-A proactive radar for crypto perps. Every run it reads public market data, looks for the dislocations that make an asymmetric trade, and proposes at most three ideas, each with an entry, a structural invalidation, a target and the R:R between them. The scanner itself never places orders and needs no keys. Around it are a journal, a trading desk and an execution engine that can send orders to prop accounts, each account in its own mode (dry until you switch it); they run on one server (`docs/server.md`) with a web page in front.
+A proactive radar for crypto perps. Every run it reads public market data, looks for the dislocations that make an asymmetric trade, and proposes every idea that qualifies, best first, each with an entry, a structural invalidation, a target and the R:R between them. The scanner itself never places orders and needs no keys. Around it are a journal, a trading desk and an execution engine that can send orders to prop accounts, each account in its own mode (dry until you switch it); they run on one server (`docs/server.md`) with a web page in front.
 
 The scanner began as that half of [hypertrade](https://github.com/kygura/hypertrade): the same Hyperliquid calls, robust statistics (median, MAD sigma) and score shape (surprise × confluence).
 
@@ -42,16 +42,15 @@ Stops are never tighter than 0.75 ATR (1h), so a tight stop can't inflate R:R. T
 
 **Volatility**: every idea says how its stop compares with a normal day's range for that coin, and what size follows. The same daily read (ATR 14, realized volatility over 7d, 14d and 30d, DVOL, each ranked on the coin's own past year) is in the desk snapshot, the relay, the desk agent's context and Today (`docs/volatility.md`). It informs only.
 
-**Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`). It measures how unusual the reading is, not how good the trade is. R:R is not in it: stop and target both come off the stretch, so the quoted R:R grows with the same move that makes the z, and in the replay the ideas quoted at the highest R:R reached their target least often. R:R is still shown, and it weighs the rank without a hard line: rank = score × min(1, (R:R / 2)²). Best idea per coin (the highest rank), top three per run. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
+**Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`). It measures how unusual the reading is, not how good the trade is. R:R is not in it: stop and target both come off the stretch, so the quoted R:R grows with the same move that makes the z, and in the replay the ideas quoted at the highest R:R reached their target least often. R:R is still shown, and it weighs the rank without a hard line: rank = score × min(1, (R:R / 2)²). Best idea per coin (the highest rank); every one is reported, best first, with no limit on how many. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
 
 ### Replay
 
-`bun run replay` walks about 200 days of Hyperliquid 1h candles forward and reports what the scanner's own ideas did next. At each scan hour (9, 13, 17, 21 UTC) every coin is cut to what the scan would have seen (bars closed before that hour plus the hour's open as the mark), run through the same `computeFeatures`, `detectSignals`, `buildIdeas` and the scan's own ranking, cap and 12h repeat rule, and each fresh idea is graded on 1h bars: first touch of stop or target (the stop when one bar holds both), else the close after 72h, net of a 0.15% round-trip fee. Per setup and side it prints n, UTC-day clusters, hit rate, the breakeven hit rate at the mean quoted R:R, and the mean net R with a 95% interval that resamples whole days. Under 30 day clusters a row is marked insufficient. It prints numbers, not a verdict.
+`bun run replay` walks about 200 days of Hyperliquid 1h candles forward and reports what the scanner's own ideas did next. At each scan hour (9, 13, 17, 21 UTC) every coin is cut to what the scan would have seen (bars closed before that hour plus the hour's open as the mark), run through the same `computeFeatures`, `detectSignals`, `buildIdeas` and the scan's own ranking and 12h repeat rule, and each fresh idea is graded on 1h bars: first touch of stop or target (the stop when one bar holds both), else the close after 72h, net of a 0.15% round-trip fee. Per setup and side it prints n, UTC-day clusters, hit rate, the breakeven hit rate at the mean quoted R:R, and the mean net R with a 95% interval that resamples whole days. Under 30 day clusters a row is marked insufficient. It prints numbers, not a verdict.
 
 ```bash
 bun run replay                 # default list: the core coins plus nine liquid perps
 bun run replay --coins BTC,ETH --days 120 --fee 0.15 --horizon 72
-bun run replay --max-ideas 99  # lift the three-per-run cap
 bun run replay --write         # also rewrite src/replay-summary.json
 ```
 
