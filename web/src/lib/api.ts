@@ -1,5 +1,6 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
+import type { AskView } from '../../../src/ask/service.ts'
 import type { EvalView } from '../../../src/eval/service.ts'
 import type { VerdictsView } from '../../../src/verdicts/read.ts'
 import type { CalibrationReport, ForcedView, ManualSetup } from './timing'
@@ -96,7 +97,7 @@ export const plans = {
   /** Removes a draft; a placed plan stays. */
   remove: (id: string) => api<{ state: DeskState }>(`/api/plans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /**
-   * Researches a saved plan once (docs/research-spec.md, plan research): a minute or two. 409 while running or done,
+   * Researches a saved plan once (docs/research-spec.md, plan research): a few minutes. 409 while running or done,
    * 503 when research is off, 502 when the run failed (the plan says why), 404 on an older server. The answer's
    * fields are read defensively: `state` when the server sends it, otherwise the desk refreshes.
    */
@@ -213,6 +214,14 @@ export type ProprProposal = ProprScanProposal | ProprAgentProposal | ProprEngine
 /** An account's mode (src/engine/modes.ts): an account with none stored is dry. */
 export type AccountMode = 'dry' | 'approve' | 'auto'
 
+/** Who does Claude's work on the desk (src/ask/backend.ts), and what the server has set up for it. */
+export type AiChoice = 'auto' | 'routine' | 'api'
+export type AiSettings = { choice: AiChoice; api: boolean; routine: boolean }
+export const aiSettings = {
+  get: () => api<AiSettings>('/api/ai-settings'),
+  set: (choice: AiChoice) => api<AiSettings>('/api/ai-settings', { method: 'PUT', body: { choice } }),
+}
+
 export const proprApi = {
   proposals: () => api<{ modes: Record<string, AccountMode>; items: ProprProposal[] }>('/api/propr/proposals'),
   /** The accounts the desk sizes for (keyless list): id and label. */
@@ -276,9 +285,9 @@ export const framesApi = {
 export const research = {
   /** The latest note and review. An older server answers 404. */
   get: () => api<ResearchFeed>('/api/research'),
-  /** Runs the weekly review now (a minute or two). 409 while one runs, 429 when the last is recent, 503 when off. The
+  /** Runs the weekly review now: the review, or the running question when the routine writes it. 409 while one runs, 429 when the last is recent, 503 when off. The
    *  daily note has no button: it arrives on its schedule only. */
-  review: () => api<{ review: WeeklyReview }>('/api/research/review', { method: 'POST', body: {} }),
+  review: () => api<{ review?: WeeklyReview; ask?: AskView }>('/api/research/review', { method: 'POST', body: {} }),
 }
 
 // ---- Intel (docs/intel-spec.md): the living regime thesis, read only; rewritten on its schedule. ----
@@ -287,6 +296,8 @@ export interface IntelFeed {
   enabled: boolean
   thesis: RegimeThesis | null
   history: HistoryEntry[]
+  /** The last rewrite the desk asked for. Absent on an older server. */
+  ask?: AskView | null
 }
 
 export const intel = {
@@ -323,11 +334,11 @@ type GoalIndexRow = import('../../../src/goals/store.ts').GoalIndexRow
 
 export const goalsApi = {
   list: () => api<{ goals: GoalIndexRow[]; chat: boolean }>('/api/goals'),
-  get: (id: string) => api<{ goal: GoalView; chat: GoalChatTurn[]; chatEnabled: boolean }>(`/api/goals/${encodeURIComponent(id)}`),
+  get: (id: string) => api<{ goal: GoalView; chat: GoalChatTurn[]; chatEnabled: boolean; ask?: AskView | null }>(`/api/goals/${encodeURIComponent(id)}`),
   create: (title: string, statement: string, decompose: boolean) =>
-    api<{ goal: GoalDoc; reply?: string; changes?: string[] }>('/api/goals', { body: { title, statement, decompose } }),
+    api<{ goal: GoalDoc; ask?: AskView; error?: string }>('/api/goals', { body: { title, statement, decompose } }),
   revise: (id: string, reason: string, ops: unknown[]) => api<{ goal: GoalDoc; changes: string[] }>(`/api/goals/${encodeURIComponent(id)}/revise`, { body: { reason, ops } }),
-  chat: (id: string, text: string) => api<{ reply: string; changes: string[]; goal: GoalDoc }>(`/api/goals/${encodeURIComponent(id)}/chat`, { body: { text } }),
+  chat: (id: string, text: string) => api<{ ask?: AskView }>(`/api/goals/${encodeURIComponent(id)}/chat`, { body: { text } }),
   remove: (id: string) => api<{ ok: true }>(`/api/goals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }
 

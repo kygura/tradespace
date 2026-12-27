@@ -178,23 +178,8 @@ AGENT_KEY = { secret = true }
 # ANTHROPIC_API_KEY = { secret = true }
 # CRON_SECRET = { secret = true }
 
-# Crons now on GitHub Actions (research.yml, intel.yml, watch-replay.yml). Same UTC times. Uncomment one only after
-# disabling its workflow.
-# [jobs.research-note]
-# service = "desk"
-# schedule = "13 7 * * *"
-# command = "bun run research note"
-#
-# [jobs.research-review]
-# service = "desk"
-# schedule = "43 7 * * 1"
-# command = "bun run research review"
-#
-# [jobs.intel-update]
-# service = "desk"
-# schedule = "53 6 * * *"
-# command = "bun run intel update"
-#
+# The desk note, the review and the regime thesis are started by the server itself (src/ask/schedule.ts).
+# Cron now on GitHub Actions (watch-replay.yml). Same UTC time. Uncomment it only after disabling its workflow.
 # [jobs.watch-replay]
 # service = "desk"
 # schedule = "17 5 * * 1"

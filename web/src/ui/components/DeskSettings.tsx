@@ -1,6 +1,7 @@
-// Each account's mode and the auto-trader's settings, on Agents.
+// Each account's mode, the auto-trader's settings and how Claude answers, on Agents.
 import { useEffect, useState } from 'react'
-import { api, errText, proprApi, type AccountMode } from '../../lib/api'
+import { AI_LABEL, aiNow } from '../../lib/ai-settings'
+import { aiSettings, api, errText, proprApi, type AccountMode, type AiChoice, type AiSettings } from '../../lib/api'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ago } from '../../lib/num'
 import { useProposals } from '../../lib/proposals'
@@ -9,7 +10,7 @@ import { useDesk } from '../../lib/desk'
 import { Button } from './Button'
 import { FoldPanel } from './Panel'
 
-/** Both, read and saved with the rest of the desk. */
+/** All of them, read and saved with the rest of the desk. */
 export function DeskSettingsPanels({ open = true }: { /** The account modes start open. */ open?: boolean }) {
   const { today, loadToday, setTodaySettings } = useDesk()
   const proposals = useProposals()
@@ -26,7 +27,51 @@ export function DeskSettingsPanels({ open = true }: { /** The account modes star
           proposals.refetch()
         }}
       />
+      <HowClaudeAnswers />
     </>
+  )
+}
+
+/** The API, the Claude routine or the API first (src/ask/backend.ts). Saved as it is picked. */
+function HowClaudeAnswers() {
+  const [doc, setDoc] = useState<AiSettings | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    aiSettings.get().then(setDoc, (e) => setError(errText(e)))
+  }, [])
+  const set = async (choice: AiChoice) => {
+    setBusy(true)
+    setError(null)
+    try {
+      setDoc(await aiSettings.set(choice))
+    } catch (e) {
+      setError(`Not saved: ${errText(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <FoldPanel title="How Claude answers">
+      <div className="p-[var(--panel-pad)] flex flex-col gap-3">
+        <p className="m-0 text-sm text-text-muted max-w-[90ch]">
+          Who writes the notes, reviews, plan research and the regime, answers in Goals and Simulate, reads screenshots and edits journal entries. Trading and the desk’s own decisions don’t use this.
+        </p>
+        <label className="field">
+          <span className="label">Answered by</span>
+          <select value={doc?.choice ?? 'auto'} disabled={!doc || busy} onChange={(e) => set(e.target.value as AiChoice)}>
+            {(['auto', 'routine', 'api'] as const).map((c) => (
+              <option key={c} value={c}>
+                {AI_LABEL[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span aria-live="polite" className={`text-sm ${error ? 'text-red-text' : 'text-text-secondary'}`}>
+          {error ?? (doc ? aiNow(doc) : 'Loading…')}
+        </span>
+      </div>
+    </FoldPanel>
   )
 }
 

@@ -7,6 +7,7 @@
 // be tried once more (two attempts in all). A "running" one older than 6 minutes counts as failed (the request died).
 // Same machinery as the note (src/research/note.ts): streamed call, web search, structured output with the two-call
 // fallback, and only URLs that came back from the search kept as sources.
+import { apiKey, outOfCredit } from "../ask/backend.ts";
 import { regimeFit } from "../journal/regime.ts";
 import { thesisStale, type Thesis } from "../journal/thesis.ts";
 import { userTheses } from "../thesis/legacy.ts";
@@ -28,6 +29,8 @@ export const PLAN_RESEARCH_MAX_ATTEMPTS = 2;
 export const PLAN_RESEARCH_STALE_MS = LOCK_STALE_MS;
 export const NO_THESIS = "No thesis for this coin.";
 export const STALE_ERROR = "Research stopped without an answer (nothing came back within 6 minutes).";
+
+const NEVER_CAME = "Claude never answered.";
 
 export const PLAN_SEARCH: WebSearchTool = { type: "web_search_20260209", name: "web_search", max_uses: 5 };
 
@@ -200,6 +203,8 @@ const startedAt = (p: Plan) => (p.research_started ? Date.parse(p.research_start
 /** "running" older than 6 minutes (or with no start time) reads as "failed". */
 export function researchStatus(p: Plan, now: number): PlanResearchStatus {
   if (p.research_status !== "running") return p.research_status;
+  const until = p.research_until ? Date.parse(p.research_until) : NaN;
+  if (Number.isFinite(until)) return now < until ? "running" : "failed";
   const at = startedAt(p);
   return Number.isFinite(at) && now - at < PLAN_RESEARCH_STALE_MS ? "running" : "failed";
 }
@@ -207,7 +212,7 @@ export function researchStatus(p: Plan, now: number): PlanResearchStatus {
 /** The plan as the desk sees it: a stale "running" shown as "failed" with the reason. */
 export function planView(p: Plan, now: number): Plan {
   const s = researchStatus(p, now);
-  return s === p.research_status ? p : { ...p, research_status: s, research_error: p.research_error ?? STALE_ERROR };
+  return s === p.research_status ? p : { ...p, research_status: s, research_error: p.research_error ?? (p.research_until ? NEVER_CAME : STALE_ERROR) };
 }
 
 /** Why this plan can't be researched now (status code and message), or null when it can. */
@@ -224,13 +229,14 @@ export type PlanResearchOutcome =
   | { kind: "missing" }
   | { kind: "blocked"; status: 400 | 409; error: string }
   | { kind: "done"; plan: Plan }
-  | { kind: "failed"; plan: Plan | null; error: string };
+  | { kind: "failed"; plan: Plan | null; error: string; /** The API account has no credits and the routine can be asked instead. */ handOver: boolean };
 
-/** Claim the plan (status running), research it, write the result (done) or the reason (failed). The Claude call runs
- * outside the journal's change chain, so the desk keeps working while it runs. */
-export async function researchPlan(id: string, deps: ResearchDeps, now = Date.now()): Promise<PlanResearchOutcome> {
+type Claim = { kind: "claimed"; plan: Plan } | { kind: "missing" } | { kind: "blocked"; status: 400 | 409; error: string };
+
+/** Marks the plan as being researched, unless it can't be now. `until`: when this attempt counts as failed. */
+export async function claimPlan(id: string, journal: ResearchDeps["journal"], now: number, until: string | null = null): Promise<Claim> {
   const missing = Symbol("missing");
-  const claimed = await deps.journal.update((d) => {
+  const claimed = await journal.update((d) => {
     const x = d.plans.find((y) => y.id === id);
     if (!x) return missing;
     const block = researchBlocked(x, now);
@@ -239,36 +245,48 @@ export async function researchPlan(id: string, deps: ResearchDeps, now = Date.no
     x.research_error = null;
     x.research_attempts = (x.research_attempts ?? 0) + 1;
     x.research_started = new Date(now).toISOString();
+    x.research_until = until;
     return structuredClone(x);
   });
   if (claimed === missing) return { kind: "missing" };
-  if ("error" in claimed) return { kind: "blocked", ...claimed };
+  return "error" in claimed ? { kind: "blocked", ...claimed } : { kind: "claimed", plan: claimed };
+}
 
-  const finish = (fn: (x: Plan) => void) =>
-    deps.journal.update((d) => {
-      const x = d.plans.find((y) => y.id === id);
-      // Left alone if the plan was deleted, or a later attempt took it over.
-      if (!x || x.research_started !== claimed.research_started) return x ? structuredClone(x) : null;
-      fn(x);
-      return structuredClone(x);
-    });
+/** Writes how the attempt that began at `started` ended: the research, or why there is none. Left alone if a later
+ * attempt took the plan over; null when the plan is gone. */
+export function finishPlan(id: string, started: string | null, journal: ResearchDeps["journal"], end: { research: PlanResearch } | { error: string; /** The attempt never began, so it is not one of the two. */ uncounted?: boolean }): Promise<Plan | null> {
+  return journal.update((d) => {
+    const x = d.plans.find((y) => y.id === id);
+    if (!x) return null;
+    if (x.research_started !== started) return structuredClone(x);
+    if ("research" in end) x.research = end.research;
+    x.research_status = "research" in end ? "done" : "failed";
+    x.research_error = "research" in end ? null : end.error.slice(0, 500);
+    x.research_until = null;
+    if ("error" in end && end.uncounted) x.research_attempts = Math.max(0, x.research_attempts - 1);
+    return structuredClone(x);
+  });
+}
+
+/** Claim the plan (status running), research it, write the result (done) or the reason (failed). The Claude call runs
+ * outside the journal's change chain, so the desk keeps working while it runs. */
+export async function researchPlan(id: string, deps: ResearchDeps & { /** The routine may take over. */ fallback?: boolean }, now = Date.now()): Promise<PlanResearchOutcome> {
+  const claim = await claimPlan(id, deps.journal, now);
+  if (claim.kind !== "claimed") return claim;
+  const claimed = claim.plan;
+  const finish = (end: Parameters<typeof finishPlan>[3]) => finishPlan(id, claimed.research_started, deps.journal, end);
 
   try {
-    const call = deps.messagesStream ?? sdkStream(deps.env.ANTHROPIC_API_KEY?.trim() ?? "", { kv: deps.journal.kv, env: deps.env });
+    const call = deps.messagesStream ?? sdkStream(apiKey(deps.env) ?? "", { kv: deps.journal.kv, env: deps.env });
     const ctx = await gatherPlanContext(claimed, deps, now);
     const research = await writePlanResearch(ctx, { call, model: researchModel(deps.env), now: Date.now() });
-    const plan = await finish((x) => {
-      x.research = research;
-      x.research_status = "done";
-      x.research_error = null;
-    });
+    const plan = await finish({ research });
     return plan ? { kind: "done", plan } : { kind: "missing" };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    const plan = await finish((x) => {
-      x.research_status = "failed";
-      x.research_error = error.slice(0, 500);
-    }).catch(() => null);
-    return { kind: "failed", plan, error };
+    // Nothing was tried when the account can't pay: the routine takes this attempt over (src/journal/app.ts).
+    const handOver = !!deps.fallback && outOfCredit(e);
+    const plan = await finish({ error, uncounted: handOver }).catch(() => null);
+    return { kind: "failed", plan, error, handOver };
   }
 }

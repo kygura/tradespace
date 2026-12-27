@@ -113,7 +113,7 @@ describe("journal", () => {
     const j = new AgentJournal(new MemoryKv(), null, () => NOW);
     const r = await j.add(input());
     expect(r.status === "created" && r.entry.body).toBe("Shorting the 86K supply range worked twice in 2026.");
-    expect(r.status === "created" && r.edit_error).toMatch(/ANTHROPIC_API_KEY/);
+    expect(r.status === "created" && r.edit_error).toMatch(/edit pass off, saved the raw text/);
     const r2 = await new AgentJournal(new MemoryKv(), stubEditor).add(input({ edit: false }));
     expect(r2.status === "created" && r2.edited).toBe(false);
   });
@@ -412,7 +412,7 @@ describe("MCP /api/mcp (official SDK client)", () => {
     const { app, journalKey, tradeKey, kv } = await setup({ PROPR_API_KEY: "pk_live_test" });
     const j = await connect(journalKey, app);
     const jt = (await j.listTools()).tools.map((t) => t.name).sort();
-    expect(jt).toEqual(["calibration", "case_review", "cases_list", "conjecture_catalog", "conjecture_different", "conjecture_request", "conjecture_submit", "desk_frame_write", "desk_frames_read", "desk_source_write", "forced_flow", "goal_create", "goal_read", "goal_revise", "goals_list", "guard_upkeep_verdict", "journal_add_entry", "journal_get_entry", "journal_link_trade", "journal_search", "journal_update_entry", "levels_read", "macro_read", "relay_save", "sectors_read", "setup_annotate", "setup_arm", "setup_cancel", "setup_get", "setup_hold", "setup_read", "setup_release", "setup_submit", "setup_update", "setups_inbox", "setups_list", "signals_ack", "signals_list", "tape_read", "thesis_list", "thesis_read", "thesis_revise", "trade_close", "trade_fill", "trade_log", "verdicts_list", "windows_read"]);
+    expect(jt).toEqual(["ask_answer", "ask_image", "ask_read", "ask_tool", "calibration", "case_review", "cases_list", "conjecture_catalog", "conjecture_different", "conjecture_request", "conjecture_submit", "desk_frame_write", "desk_frames_read", "desk_source_write", "forced_flow", "goal_create", "goal_read", "goal_revise", "goals_list", "guard_upkeep_verdict", "journal_add_entry", "journal_get_entry", "journal_link_trade", "journal_search", "journal_update_entry", "levels_read", "macro_read", "relay_save", "sectors_read", "setup_annotate", "setup_arm", "setup_cancel", "setup_get", "setup_hold", "setup_read", "setup_release", "setup_submit", "setup_update", "setups_inbox", "setups_list", "signals_ack", "signals_list", "tape_read", "thesis_list", "thesis_read", "thesis_revise", "trade_close", "trade_fill", "trade_log", "verdicts_list", "windows_read"]);
     const added = await j.callTool({ name: "journal_add_entry", arguments: { kind: "lesson", raw: "Levels over stories.", tags: ["levels"] } });
     expect(added.isError).toBe(false);
     expect((added.structuredContent as { status: string }).status).toBe("created");

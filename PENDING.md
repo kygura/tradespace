@@ -72,7 +72,7 @@ The desk runs live as the Ample app "Tradespace desk" (`tradespace`, https://ped
 `ample.toml`; `propr-agent` and its server are gone. Balances set 7 Dec from the Breakout dashboard (10K $9,773.96,
 25K $24,496.65). Rules-only. Left:
 
-1. Add `ANTHROPIC_API_KEY` when there are credits (redeploy with it).
+1. Add `ANTHROPIC_API_KEY` when there are credits (redeploy with it). Until then the routine answers (README, "Who Claude is").
 2. The radar watch runs on Ample too (`radar-watch`, in shadow until the routine token is in, see above); Fly stays the
    live waker until then.
 

@@ -1,5 +1,6 @@
 // Simulate chat (src/branches/chat.ts): the thread, the calls and the pure helpers the page renders with.
 import { api } from './api'
+import type { AskView } from './asks'
 
 export interface Pt {
   ts: number
@@ -93,6 +94,8 @@ export interface ChatTurn {
   text: string
   /** Assistant turns: the paths it ran, sent back so follow-ups can edit them. */
   paths?: { name: string; config: BranchConfig }[]
+  /** The user turn Claude is working on: the question's id, so a reload picks the wait up again. */
+  ask?: string
   /** Assistant turns: the runs to draw. Kept on the page only, never sent. */
   runs?: SimRun[]
 }
@@ -114,7 +117,12 @@ export function wireTurns(turns: ChatTurn[]) {
   return turns.map(({ role, text, paths }) => ({ role, text, ...(paths?.length && { paths }) }))
 }
 
-export const simChat = (turns: ChatTurn[]) => api<{ reply: string; runs: SimRun[] }>('/api/branches/chat', { body: { messages: wireTurns(turns) } })
+export interface SimAnswer {
+  reply: string
+  runs: SimRun[]
+}
+/** The answer at once, or the question Claude is working on (lib/asks.ts). */
+export const simChat = (turns: ChatTurn[]) => api<SimAnswer | { ask: AskView }>('/api/branches/chat', { body: { messages: wireTurns(turns) } })
 export const saveBranch = (name: string, config: BranchConfig) => api<{ id: string }>('/api/branches', { body: { name, config } })
 
 /** "35 BTC 3× / 20 ETH SHORT / 45 USDC". */

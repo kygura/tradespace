@@ -1,5 +1,5 @@
 // The desk's client state: the session, /api/state (polled once a minute while the tab is visible, never while
-// hidden; every 15 s while a plan's research runs, for at most 4 minutes) and /api/today (read when Today opens, at
+// hidden; every 15 s while a plan's research runs, for at most 25 minutes) and /api/today (read when Today opens, at
 // most every 5 minutes, or on Refresh). Every write returns the new state, which replaces this one; nothing is
 // re-fetched after a write, except after plan research, which may answer without one.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -188,7 +188,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   }, [session, refresh, stopRetry])
 
   // Plan research: while a plan's research runs (here or in another tab), read the state every 15 s so the result
-  // lands, and stop after 4 minutes or when none is running. No polling otherwise.
+  // lands, and stop after 25 minutes or when none is running. No polling otherwise.
   const plansRef = useRef(state?.plans)
   plansRef.current = state?.plans
   const pendingN = Object.keys(researchPending).length
@@ -217,7 +217,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       }
       setResearchPending((p) => ({ ...p, [planId]: true }))
       setResearchMessage(drop)
-      // A new ask starts a fresh 4-minute window.
+      // A new ask starts a fresh window.
       pollSince.current = Date.now()
       setPollEpoch((n) => n + 1)
       plansApi

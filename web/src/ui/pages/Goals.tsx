@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, type Tone } from '../components'
 import { ApiError, errText, goalsApi, type GoalChatTurn, type GoalIndexRow, type GoalNode, type GoalView, type NodeCheck } from '../../lib/api'
+import { useAskDone, type AskView } from '../../lib/asks'
+import { AskPr, AskWait } from '../components/AskWait'
 import { ago, dayText, px, spaced } from '../../lib/num'
 import { prefersReducedMotion } from '../../lib/ease'
 import { GOALS, THESES } from '../../lib/places'
@@ -9,7 +11,7 @@ import { GOALS, THESES } from '../../lib/places'
 // Goals (src/goals): any goal as a live tree on three horizons, down to trade proposals. Checks are written by code
 // (tape every 15 minutes, macro gate daily); a flip or a review coming due reaches him on the desk channel. He changes
 // the tree here directly (choose an option, mark reviewed, met or dropped) or by talking to the goal: Claude answers
-// and revises the tree in the same turn. Nothing here places orders.
+// and revises the tree itself, at once or a few minutes later (lib/asks.ts). Nothing here places orders.
 
 const HORIZON_TITLE = { long: 'Long term', mid: 'Mid term', short: 'Now' } as const
 const KIND_TEXT: Record<GoalNode['kind'], string> = { objective: 'Goal', milestone: 'Step', thesis: 'Thesis', proposal: 'Trade idea', action: 'To do' }
@@ -145,13 +147,18 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
   )
 }
 
-function Chat({ id, turns, enabled, onChanged }: { id: string; turns: GoalChatTurn[]; enabled: boolean; onChanged: () => void }) {
+function Chat({ id, turns, ask, enabled, onChanged }: { id: string; turns: GoalChatTurn[]; ask: AskView | null; enabled: boolean; onChanged: () => void }) {
   const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [sending, setSending] = useState(false)
   const [local, setLocal] = useState<GoalChatTurn[]>([])
   const [error, setError] = useState<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => setLocal([]), [turns])
+  const running = ask?.state === 'running'
+  const busy = sending || running
+  useAskDone(ask, onChanged)
+  // Asked and not in the talk yet: the server adds both turns with the answer.
+  const open: GoalChatTurn[] = ask && ask.state !== 'done' && ask.question ? [{ role: 'user', text: ask.question, at: ask.createdAt }] : []
   // In braces: newer Chrome returns a promise from scrollIntoView, and React would call it as the effect's cleanup.
   // Only once something was asked: the page opens at its top, not at the chat.
   const asked = useRef(false)
@@ -159,12 +166,12 @@ function Chat({ id, turns, enabled, onChanged }: { id: string; turns: GoalChatTu
   useEffect(() => {
     if (asked.current) void end.current?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
   }, [turns.length, local.length, busy])
-  const all = [...turns, ...local]
+  const all = [...turns, ...(local.length ? local : open)]
 
-  async function send() {
-    const text = draft.trim()
+  async function send(what = draft) {
+    const text = what.trim()
     if (!text || busy) return
-    setBusy(true)
+    setSending(true)
     setError(null)
     setLocal([{ role: 'user', text, at: new Date().toISOString() }])
     setDraft('')
@@ -175,8 +182,9 @@ function Chat({ id, turns, enabled, onChanged }: { id: string; turns: GoalChatTu
       setError(e instanceof ApiError && e.status === 503 ? 'Chat is switched off on the desk.' : errText(e))
       setDraft(text)
       setLocal([])
+      onChanged()
     } finally {
-      setBusy(false)
+      setSending(false)
     }
   }
 
@@ -184,7 +192,7 @@ function Chat({ id, turns, enabled, onChanged }: { id: string; turns: GoalChatTu
     <Panel>
       <PanelHeader title="Talk to this goal" />
       <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-2">
-        {all.length === 0 && <p className="m-0 text-xs text-text-secondary">Tell it what changed: a level you moved, a thesis, a decision, a step done. Claude answers and changes the steps in the same turn.</p>}
+        {all.length === 0 && <p className="m-0 text-xs text-text-secondary">Tell it what changed: a level you moved, a thesis, a decision, a step done. Claude answers and changes the steps itself.</p>}
         <div className="flex flex-col gap-2 max-h-[28rem] overflow-y-auto">
           {all.slice(-30).map((t, i) =>
             t.role === 'user' ? (
@@ -204,10 +212,11 @@ function Chat({ id, turns, enabled, onChanged }: { id: string; turns: GoalChatTu
               </div>
             ),
           )}
-          {busy && <SkeletonRows rows={2} />}
+          {running ? <AskWait doing="Claude is working on it." /> : sending && <SkeletonRows rows={2} />}
+          {ask?.state === 'done' && <AskPr ask={ask} />}
           <div ref={end} />
         </div>
-        {error && <ErrorBlock message={error} />}
+        {!busy && (error ?? (ask?.state === 'failed' ? ask.error : null)) && <ErrorBlock message={error ?? ask!.error!} onRetry={!error && ask?.question ? () => void send(ask.question!) : undefined} />}
         <form
           className="flex flex-col gap-2"
           onSubmit={(e) => {
@@ -256,7 +265,8 @@ function NewGoal({ onCreated }: { onCreated: (id: string) => void }) {
         setError(null)
         try {
           const out = await goalsApi.create(title.trim(), statement.trim(), true)
-          onCreated(out.goal.goal.id)
+          if (out.error && !out.ask) setError(`The goal is saved, but not broken down: ${out.error}`)
+          else onCreated(out.goal.goal.id)
         } catch (err) {
           setError(errText(err))
         } finally {
@@ -280,7 +290,7 @@ export function Goals() {
   const { id } = useParams()
   const navigate = useNavigate()
   const [list, setList] = useState<GoalIndexRow[] | null>(null)
-  const [data, setData] = useState<{ goal: GoalView; chat: GoalChatTurn[]; chatEnabled: boolean } | null>(null)
+  const [data, setData] = useState<{ goal: GoalView; chat: GoalChatTurn[]; chatEnabled: boolean; ask?: AskView | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -373,7 +383,7 @@ export function Goals() {
         </div>
         {goal && data && (
           <div>
-            <Chat id={goal.goal.id} turns={data.chat} enabled={data.chatEnabled} onChanged={load} />
+            <Chat key={goal.goal.id} id={goal.goal.id} turns={data.chat} ask={data.ask ?? null} enabled={data.chatEnabled} onChanged={load} />
             <Panel>
               <PanelHeader title="What changed" />
               <PanelBody>

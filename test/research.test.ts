@@ -462,7 +462,7 @@ describe("research endpoints", () => {
 
   test("off without a key: 503 on writes, enabled:false on reads and in state", async () => {
     const { app } = make({});
-    expect(await (await app(req("/api/research"))).json()).toEqual({ enabled: false, note: null, review: null, running: { note: false, review: false } });
+    expect(await (await app(req("/api/research"))).json()).toEqual({ enabled: false, note: null, review: null, running: { note: false, review: false }, asks: { note: null, review: null } });
     const r = await app(req("/api/research/review", "POST"));
     expect(r.status).toBe(503);
     expect((await r.json()).enabled).toBe(false);

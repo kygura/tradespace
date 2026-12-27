@@ -3,8 +3,9 @@
 // cleans the text; `raw` always keeps what was sent. Before a new entry is saved, near-duplicates are looked for, and
 // the caller can append to or merge into the match instead.
 import { randomBytes } from "node:crypto";
+import { outOfCredit, type AiChoice } from "../ask/backend.ts";
 import type { Kv } from "../journal/store.ts";
-import type { EditFn } from "./editor.ts";
+import type { EditFn, EditRequest, EditResult } from "./editor.ts";
 import { InputError } from "./risk.ts";
 
 export const KINDS = ["lesson", "market_note", "trade_review", "thesis"] as const;
@@ -29,7 +30,16 @@ export type Entry = {
   edited_by: string | null;
   /** Style rules the edit pass could not satisfy, if any. */
   style_warnings?: string[];
+  /** The Claude routine's edit pass on this entry; the raw text stands until it is done, and stays when it fails. */
+  edit?: EntryEdit;
 };
+/** `until`: a running one past this never came back. */
+export type EntryEdit = { ask: string; state: "running" | "done" | "failed"; until: string; error?: string };
+
+/** What the routine's edit replaces once it answers: the body as saved, or for an append only its new last part. */
+export type LaterEdit = { entry: string; request: EditRequest; was: string; piece: string | null };
+/** Hands a saved entry to the edit pass. `ask` null: it didn't start, for the reason given. */
+export type EditLater = (x: LaterEdit) => Promise<{ ask: string; until: string } | { ask: null; error: string }>;
 
 export const AGENT_JOURNAL_KEY = "agent:journal";
 const KEY = AGENT_JOURNAL_KEY;
@@ -133,12 +143,17 @@ export type AddResult =
 
 export type SearchQuery = { q?: string | null; tags?: string[]; assets?: string[]; kind?: Kind | null; status?: EntryStatus | null; source?: string | null; limit?: number };
 
+// One writer at a time per store in this process, whichever AgentJournal it goes through.
+const chains = new WeakMap<Kv, Promise<unknown>>();
+
 export class AgentJournal {
-  #chain: Promise<unknown> = Promise.resolve();
   constructor(
     readonly kv: Kv,
     readonly editor: EditFn | null = null,
     readonly clock: () => number = Date.now,
+    readonly later: EditLater | null = null,
+    /** The owner's setting (src/ask/backend.ts): the API, the routine, or the API first. */
+    readonly choice: () => Promise<AiChoice> = async () => "auto",
   ) {}
 
   async all(): Promise<Entry[]> {
@@ -147,13 +162,13 @@ export class AgentJournal {
   }
 
   #write<T>(fn: (entries: Entry[]) => Promise<T> | T): Promise<T> {
-    const run = this.#chain.then(async () => {
+    const run = (chains.get(this.kv) ?? Promise.resolve()).then(async () => {
       const entries = await this.all();
       const out = await fn(entries);
       await this.kv.set(KEY, entries);
       return out;
     });
-    this.#chain = run.catch(() => {});
+    chains.set(this.kv, run.catch(() => {}));
     return run;
   }
 
@@ -171,15 +186,59 @@ export class AgentJournal {
       .slice(0, n);
   }
 
-  async #edit(x: Parameters<EditFn>[0], want: boolean): Promise<{ title: string; body: string; model: string | null; warnings: string[]; error?: string }> {
+  async #edit(x: Parameters<EditFn>[0], want: boolean): Promise<{ title: string; body: string; model: string | null; warnings: string[]; error?: string; later?: EditRequest }> {
     if (!want) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [] };
-    if (!this.editor) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], error: "edit pass off: ANTHROPIC_API_KEY is not set, saved the raw text" };
+    const choice = await this.choice();
+    const editor = choice === "routine" ? null : this.editor;
+    const later = choice === "api" ? null : this.later;
+    if (!editor) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], ...(later ? { later: x } : { error: "edit pass off, saved the raw text" }) };
     try {
-      const r = await this.editor(x);
+      const r = await editor(x);
       return { title: r.title, body: r.body, model: r.model, warnings: r.warnings };
     } catch (e) {
+      if (later && outOfCredit(e)) return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], later: x };
       return { title: x.title || fallbackTitle(x.raw), body: x.raw, model: null, warnings: [], error: `${e instanceof Error ? e.message : String(e)}; saved the raw text` };
     }
+  }
+
+  /** Sends a saved entry's raw text to the routine and says on the entry that it is being edited. */
+  async #sendLater(entry: Entry, x: { later?: EditRequest } | null, piece: string | null = null): Promise<{ entry: Entry; edit_error?: string }> {
+    if (!x?.later || !this.later) return { entry };
+    const r = await this.later({ entry: entry.id, request: x.later, was: entry.body, piece }).catch((e: unknown) => ({ ask: null, error: e instanceof Error ? e.message : String(e) }));
+    if (r.ask === null) return { entry, edit_error: `${r.error} Saved the raw text.` };
+    const edit: EntryEdit = { ask: r.ask, state: "running", until: r.until };
+    const now = await this.#write((entries) => {
+      const e = entries.find((y) => y.id === entry.id);
+      if (!e) return { ...entry, edit };
+      // The answer can be quicker than this line.
+      if (e.edit?.ask !== r.ask) e.edit = edit;
+      return { ...e };
+    });
+    return { entry: now };
+  }
+
+  /** The routine's edit has come back. False when the entry was changed or deleted since: it stays as it is now. */
+  async applyEdit(x: LaterEdit, ask: string, until: string, ed: Omit<EditResult, "model"> & { model: string }): Promise<boolean> {
+    return this.#write((entries) => {
+      const e = entries.find((y) => y.id === x.entry);
+      if (!e || e.body !== x.was) return false;
+      e.body = x.piece == null ? ed.body : `${x.was.slice(0, x.was.length - x.piece.length)}${ed.body}`;
+      if (x.piece == null) {
+        e.title = ed.title;
+        e.edited_by = ed.model;
+      }
+      if (ed.warnings.length) e.style_warnings = ed.warnings;
+      else delete e.style_warnings;
+      e.edit = { ask, state: "done", until };
+      e.updated_at = nowIso(this.clock());
+      return true;
+    });
+  }
+  async editFailed(id: string, ask: string, until: string, error: string): Promise<void> {
+    await this.#write((entries) => {
+      const e = entries.find((y) => y.id === id);
+      if (e && (!e.edit || e.edit.ask === ask)) e.edit = { ask, state: "failed", until, error };
+    });
   }
 
   /** Add an entry. With on_duplicate "ask" (the default) a near-duplicate comes back instead of a new entry. */
@@ -231,8 +290,9 @@ export class AgentJournal {
         e.updated_at = nowIso(now);
         return { ...e };
       });
-      const err = (ed ?? appendBody)?.error;
-      return { status: mode === "merge" ? "merged" : "appended", entry, edited: !!(ed ?? appendBody)?.model, ...(err ? { edit_error: err } : {}) };
+      const sent = await this.#sendLater(entry, ed ?? appendBody, mode === "append" ? x.raw : null);
+      const err = (ed ?? appendBody)?.error ?? sent.edit_error;
+      return { status: mode === "merge" ? "merged" : "appended", entry: sent.entry, edited: !!(ed ?? appendBody)?.model, ...(err ? { edit_error: err } : {}) };
     }
     const ed = await this.#edit({ kind: x.kind, raw: x.raw, title: x.title, assets: x.assets, tags: x.tags, period: x.period }, x.edit);
     const entry: Entry = {
@@ -255,7 +315,9 @@ export class AgentJournal {
     await this.#write((entries) => {
       entries.push(entry);
     });
-    return { status: "created", entry, edited: !!ed.model, ...(ed.error ? { edit_error: ed.error } : {}) };
+    const sent = await this.#sendLater(entry, ed);
+    const err = ed.error ?? sent.edit_error;
+    return { status: "created", entry: sent.entry, edited: !!ed.model, ...(err ? { edit_error: err } : {}) };
   }
 
   /** Change fields. A new `raw` is run through the edit pass again (unless edit is false) and replaces the body. */
@@ -300,7 +362,9 @@ export class AgentJournal {
       e.updated_at = nowIso(now);
       return { ...e };
     });
-    return { entry, edited: !!ed?.model, ...(ed?.error ? { edit_error: ed.error } : {}) };
+    const sent = await this.#sendLater(entry, ed);
+    const err = ed?.error ?? sent.edit_error;
+    return { entry: sent.entry, edited: !!ed?.model, ...(err ? { edit_error: err } : {}) };
   }
 
   async linkTrades(id: string, trades: unknown): Promise<Entry> {

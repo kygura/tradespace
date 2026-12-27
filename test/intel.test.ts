@@ -359,7 +359,7 @@ describe("GET /api/intel", () => {
     const journal = new Journal(new MemoryKv());
     const app = createApp({ env: {}, journal, readRegimeFn: async (_e, now) => ({ at: now, m: null, error: "off" }), waitMs: 2000 });
     const empty = await (await app(new Request("https://j.example/api/intel"))).json();
-    expect(empty).toEqual({ enabled: false, thesis: null, history: [] });
+    expect(empty).toEqual({ enabled: false, thesis: null, history: [], ask: null });
     await seedThesis(journal, SEED, { now: NOW });
     const full = await (await app(new Request("https://j.example/api/intel"))).json();
     expect(full.thesis.phase).toBe("Breakdown into capitulation, testing the August block");

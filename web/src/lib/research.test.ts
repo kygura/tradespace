@@ -108,6 +108,7 @@ describe('generation errors', () => {
     expect(generationError('review', 429, null)).toContain('under 30 minutes old')
     expect(generationError('note', 503, undefined)).toBe('Research is switched off on the desk.')
     expect(generationError('note', 404, 'Not found')).toBe('This server doesn’t write research yet.')
+    expect(generationError('review', 502, 'The Claude routine is paused.')).toBe('The Claude routine is paused.')
     expect(generationError('review', 500, 'boom')).toBe('The review wasn’t written: boom')
   })
   test('no urgency words', () => {
@@ -126,21 +127,21 @@ describe('next desk note', () => {
   const plus2 = (ms: number) => utcTime(ms + 2 * 3_600_000)
   const plus2Day = (ms: number) => utcDay(ms + 2 * 3_600_000)
 
-  test('today’s 07:13 UTC before it, tomorrow’s from it on', () => {
-    expect(new Date(nextNoteAt(Date.parse('2026-11-17T05:00:00Z'))).toISOString()).toBe('2026-11-17T07:13:00.000Z')
-    expect(new Date(nextNoteAt(Date.parse('2026-11-17T07:13:00Z'))).toISOString()).toBe('2026-11-18T07:13:00.000Z')
-    expect(new Date(nextNoteAt(NOW)).toISOString()).toBe('2026-11-18T07:13:00.000Z')
-    expect(new Date(nextNoteAt(Date.parse('2026-12-31T23:59:00Z'))).toISOString()).toBe('2027-01-01T07:13:00.000Z')
+  test('today’s 09:05 UTC before it, tomorrow’s from it on', () => {
+    expect(new Date(nextNoteAt(Date.parse('2026-11-17T05:00:00Z'))).toISOString()).toBe('2026-11-17T09:05:00.000Z')
+    expect(new Date(nextNoteAt(Date.parse('2026-11-17T09:05:00Z'))).toISOString()).toBe('2026-11-18T09:05:00.000Z')
+    expect(new Date(nextNoteAt(NOW)).toISOString()).toBe('2026-11-18T09:05:00.000Z')
+    expect(new Date(nextNoteAt(Date.parse('2026-12-31T23:59:00Z'))).toISOString()).toBe('2027-01-01T09:05:00.000Z')
   })
   test('the empty line names UTC, and the viewer’s time when it differs', () => {
-    expect(noNoteYet(Date.parse('2026-11-17T05:00:00Z'), utcTime, utcDay)).toBe('No note yet. The next one arrives at 07:13 UTC today.')
-    expect(noNoteYet(NOW, utcTime, utcDay)).toBe('No note yet. The next one arrives at 07:13 UTC tomorrow.')
-    expect(noNoteYet(NOW, plus2, plus2Day)).toBe('No note yet. The next one arrives at 07:13 UTC (09:13 your time) tomorrow.')
+    expect(noNoteYet(Date.parse('2026-11-17T05:00:00Z'), utcTime, utcDay)).toBe('No note yet. The next one arrives shortly after 09:05 UTC today.')
+    expect(noNoteYet(NOW, utcTime, utcDay)).toBe('No note yet. The next one arrives shortly after 09:05 UTC tomorrow.')
+    expect(noNoteYet(NOW, plus2, plus2Day)).toBe('No note yet. The next one arrives shortly after 09:05 UTC (11:05 your time) tomorrow.')
     // 23:30 UTC is 01:30 the next day at UTC+2: the note at 09:13 local is still "today" for the viewer.
-    expect(noNoteYet(Date.parse('2026-11-17T23:30:00Z'), plus2, plus2Day)).toBe('No note yet. The next one arrives at 07:13 UTC (09:13 your time) today.')
+    expect(noNoteYet(Date.parse('2026-11-17T23:30:00Z'), plus2, plus2Day)).toBe('No note yet. The next one arrives shortly after 09:05 UTC (11:05 your time) today.')
   })
   test('the default formatter gives a 24 h time', () => {
-    expect(noNoteYet(NOW)).toMatch(/^No note yet\. The next one arrives at 07:13 UTC( \(\d\d:\d\d your time\))? (today|tomorrow)\.$/)
+    expect(noNoteYet(NOW)).toMatch(/^No note yet\. The next one arrives shortly after 09:05 UTC( \(\d\d:\d\d your time\))? (today|tomorrow)\.$/)
   })
 })
 

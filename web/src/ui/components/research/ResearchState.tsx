@@ -4,6 +4,7 @@ import { EmptyBlock, ErrorBlock, SkeletonRows } from '../state'
 import { HowToRead, type Term } from '../HowToRead'
 import { ago, when } from '../../../lib/num'
 import { modelName } from '../../../lib/research'
+import { ASK_RUNNING } from '../../../lib/asks'
 import type { Research, ResearchKind } from './useResearch'
 
 // The parts the desk note and the weekly review share: what to show before there's anything to read, the review's
@@ -31,14 +32,14 @@ export function ResearchGate({ r, empty, children }: { r: Research; empty: strin
 
 const REVIEW_BUTTON = 'Run the review'
 
-const WORDS: Record<ResearchKind, { writing: string; elsewhere: string }> = {
+const WORDS: Record<ResearchKind, { writing: string; failed: string }> = {
   note: {
-    writing: 'Writing the note… this takes a minute or two.',
-    elsewhere: 'Today’s note is being written. It shows here when it’s done.',
+    writing: 'Claude is writing today’s note.',
+    failed: 'The last note wasn’t written.',
   },
   review: {
-    writing: 'Running the review… this takes a minute or two.',
-    elsewhere: 'A review is being written by another run. It shows here when it’s done.',
+    writing: 'Claude is writing the review.',
+    failed: 'The last review wasn’t written.',
   },
 }
 
@@ -48,31 +49,30 @@ export function GenerateButton({ r, kind }: { r: Research; kind: 'review' }) {
   const can = r.avail === 'ok' && !!r.feed?.enabled
   if (!can) return null
   return (
-    <Button tier="plain" onClick={() => void r.generate(kind)} disabled={r.busy[kind]}>
+    <Button tier="plain" onClick={() => void r.generate(kind)} disabled={r.busy[kind] || !!r.feed?.running?.[kind]}>
       {REVIEW_BUTTON}
     </Button>
   )
 }
 
-/** The status line under the header: writing, written elsewhere, or why the last ask didn't write. */
+/** The status line under the header: writing, or why the last one wasn't written. */
 export function GenerateStatus({ r, kind }: { r: Research; kind: ResearchKind }) {
   const w = WORDS[kind]
-  const elsewhere = !r.busy[kind] && !!r.feed?.running?.[kind]
-  const text = r.busy[kind] ? w.writing : r.message[kind] ?? (elsewhere ? w.elsewhere : null)
+  const running = r.busy[kind] || !!r.feed?.running?.[kind]
+  const ask = r.feed?.asks?.[kind]
+  // A failed run stops mattering once a later one was written.
+  const written = r.feed?.[kind]?.created ?? ''
+  const failed = ask?.state === 'failed' && ask.createdAt > written ? `${w.failed} ${ask.error ?? ''}`.trim() : null
+  const text = running ? `${w.writing} ${ask?.state === 'running' ? ASK_RUNNING : 'It shows here when it’s done.'}` : r.message[kind] ?? failed
   if (!text) return null
   return (
-    <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 px-[var(--panel-pad)] py-2 text-sm text-text-secondary border-b border-border-subtle">
-      <span>{text}</span>
-      {elsewhere && !r.message[kind] && (
-        <button type="button" className="link-btn" onClick={() => void r.reload()}>
-          Check again
-        </button>
-      )}
+    <div role="status" aria-live="polite" className="px-[var(--panel-pad)] py-2 text-sm text-text-secondary border-b border-border-subtle">
+      {text}
     </div>
   )
 }
 
-/** "Written Nov 17, 08:05 (2 h ago) by claude-opus-5-5." */
+/** "Written Nov 17, 08:05 (2 h ago) by the Claude routine." */
 export function WrittenBy({ created, model }: { created: string; model: string }) {
   return (
     <p className="m-0 text-xs text-text-secondary">

@@ -1,6 +1,7 @@
 // The edit pass: one Claude call that turns an agent's or his own raw notes into a clean journal entry. The raw text is
 // always kept next to the result. Injected as a function so tests never call the API.
 import Anthropic from "@anthropic-ai/sdk";
+import { apiKey } from "../ask/backend.ts";
 import { guarded } from "../llm-guard.ts";
 import type { Kv } from "../journal/store.ts";
 
@@ -39,7 +40,7 @@ Output
 - title: short and plain, under 70 characters, no trailing period. Use the proposed title if it fits.
 - body: markdown, usually one to three short paragraphs.`;
 
-const SCHEMA = {
+export const EDIT_SCHEMA = {
   type: "object",
   additionalProperties: false,
   properties: { title: { type: "string" }, body: { type: "string" } },
@@ -56,7 +57,7 @@ export function lintStyle(text: string): string[] {
   return w;
 }
 
-function userTurn(r: EditRequest): string {
+export function userTurn(r: EditRequest): string {
   const meta = [`kind: ${r.kind}`, r.title ? `proposed title: ${r.title}` : null, r.assets.length ? `assets: ${r.assets.join(", ")}` : null, r.tags.length ? `tags: ${r.tags.join(", ")}` : null, r.period ? `period: ${r.period}` : null].filter(Boolean).join("\n");
   const merge = r.existing ? `\n\nThis is a merge. Fold the new notes into the existing entry and return one entry that keeps the existing one's voice.\n\n<existing_entry>\n# ${r.existing.title}\n\n${r.existing.body}\n</existing_entry>` : "";
   return `${meta}${merge}\n\n<raw_notes>\n${r.raw}\n</raw_notes>`;
@@ -64,9 +65,9 @@ function userTurn(r: EditRequest): string {
 
 class BadOutput extends Error {}
 
-/** The real edit pass on the Claude API. `fetchFn` lets tests stub the HTTP layer. */
+/** The edit pass on the Claude API (null without ANTHROPIC_API_KEY: then the routine edits, src/ask/kinds.ts). `fetchFn` lets tests stub the HTTP layer. */
 export function claudeEditor(env: Record<string, string | undefined>, kv: Kv, fetchFn: typeof fetch = fetch): EditFn | null {
-  const key = env.ANTHROPIC_API_KEY?.trim();
+  const key = apiKey(env);
   if (!key) return null;
   const model = env.EDITOR_MODEL?.trim() || EDITOR_MODEL_DEFAULT;
   const client = new Anthropic({ apiKey: key, fetch: fetchFn, maxRetries: 2, timeout: 120_000 });
@@ -79,13 +80,13 @@ export function claudeEditor(env: Record<string, string | undefined>, kv: Kv, fe
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         system: [{ type: "text", text: STYLE_RULES, cache_control: { type: "ephemeral" } }],
-        output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
+        output_config: { effort: "medium", format: { type: "json_schema", schema: EDIT_SCHEMA } },
         messages,
       }));
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) throw new Error("edit pass: Claude API is rate limited, try again in a minute");
       if (e instanceof Anthropic.AuthenticationError) throw new Error("edit pass: Claude API rejected ANTHROPIC_API_KEY");
-      if (e instanceof Anthropic.APIError) throw new Error(`edit pass: Claude API ${`${e.status ?? ""} ${e.message}`.trim()}`);
+      if (e instanceof Anthropic.APIError) throw new Error(`edit pass: Claude API ${`${e.status ?? ""} ${e.message}`.trim()}`, { cause: e });
       throw e;
     }
     if (msg.stop_reason === "refusal") throw new Error(`edit pass: Claude declined (${msg.stop_details?.category ?? "unspecified"})`);

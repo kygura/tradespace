@@ -125,12 +125,12 @@ export function install() {
     if (url.origin !== new URL(BASE).origin) return Promise.reject(new TypeError('fixtures: no network'))
     if (url.pathname === '/api/session') return json({ authed: true, passwordRequired: true })
     // Some posts only work something out and save nothing.
-    const reads = method === 'GET' || (method === 'POST' && (url.pathname === '/api/plans/check' || url.pathname === '/api/branches/calendar' || url.pathname === '/api/branches/chat' || url.pathname === '/api/branches/liquidity' || url.searchParams.get('preview') === '1'))
+    const reads = method === 'GET' || (method === 'POST' && (url.pathname === '/api/plans/check' || url.pathname === '/api/branches/calendar' || url.pathname === '/api/branches/chat' || url.pathname === '/api/screenshot' || url.pathname === '/api/branches/liquidity' || url.searchParams.get('preview') === '1'))
     if (!reads) return json({ error: 'This is a test copy with made-up data. Nothing is saved or sent.' }, 403)
     if (s === 'failed') return json({ error: RAW[n++ % RAW.length] }, 500)
     // One failed read of the desk's state, then a healthy server.
     if (s === 'blip' && url.pathname === '/api/state' && stateReads++ < 1) return json({ error: RAW[0] }, 500)
-    const body = answer(url, s, init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined)
+    const body = answer(url, s, typeof init?.body === 'string' ? (JSON.parse(String(init.body)) as unknown) : undefined)
     return body === undefined ? json({ error: 'not found' }, 404) : json(body)
   }
 }
