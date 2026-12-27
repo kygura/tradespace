@@ -8,7 +8,7 @@ import { api, errText, signalsApi } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { reasonText } from '../../lib/errors'
 import { useVisiblePoll } from '../../lib/hooks'
-import { ladderRungs, narrativeBadge, narrativeLine, todayIdeas, type IdeaRow } from '../../lib/ideas'
+import { byChart, chartOf, ladderRungs, narrativeBadge, narrativeLine, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { ago, fmt, px, spaced, usd } from '../../lib/num'
 import { signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
 import { tradePath, type Pick } from '../../lib/trade'
@@ -130,16 +130,21 @@ export function Ideas() {
           ) : ideas.length === 0 ? (
             <EmptyBlock label="No idea cleared the filters in the last 24 hours." />
           ) : (
-            <DataTable
-              columns={ideaCols}
-              rows={ideas}
-              rowKey={(x) => x.key}
-              openLabel={(x) => `${x.idea.coin} ${x.idea.side} idea`}
-              renderOpen={(x) => <IdeaDetail x={x} onPlan={() => toPlan(x)} onChart={() => toChart(x.idea.coin, ideaPick(x))} />}
-            />
+            byChart(ideas).map((g) => (
+              <section key={g.chart} aria-label={`${CHART_NAME[g.chart]} chart ideas`}>
+                <h3 className="m-0 px-[var(--panel-pad)] pt-3 pb-1 text-sm font-semibold text-text-primary">{CHART_NAME[g.chart]}</h3>
+                <DataTable
+                  columns={ideaCols}
+                  rows={g.rows}
+                  rowKey={(x) => x.key}
+                  openLabel={(x) => `${x.idea.coin} ${x.idea.side} idea on the ${CHART_NAME[g.chart].toLowerCase()} chart`}
+                  renderOpen={(x) => <IdeaDetail x={x} onPlan={() => toPlan(x)} onChart={() => toChart(x.idea.coin, ideaPick(x))} />}
+                />
+              </section>
+            ))
           )}
           <HowToRead className="px-[var(--panel-pad)] py-2" terms={IDEA_TERMS}>
-            What the scan found in the last 24 hours, one row per coin, side and setup. Open a row for why, to see it on the chart, or to put it in the
+            What the scan found in the last 24 hours, by chart, each ranked on its own. The same coin can have a different idea on each chart. Open a row for why, to see it on the chart, or to put it in the
             ticket on Trade. Nothing is saved or sent from this page.
           </HowToRead>
         </PanelBody>
@@ -181,6 +186,8 @@ const SIGNAL_COLS: Column<SignalRow>[] = [
   { key: 'review', label: 'Reviewed', priority: 2, render: (x) => (x.reviewedAt ? `${x.verdict ? `${x.verdict}, ` : ''}${ago(x.reviewedAt)}` : <Tag tone="gray">Not yet</Tag>) },
 ]
 
+const CHART_NAME: Record<ReturnType<typeof chartOf>, string> = { '1w': 'Weekly', '1d': 'Daily', '4h': '4 hours', '1h': '1 hour', '15m': '15 minutes' }
+
 const IDEA_TERMS: readonly Term[] = [
   ['Entry ladder', 'the orders the auto-trader would place: how many, from the first price to the last. One price when it planned no ladder.'],
   ['R:R', 'reward to risk: distance to the target over distance to the stop, from the average entry when there is a ladder.'],
@@ -206,6 +213,7 @@ function IdeaDetail({ x, onPlan, onChart }: { x: IdeaRow; onPlan: () => void; on
   return (
     <div className="flex flex-col gap-2 text-sm">
       {i.thesis && <p className="m-0 text-text-muted max-w-[110ch]">{spaced(i.thesis)}</p>}
+      {i.exit === 'owner' && <p className="m-0 text-text-secondary max-w-[110ch]">The target is only the first level on the way. The exit is yours.</p>}
       {i.regime?.note && <p className="m-0 text-text-secondary max-w-[110ch]">{spaced(i.regime.note)}</p>}
       {(i.narratives?.tags ?? []).map((t) => (
         <p key={t.slug} className="m-0 text-text-secondary max-w-[110ch]">
@@ -257,7 +265,7 @@ function AskClaude({ x }: { x: IdeaRow }) {
     setBusy(true)
     setRes(null)
     try {
-      const r = await api<{ sessionUrl: string | null }>('/api/routine', { body: { coin: x.idea.coin, side: x.idea.side, setup: x.idea.setup } })
+      const r = await api<{ sessionUrl: string | null }>('/api/routine', { body: { coin: x.idea.coin, side: x.idea.side, setup: x.idea.setup, tf: chartOf(x.idea) } })
       setRes({ url: r.sessionUrl })
     } catch (e) {
       setRes({ error: errText(e) })

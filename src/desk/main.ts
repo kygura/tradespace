@@ -23,6 +23,8 @@ import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
 import { gateFor, manage, proposeOpen } from "./tools.ts";
 import { appendSetups, type SetupEntry } from "./setups.ts";
 import { loadNarratives } from "../narratives-load.ts";
+import { loadCharts } from "../charts/load.ts";
+import { DEFAULT_CONFIG } from "../config.ts";
 import { emptyState, scan, type State } from "../scan.ts";
 import { hlCandles, hlMids } from "../sources/hyperliquid.ts";
 import { hlDex, parseAssets } from "../watch/assets.ts";
@@ -101,7 +103,8 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
     async radar() {
       if (cached && now() - cached.at < cfg.scanMin * 60_000) return cached;
       const narratives = await loadNarratives(env).catch(() => undefined);
-      const r = await scan({ coins, env, state, now: now(), narratives, ...(cexFeed ? { cexFeed } : {}) });
+      const { charts } = await loadCharts(env);
+      const r = await scan({ config: { ...DEFAULT_CONFIG, charts }, coins, env, state, now: now(), narratives, ...(cexFeed ? { cexFeed } : {}) });
       state = r.state;
       cached = { at: now(), universe: r.report.universe, ideas: r.report.ideas, features: r.report.features, ...(r.report.sizeDecimals ? { sizeDecimals: r.report.sizeDecimals } : {}), signals: await signals(), ...(r.report.dayVol ? { dayVol: r.report.dayVol } : {}), ...(r.report.tape ? { tape: r.report.tape.lines } : {}) };
       return cached;

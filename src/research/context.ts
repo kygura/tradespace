@@ -1,6 +1,7 @@
 // What the desk knows, gathered for Claude: the regime read (and the cycle overlay), Hyperliquid funding / OI /
 // 24 h move for the universe, the scan's latest ideas (read the way /api/today reads them), open trades and theses.
 // Never throws for a missing piece: each one comes back null with the reason, and the note says what it lacked.
+import { chartOf } from "../charts/settings.ts";
 import { CORE } from "../config.ts";
 import { regimeRow } from "../feed.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
@@ -146,7 +147,7 @@ export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskConte
       regime_note: m ? null : reg?.error ?? "no regime read yet",
       market,
       market_note,
-      scan: run ? { generated_at: run.generated_at, ideas: ideas.map((i) => ({ coin: i.coin, side: i.side, setup: i.setup, thesis: i.thesis, entry: i.entry, stop: i.stop, target: i.target, rr: i.rr, score: i.score, regime: i.regime?.note ?? null })) } : null,
+      scan: run ? { generated_at: run.generated_at, ideas: ideas.map((i) => ({ coin: i.coin, side: i.side, timeframe: chartOf(i as { tf?: string }), setup: i.setup, thesis: i.thesis, entry: i.entry, stop: i.stop, target: i.target, rr: i.rr, score: i.score, regime: i.regime?.note ?? null })) } : null,
       open_trades: open.map((r) => ({
         account: r.account,
         coin: r.pair,

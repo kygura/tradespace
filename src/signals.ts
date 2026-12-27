@@ -1,6 +1,7 @@
 // Threshold checks on the features. Each signal says which independent class it belongs to (price, positioning,
 // flow), so confluence counts classes, not restatements of one move.
 import type { Config } from "./config.ts";
+import type { SweepRead } from "./levels.ts";
 import type { Features, LiqSummary, Signal } from "./types.ts";
 
 const pct = (x: number, dp = 1) => `${x >= 0 ? "+" : ""}${x.toFixed(dp)}%`;
@@ -70,16 +71,7 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
   }
 
   // A wick through an obvious level that closed back inside. + means it swept a high (price poked up), as for a deviation.
-  const sw = f.sweep;
-  if (sw) {
-    const liqSide = sw.side === "low" ? "long" : "short";
-    const bits = [
-      `${sw.tf} swept ${sw.level.key} ${px(sw.level.px)} by ${sw.depthAtr.toFixed(1)} ATR, closed back inside`,
-      sw.level.touches > 1 ? `${sw.level.touches} touches` : null,
-      sw.liqUsd ? `OKX ${liqSide} liquidations ${usd(sw.liqUsd)} in that bar` : null,
-    ].filter(Boolean);
-    out.push({ kind: "liquidity_sweep", source: "flow", z: sw.side === "high" ? sw.depthAtr : -sw.depthAtr, text: bits.join("; ") });
-  }
+  if (f.sweep) out.push(sweepSignal(f.sweep));
 
   // A daily trend pulled back into yesterday's value (src/auction.ts). Its z is the scan's own cut for an unusual move.
   const pb = f.auction?.pullback;
@@ -93,5 +85,16 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
   if (fc) out.push({ kind: "flow_event", source: "flow", z: fc.z, text: `${fc.side === "long" ? "Upside" : "Downside"} climax: its largest hour in 30 days (${zs(fc.z)}) on ${fc.volumeX.toFixed(1)}x the median hour's volume, OI ${pct(fc.oiChg1h * 100)} in that hour` });
   return out;
 }
+
+/** The signal of a swept level: + means it swept a high. */
+export function sweepSignal(sw: SweepRead): Signal {
+  const bits = [
+    `${sw.tf} swept ${sw.level.key} ${px(sw.level.px)} by ${sw.depthAtr.toFixed(1)} ATR, closed back inside`,
+    sw.level.touches > 1 ? `${sw.level.touches} touches` : null,
+    sw.liqUsd ? `OKX ${sw.side === "low" ? "long" : "short"} liquidations ${usd(sw.liqUsd)} in that bar` : null,
+  ].filter(Boolean);
+  return { kind: "liquidity_sweep", source: "flow", z: sw.side === "high" ? sw.depthAtr : -sw.depthAtr, text: bits.join("; ") };
+}
+
 /** Liquidations count as a flush from this share of the coin's own open interest. */
 const LIQ_OI_SHARE = 0.001;

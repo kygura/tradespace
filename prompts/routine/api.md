@@ -51,6 +51,10 @@ Answers:
 - Don't send `author` or `observed`.
 - 200 or 201: stored. 400: `field` names the problem; fix it once. 422 `code`: `no_invalidation`, `retire_not_live` (re-read), `bad_claim_ref`. 409 `conflict`: re-read and retry once. Anything else, or a second failure: report it.
 
+## Timeframes: `GET` and `PUT /api/v1/timeframes/<chart>`
+
+`GET` gives one chart's packet, for its reader's file only. `PUT` replaces that chart's last read with the reader's answer: `{"note","ideas":[...],"signals":[...]}`, fields as in `prompts/timeframes/reader.md`. No limit on ideas, 12000 characters in all. 400: the message names the field. Charts that are off are refused.
+
 ## Frames: `PUT /api/v1/frames/htf` and `PUT /api/v1/frames/ltf`
 
 ```json

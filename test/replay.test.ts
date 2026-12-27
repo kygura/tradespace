@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { ideaAlert, ideaLines, replayNote } from "../src/format.ts";
 import { clusterInterval, coinDataAt, grade, ideasAt, replay, replayLine, replaySummary, renderReplay, runReplay, summarize, type Graded, type ReplaySummary } from "../src/replay.ts";
+import { chartOf } from "../src/charts/settings.ts";
 import { bestIdea, rrWeight, scan, selectIdeas, type State } from "../src/scan.ts";
 import type { Bar, Idea, Report } from "../src/types.ts";
 
@@ -35,7 +36,7 @@ function walk(seed: number, days: number, base = 100, jump = 0): Bar[] {
   return out;
 }
 
-const FIXTURE: Record<string, Bar[]> = { AAA: walk(1, 62, 100, 4), BBB: walk(2, 62, 3, 4), CCC: walk(3, 62, 40_000, 4) };
+const FIXTURE: Record<string, Bar[]> = { AAA: walk(1, 62, 100, 4), BBB: walk(2, 62, 3, 4), CCC: walk(3, 62, 40_000, 4), DDD: walk(4, 62, 12, 4), EEE: walk(5, 62, 250, 4), FFF: walk(6, 62, 0.8, 4) };
 const CFG = { ...DEFAULT_CONFIG, core: Object.keys(FIXTURE), emergingSlots: 0 };
 
 /** A fake exchange that serves the fixture as it stood at `now`: closed bars, then a forming bar at the hour's open. */
@@ -78,7 +79,10 @@ describe("replay follows the live scan", () => {
     // The fixture has to exercise the path: ideas, and the 12h repeat rule.
     expect(ideas).toBeGreaterThan(10);
     expect(repeats).toBeGreaterThan(0);
-    expect(graded).toHaveLength(ideas - repeats);
+    // A slower chart's idea is graded only when its whole hold is in the candles, so the last weeks' are left out.
+    const hourly = runs.flatMap((r) => r.ideas).filter((i) => !i.repeat && chartOf(i) === "1h").length;
+    expect(graded.filter((g) => chartOf(g.idea) === "1h")).toHaveLength(hourly);
+    expect(graded.length).toBeLessThanOrEqual(ideas - repeats);
   });
 
   test("no lookahead: bars after t, and the rest of t's own bar, do not change the ideas at t", () => {

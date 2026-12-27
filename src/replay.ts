@@ -2,16 +2,18 @@
 //
 // At each scan hour t every coin is seen as the live scan would have seen it (the bars closed before t plus a
 // zero-length forming bar at t's open, which is the mark), run through the same computeFeatures, detectSignals,
-// buildIdeas, bestIdea and selectIdeas, and each fresh idea is then graded on the bars from t on. Pure: candles come in
+// coinIdeas (every chart that is on), bestPerChart and selectIdeas, and each fresh idea is then graded on the bars from t on. Pure: candles come in
 // as data, nothing is fetched here (src/replay-cli.ts does that).
 //
 // It reports counts, rates and an interval. It does not say whether a setup has an edge.
 import { DEFAULT_CONFIG, type Config } from "./config.ts";
 import { computeFeatures } from "./features.ts";
-import { bestIdea, selectIdeas, type State } from "./scan.ts";
-import { buildIdeas } from "./setups.ts";
+import { chartOf } from "./charts/settings.ts";
+import { bestPerChart, coinIdeas, selectIdeas, type State } from "./scan.ts";
 import { detectSignals } from "./signals.ts";
 import { mean } from "./stats.ts";
+import { DAY_VOL } from "./volatility-day.ts";
+import { TF_HOURS, type Timeframe } from "./timeframe.ts";
 import type { Bar, CoinData, Idea } from "./types.ts";
 
 const H = 3_600_000;
@@ -24,7 +26,8 @@ export type ReplayParams = {
   scanHoursUtc: number[];
   /** Hourly history each scan sees, as scan.ts HISTORY_DAYS. */
   historyDays: number;
-  /** An idea that touched neither stop nor target is closed at the last 1h close inside this many hours. */
+  /** A 1h idea that touched neither stop nor target is closed at the last 1h close inside this many hours; an idea of
+   * a slower chart is held that chart's hold_bars (radar/timeframes.json). */
   horizonH: number;
   /** Round-trip fee, percent of notional (Propr: 0.075% a side). */
   feePct: number;
@@ -42,6 +45,8 @@ export type Graded = Outcome & { t: number; idea: Idea };
 export type ReplayRun = { t: number; ideas: Idea[] };
 
 export type StatRow = {
+  /** The chart (absent in a summary written before ideas were kept by chart: 1h). */
+  tf?: Timeframe;
   setup: Idea["setup"];
   side: "all" | Idea["side"];
   n: number;
@@ -76,6 +81,9 @@ export const REPLAY_LIMITS = [
   "one window, one sample; 72h outcomes overlap, so UTC-day clusters are not fully independent",
   "entry at the scan hour's open, 1h bars (the stop is taken first when stop and target fall inside one bar), no slippage and no funding paid",
 ];
+
+/** Closed days a live scan holds (src/volatility-day.ts DAY_VOL.historyDays). */
+const LIVE_DAYS = DAY_VOL.historyDays;
 
 /** First index whose bar opens at or after `t`. Bars are sorted by open time. */
 function lowerBound(bars: Bar[], t: number): number {
@@ -112,20 +120,23 @@ export function coinDataAt(coin: string, bars: Bar[], t: number, historyDays = D
 }
 
 /** One scan at `t` over the coins that have data: the idea list the live scan would report, and the next `sent`. */
-export function ideasAt(all: Record<string, Bar[]>, t: number, sent: State["sent"], cfg: Config = DEFAULT_CONFIG, historyDays = DEFAULT_REPLAY.historyDays): { ideas: Idea[]; sent: State["sent"]; coins: number } {
+export function ideasAt(all: Record<string, Bar[]>, t: number, sent: State["sent"], cfg: Config = DEFAULT_CONFIG, historyDays = DEFAULT_REPLAY.historyDays, days: Record<string, Bar[]> = {}): { ideas: Idea[]; sent: State["sent"]; coins: number } {
   const candidates: Idea[] = [];
   const atrs: Record<string, number> = {};
+  const atrKey = (coin: string, tf: Timeframe) => `${coin}:${tf}`;
   let coins = 0;
   for (const [coin, bars] of Object.entries(all)) {
     const d = coinDataAt(coin, bars, t, historyDays);
     if (!d) continue;
     coins++;
     const feats = computeFeatures(d, t);
-    atrs[coin] = feats.atr1h ?? 0;
-    const best = bestIdea(buildIdeas(coin, feats, detectSignals(feats, cfg, null), cfg), cfg);
-    if (best) candidates.push(best);
+    atrs[atrKey(coin, "1h")] = feats.atr1h ?? 0;
+    const own = (days[coin] ?? []).filter((b) => b.t + D <= t);
+    const { ideas, reads } = coinIdeas(coin, feats, detectSignals(feats, cfg, null), { bars1h: d.bars1h, days: own.slice(-LIVE_DAYS) }, t, cfg);
+    for (const r of reads) atrs[atrKey(coin, r.tf)] = r.atr;
+    candidates.push(...bestPerChart(ideas, cfg));
   }
-  const picked = selectIdeas(candidates, (c) => atrs[c] ?? 0, sent, t, cfg);
+  const picked = selectIdeas(candidates, (c, tf) => atrs[atrKey(c, tf)] ?? atrs[atrKey(c, "1h")] ?? 0, sent, t, cfg);
   return { ideas: picked.ideas, sent: picked.sent, coins };
 }
 
@@ -153,7 +164,7 @@ export function grade(bars: Bar[], t: number, idea: Pick<Idea, "side" | "entry" 
 
 /** Every scan hour the candles cover, oldest first: each run's idea list, and the fresh ideas graded. A scan hour needs
  * the full horizon after it in every coin it grades, so the last `horizonH` hours of the data are not scanned. */
-export function replay(all: Record<string, Bar[]>, opts: { config?: Config; params?: Partial<ReplayParams> } = {}): { runs: ReplayRun[]; graded: Graded[] } {
+export function replay(all: Record<string, Bar[]>, opts: { config?: Config; params?: Partial<ReplayParams>; days?: Record<string, Bar[]> } = {}): { runs: ReplayRun[]; graded: Graded[] } {
   const cfg = opts.config ?? DEFAULT_CONFIG;
   const p = { ...DEFAULT_REPLAY, ...opts.params };
   const lists = Object.values(all).filter((b) => b.length);
@@ -167,13 +178,18 @@ export function replay(all: Record<string, Bar[]>, opts: { config?: Config; para
     if (!p.scanHoursUtc.includes(new Date(t).getUTCHours())) continue;
     // Coins whose data stops inside the horizon cannot be graded, so they sit this scan out.
     const live = Object.fromEntries(Object.entries(all).filter(([, b]) => b.length && b.at(-1)!.t >= t + (p.horizonH - 1) * H));
-    const run = ideasAt(live, t, sent, cfg, p.historyDays);
+    const run = ideasAt(live, t, sent, cfg, p.historyDays, opts.days);
     sent = run.sent;
     if (!run.coins) continue;
     runs.push({ t, ideas: run.ideas });
     for (const idea of run.ideas) {
       if (idea.repeat) continue;
-      const g = grade(all[idea.coin]!, t, idea, p.horizonH, p.feePct);
+      const tf = chartOf(idea);
+      const hold = tf === "1h" ? p.horizonH : (cfg.charts[tf]?.holdBars ?? 0) * TF_HOURS[tf];
+      const bars = all[idea.coin]!;
+      // Only an idea whose whole hold is in the data: grading the ones that ended early would count the quick ones only.
+      if (bars.at(-1)!.t < t + (hold - 1) * H) continue;
+      const g = grade(bars, t, idea, hold, p.feePct);
       if (g) graded.push({ t, idea, ...g });
     }
   }
@@ -220,13 +236,15 @@ export function clusterInterval(rows: Array<{ t: number; x: number }>, resamples
 export function summarize(graded: Graded[], params: Partial<ReplayParams> = {}): StatRow[] {
   const p = { ...DEFAULT_REPLAY, ...params };
   const rows: StatRow[] = [];
-  for (const setup of [...new Set(graded.map((g) => g.idea.setup))].sort()) {
+  const by = [...new Set(graded.map((g) => `${chartOf(g.idea)} ${g.idea.setup}`))].map((k) => k.split(" ") as [Timeframe, Idea["setup"]]);
+  for (const [tf, setup] of by.sort((a, b) => TF_HOURS[a[0]] - TF_HOURS[b[0]] || a[1].localeCompare(b[1]))) {
     for (const side of ["all", "long", "short"] as const) {
-      const gs = graded.filter((g) => g.idea.setup === setup && (side === "all" || g.idea.side === side));
+      const gs = graded.filter((g) => chartOf(g.idea) === tf && g.idea.setup === setup && (side === "all" || g.idea.side === side));
       if (!gs.length) continue;
       const ci = clusterInterval(gs.map((g) => ({ t: g.t, x: g.netR })), p.bootstrap, p.seed);
       const meanRR = mean(gs.map((g) => g.idea.rr));
       rows.push({
+        tf,
         setup,
         side,
         n: gs.length,
@@ -247,10 +265,10 @@ const day = (t: number) => new Date(t).toISOString().slice(0, 10);
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
 /** Replay the candles and reduce them to the summary that is printed and checked in. */
-export function replaySummary(all: Record<string, Bar[]>, opts: { config?: Config; params?: Partial<ReplayParams>; now?: number } = {}): ReplaySummary {
+export function replaySummary(all: Record<string, Bar[]>, opts: { config?: Config; params?: Partial<ReplayParams>; now?: number; days?: Record<string, Bar[]> } = {}): ReplaySummary {
   const cfg = opts.config ?? DEFAULT_CONFIG;
   const params = { ...DEFAULT_REPLAY, ...opts.params };
-  const { runs, graded } = replay(all, { config: cfg, params });
+  const { runs, graded } = replay(all, { config: cfg, params, days: opts.days });
   return {
     generatedAt: new Date(opts.now ?? Date.now()).toISOString(),
     window: runs.length ? { from: day(runs[0]!.t), to: day(runs.at(-1)!.t) } : null,
@@ -269,13 +287,14 @@ export function renderReplay(s: ReplaySummary): string {
   const p = s.params;
   const out = [
     `replay · ${s.window ? `${s.window.from} .. ${s.window.to}` : "no scan hour covered"} · ${s.scans} scans · ${s.coins.length} coins (${s.coins.join(", ")})`,
-    `scan hours ${p.scanHoursUtc.join("/")} UTC · rank = score × R:R weight (full from ${p.minRR}) · every idea with a reward after its stop · fresh ideas only · exit at stop, target or ${p.horizonH}h · fee ${p.feePct}% round trip`,
+    `scan hours ${p.scanHoursUtc.join("/")} UTC · rank = score × R:R weight (full from ${p.minRR}) · every idea with a reward after its stop · fresh ideas only · exit at stop, target or the end of the hold (1h: ${p.horizonH}h) · fee ${p.feePct}% round trip`,
     "",
-    "setup            side     n  days   hit  breakeven  mean R:R   net R  95% interval",
+    "chart setup            side     n  days   hit  breakeven  mean R:R   net R  95% interval",
   ];
   for (const r of s.rows) {
     out.push(
       [
+        (r.tf ?? "1h").padEnd(5),
         r.setup.padEnd(16),
         r.side.padEnd(5),
         String(r.n).padStart(4),
@@ -295,9 +314,9 @@ export function renderReplay(s: ReplaySummary): string {
 }
 
 /** The one-line read for an idea's setup, from a summary: counts and rates, no verdict. */
-export function replayLine(setup: Idea["setup"], s: ReplaySummary | null): string {
+export function replayLine(setup: Idea["setup"], s: ReplaySummary | null, tf: Timeframe = "1h"): string {
   if (!s?.generatedAt || !s.params) return "replay: not run";
-  const r = s.rows.find((x) => x.setup === setup && x.side === "all");
+  const r = s.rows.find((x) => x.setup === setup && x.side === "all" && (x.tf ?? "1h") === tf);
   if (!r) return "replay: no evidence (price-only replay, this setup did not fire in it)";
   const clusters = r.insufficient ? `${r.clusters} day clusters (under ${s.params.minClusters})` : `${r.clusters} day clusters`;
   return `replay: n=${r.n}, hit ${pc(r.hitRate)} vs ${pc(r.breakevenHitRate)} breakeven, net ${r.meanNetR.toFixed(2)}R [${r.ci[0].toFixed(2)}, ${r.ci[1].toFixed(2)}], ${clusters}, price-only${s.window ? `, ${s.window.from}..${s.window.to}` : ""}`;
@@ -305,17 +324,20 @@ export function replayLine(setup: Idea["setup"], s: ReplaySummary | null): strin
 
 /** Fetch each coin's candles through `fetchBars` (injected, so a test needs no network) and replay them. A coin whose
  * fetch fails is left out and named in `failed`. */
-export async function runReplay(coins: string[], fetchBars: (coin: string) => Promise<Bar[]>, opts: { config?: Config; params?: Partial<ReplayParams>; now?: number } = {}): Promise<{ summary: ReplaySummary; failed: Record<string, string> }> {
+export async function runReplay(coins: string[], fetchBars: (coin: string) => Promise<Bar[]>, opts: { config?: Config; params?: Partial<ReplayParams>; now?: number; fetchDays?: (coin: string) => Promise<Bar[]> } = {}): Promise<{ summary: ReplaySummary; failed: Record<string, string> }> {
   const all: Record<string, Bar[]> = {};
   const failed: Record<string, string> = {};
+  const days: Record<string, Bar[]> = {};
   for (const coin of coins) {
     try {
       const bars = await fetchBars(coin);
       if (bars.length) all[coin] = bars;
       else failed[coin] = "no candles";
+      // Without its days a coin still replays on the 1h and 4h charts.
+      if (bars.length && opts.fetchDays) days[coin] = await opts.fetchDays(coin).catch(() => []);
     } catch (e) {
       failed[coin] = e instanceof Error ? e.message : String(e);
     }
   }
-  return { summary: replaySummary(all, opts), failed };
+  return { summary: replaySummary(all, { ...opts, days }), failed };
 }

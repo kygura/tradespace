@@ -10,7 +10,17 @@ export interface IdeaRow {
   mode?: string
 }
 
-/** Ideas from the 24 hours before the newest run, newest first, one per coin, side and setup. */
+const CHARTS = ['1w', '1d', '4h', '1h', '15m'] as const
+export type ChartName = (typeof CHARTS)[number]
+
+/** The chart an idea is read on; 1h when it names none (src/charts/settings.ts chartOf). */
+export const chartOf = (i: Pick<Idea, 'tf'>): ChartName => (/\b(15m|1h|4h|1d|1w)\b/i.exec(i.tf ?? '')?.[1]?.toLowerCase() as ChartName | undefined) ?? '1h'
+
+/** Rows by chart, slowest first, each chart in its own order. Charts with nothing are left out. */
+export const byChart = (rows: readonly IdeaRow[]): { chart: ChartName; rows: IdeaRow[] }[] =>
+  CHARTS.map((chart) => ({ chart, rows: rows.filter((r) => chartOf(r.idea) === chart) })).filter((g) => g.rows.length > 0)
+
+/** Ideas from the 24 hours before the newest run, newest first, one per coin, side, setup and chart. */
 export function todayIdeas(runs: readonly Run[]): IdeaRow[] {
   const newest = runs[0] ? Date.parse(runs[0].generated_at) : 0
   const seen = new Set<string>()
@@ -19,7 +29,7 @@ export function todayIdeas(runs: readonly Run[]): IdeaRow[] {
     if (newest - Date.parse(run.generated_at) > 24 * 3600_000) break
     const ex = run.report?.execution
     for (const i of run.report?.ideas ?? []) {
-      const key = `${i.coin}|${i.side}|${i.setup}`
+      const key = `${i.coin}|${i.side}|${i.setup}|${chartOf(i)}`
       if (seen.has(key)) continue
       seen.add(key)
       const match = (d: { coin: string; side: string; setup: string }) => d.coin === i.coin && d.side === i.side && d.setup === i.setup

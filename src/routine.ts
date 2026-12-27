@@ -8,6 +8,7 @@
 //
 // fireRoutine() stays for the desk's Ask button (POST /api/routine): one idea the owner asked about, fired at once.
 // Off unless CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN are both set. No filesystem access, so it runs anywhere.
+import { chartOf } from "./charts/settings.ts";
 import type { Fetch } from "./http.ts";
 import { ideaAlert } from "./format.ts";
 import type { Idea, Report } from "./types.ts";
@@ -48,7 +49,7 @@ export function scanItems(report: RoutineReport, cfg: RoutineConfig = DEFAULT_RO
     const above = i.score >= cfg.minScore;
     out.push(
       deskItem({
-        id: `${at.replace(/[-:]/g, "").slice(0, 15)}-${i.coin.replace(/[^A-Za-z0-9]/g, "")}-${above ? "idea" : "idea_below_bar"}-${i.side}`,
+        id: `${at.replace(/[-:]/g, "").slice(0, 15)}-${i.coin.replace(/[^A-Za-z0-9]/g, "")}-${above ? "idea" : "idea_below_bar"}-${i.side}-${chartOf(i)}`,
         kind: above ? "idea" : "idea_below_bar",
         severity: above ? "high" : "low",
         coin: i.coin,

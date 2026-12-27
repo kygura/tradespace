@@ -117,21 +117,22 @@ const check = (p: PlanBody, rows: ReturnType<typeof computeRows>, stats: ReturnT
 // ---------- Today ----------
 
 const today = (old = false): TodayFeed => {
-  const idea = (coin: string, side: 'long' | 'short', setup: string, k = 1) => {
+  const idea = (coin: string, side: 'long' | 'short', setup: string, k = 1, tf = '1h') => {
     const s = side === 'long' ? 1 : -1
     const entry = at(coin, -s * k)
-    return { coin, side, setup, entry, stop: sig(entry * (1 - s * 0.018)), target: sig(entry * (1 + s * 0.045)), rr: 2.5, thesis: 'Price is back at the edge of the range with funding flat. The idea is wrong on a close past the stop.', regime: { note: 'In a range, half size.' } }
+    return { coin, side, setup, tf, ...(tf === '1D' || tf === '1W' ? { exit: 'owner' as const } : {}), entry, stop: sig(entry * (1 - s * 0.018)), target: sig(entry * (1 + s * 0.045)), rr: 2.5, thesis: 'Price is back at the edge of the range with funding flat. The idea is wrong on a close past the stop.', regime: { note: 'In a range, half size.' } }
   }
   const a = { ...idea('BTC', 'long', 'range_low_retest'), narratives: { alignment: 'with' as const, tags: [{ slug: 'demo', title: 'Rate cut in the spring', odds: 0.62, expected: 'up' as const, expectedBy: day(-40 * D), alignment: 'with' as const, crowd: 'against' as const }] } }
-  const b = idea('ETH', 'short', 'failed_breakout', 2)
+  const b = idea('ETH', 'short', 'failed_breakout', 2, '4h')
   const c = idea('SOL', 'long', 'liquidation_flush', 3)
+  const d = idea('BTC', 'short', 'fade_extension', 4, '1W')
   return {
     source: 'redis', settings: { settings: { riskPct: 0.5, rungs: 3, firstAtMarket: true, paused: false }, updatedAt: ago(4 * D) },
     runs: [
       {
         generated_at: ago(2 * H), mode: 'dry_run',
         report: {
-          ideas: [a, b, c],
+          ideas: [d, b, a, c],
           regime: { asOf: ago(old ? 2 * D : 3 * H), label: 'range', zone: 'lower', headline: 'Bitcoin is in the lower half of its range.', prop: 'Take the edges, skip the middle.', stance: { text: 'Bitcoin is in the lower half of its range. No trend to follow yet.', riskScale: 0.5, maxLeverage: 5 }, changeRisk: { band: 'medium', lean: 'down' } },
           dayVol: { BTC: 'a quiet day, about 1.8% from high to low', ETH: 'an average day, about 3% from high to low' },
           execution: {

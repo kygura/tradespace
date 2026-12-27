@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ladderRungs, narrativeBadge, narrativeLine, planStage, pnlFromRoom, todayIdeas } from "./ideas";
+import { byChart, ladderRungs, narrativeBadge, narrativeLine, planStage, pnlFromRoom, todayIdeas } from "./ideas";
 import type { Idea, Run } from "./types";
 
 const idea = (coin: string, side: "long" | "short" = "long", setup = "range_low"): Idea => ({ coin, side, setup, entry: 100, stop: 98, target: 106, rr: 3 });
@@ -21,6 +21,10 @@ describe("todayIdeas", () => {
     expect(x!.preview).toBe(p);
     expect(x!.decision).toBe(d);
     expect(x!.mode).toBe("dry_run");
+  });
+  test("the same setup on two charts is two ideas, grouped slowest chart first", () => {
+    const rows = todayIdeas([run("2026-11-16T12:00:00Z", [{ ...idea("BTC"), tf: "1h" }, { ...idea("BTC"), tf: "1D" }, idea("ETH")])]);
+    expect(byChart(rows).map((g) => [g.chart, g.rows.map((r) => r.idea.coin)])).toEqual([["1d", ["BTC"]], ["1h", ["BTC", "ETH"]]]);
   });
   test("no runs, no ideas", () => {
     expect(todayIdeas([])).toEqual([]);

@@ -1,3 +1,4 @@
+import { chartIdeas, readChart, type ChartRead } from "../src/charts/read.ts";
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { computeFeatures, oiChange } from "../src/features.ts";
@@ -328,28 +329,28 @@ describe("liquidity levels and sweeps", () => {
     expect(s.text).toContain("4h swept PDL");
     expect(s.text).toContain("closed back inside");
     expect(s.text).toContain("OKX long liquidations $1.5M");
-    const idea = buildIdeas("TEST", f, [s], DEFAULT_CONFIG).find((i) => i.setup === "sweep_reclaim")!;
-    expect(idea.side).toBe("long");
-    expect(idea.stop).toBeLessThanOrEqual(f.sweep!.extreme - 0.25 * f.atr1h! + 1e-6);
-    expect([f.range72h!.mid, f.range72h!.hi].map((x) => Number(x.toFixed(6)))).toContain(idea.target);
+    // The idea is the 4h chart's: its stop and range are measured on 4h bars, and the hourly read proposes none.
+    expect(buildIdeas("TEST", f, [s], DEFAULT_CONFIG).some((i) => i.setup === "sweep_reclaim")).toBe(false);
+    const set = DEFAULT_CONFIG.charts["4h"]!;
+    const r = readChart("4h", set, { bars1h: b, liq }, NOW)!;
+    const idea = chartIdeas("TEST", r, f.mark, set, DEFAULT_CONFIG).find((i) => i.setup === "sweep_reclaim")!;
+    expect(idea).toMatchObject({ side: "long", tf: "4h" });
+    expect(idea.stop).toBeLessThanOrEqual(f.sweep!.extreme - 0.25 * r.atr + 1e-6);
+    expect([r.range!.mid, r.range!.hi].map((x) => Number(x.toFixed(6)))).toContain(idea.target);
   });
 
-  test("sweep_reclaim: stop past the wick + 0.25 ATR (never inside the 0.75 ATR floor), midpoint target when it clears 2:1", () => {
-    const base = computeFeatures(coin(bars(100, 0, 6, 1)), NOW);
-    const sig: Signal = { kind: "liquidity_sweep", source: "flow", z: -0.5, text: "" };
+  test("sweep_reclaim: stop past the wick + 0.25 ATR (never inside one ATR of its chart), midpoint target when it clears 2:1", () => {
+    const set = DEFAULT_CONFIG.charts["4h"]!;
     const sweep = (side: "high" | "low", extreme: number, px: number) => ({ level: lv(px, side === "low" ? "pdl" : "pdh", side), tf: "4h" as const, side, depthAtr: 0.5, reclaimed: true, wickShare: 0.3, t: 0, spanMs: H4, extreme, atr: 1, liqUsd: null });
-    const f = { ...base, mark: 100, atr1h: 1, hi24h: 101, lo24h: 98, range72h: { lo: 95, hi: 110, mid: 102 } };
+    const read = (sw: ReturnType<typeof sweep> | null): ChartRead => ({ tf: "4h", closedAt: "", close: 100, atr: 1, hi: 101, lo: 98, moves: [], range: { bars: 72, lo: 95, hi: 110, mid: 102, z: 0 }, sweep: sw });
+    const of = (sw: ReturnType<typeof sweep> | null) => chartIdeas("TEST", read(sw), 100, set, DEFAULT_CONFIG);
     // Deep wick: mid gives 2 / 2.25 < 2:1, so the range high.
-    const deep = buildIdeas("TEST", { ...f, sweep: sweep("low", 98, 99) }, [sig], DEFAULT_CONFIG)[0]!;
-    expect(deep).toMatchObject({ setup: "sweep_reclaim", side: "long", stop: 97.75, target: 110, zone: 99 });
-    // Shallow wick: wick − 0.25 is inside the floor, so 0.75 ATR; the midpoint then clears 2:1.
-    const shallow = buildIdeas("TEST", { ...f, sweep: sweep("low", 99.8, 99.9) }, [sig], DEFAULT_CONFIG)[0]!;
-    expect(shallow).toMatchObject({ stop: 99.25, target: 102 });
+    expect(of(sweep("low", 98, 99))[0]).toMatchObject({ setup: "sweep_reclaim", side: "long", stop: 97.75, target: 110, zone: 99 });
+    // Shallow wick: wick − 0.25 is inside the floor, so one ATR; the midpoint then clears 2:1.
+    expect(of(sweep("low", 99.8, 99.9))[0]).toMatchObject({ stop: 99, target: 102 });
     // High sweep: short, stop over the wick, target the range low or midpoint.
-    const short = buildIdeas("TEST", { ...f, sweep: sweep("high", 100.5, 100.2) }, [{ ...sig, z: 0.5 }], DEFAULT_CONFIG)[0]!;
-    expect(short).toMatchObject({ side: "short", stop: 100.75, target: 95 });
-    // No liquidity_sweep signal, no setup.
-    expect(buildIdeas("TEST", { ...f, sweep: sweep("low", 98, 99) }, [], DEFAULT_CONFIG)).toEqual([]);
+    expect(of(sweep("high", 100.5, 100.2))[0]).toMatchObject({ side: "short", stop: 101, target: 95 });
+    expect(of(null)).toEqual([]);
   });
 
   test("liquidations are summed inside the sweep bar on the swept side", () => {

@@ -28,25 +28,34 @@ Three variables decide whether anything reaches a prop firm. On the Ample server
 | Climax | The coin's largest hour in 30 days, up or down, on top-1% volume with OI not leaving | see `src/flow-events.ts` |
 | Liquidity sweep | The last closed 4h or 1d bar (built from the 1h history) wicked through an obvious level and closed back inside: 20-bar 4h range, previous day and week high/low, the extremes of the daily history (up to 12 weeks), equal highs/lows (≥ 2 zigzag pivots within max(0.1 ATR(1d), 15 bp) in 30 days, no close beyond since) and the nearest round numbers. Levels within 0.1 ATR(1d) merge into the stronger one. z is the depth in ATR, counted as flow. The text adds OKX liquidations on the swept side inside that bar | depth ≥ 0.25 ATR, ≥ 25% of the bar's range beyond the level, bar closed against the sweep |
 
+## Timeframes
+
+Ideas are read by chart, each on its own: 1h, 4h, daily and weekly to start. `radar/timeframes.json` is the settings file: which charts are on, which setups each looks for, how far back it measures, how long its ideas run, when its reader runs and who owns the exit. The scan reads it from the default branch, so switching a chart off, changing it or adding one is a commit and no code. A broken entry is left out and named in the scan's log.
+
+- **Closed bars only.** 4h, daily and weekly ideas come from that chart's closed bars and its own ATR (`src/charts/read.ts`), so an hour's spike changes nothing on them. Funding, OI, liquidations and long/short belong to 1h: they reach back about a week.
+- **Ranked within the chart.** A coin keeps its best idea on each chart. The list shows every chart's best first, slowest chart first, then every chart's second. An idea is a repeat for 12h or one bar of its chart, whichever is longer.
+- **Exits.** On daily and weekly the target is only the first level on the way; the exit is the owner's.
+- **Readers.** The routine starts one agent per chart that is due (docs/routine.md, "Timeframes").
+
 ## Setups
 
 Signals become ideas only through a setup with a structural stop:
 
-- **fade_extension**: an extreme move that the crowd chased (funding hot or OI built into it) or that is already rejecting. Stop beyond the 24h extreme + 0.5 ATR, target the 72h midpoint.
+- **fade_extension** (1h; weekly on its own range): an extreme move that the crowd chased (funding hot or OI built into it) or that is already rejecting. Stop beyond the 24h extreme + 0.5 ATR, target the 72h midpoint.
 - **flush_reversion**: price down and OI collapsing against the coin's own history. Long, stop under the flush low, target half the day's range back. It pays only if the forced selling is spent, which the trade tests.
 - **squeeze_exhaustion**: price up and OI collapsing, shorts squeezed out. Short, stop over the high, target half the range back.
 - **short_squeeze_loading / long_squeeze_loading**: one side keeps adding and paying funding while price holds. Trade toward the other edge of the 72h range, stop beyond the opposite edge.
-- **sweep_reclaim**: a liquidity sweep. Long after a low sweep, short after a high one; stop beyond the wick + 0.25 ATR, target the 72h midpoint if that clears 2:1, else the far edge of the 72h range. Not in the Propr executor's setup list.
+- **sweep_reclaim** (4h, daily): a liquidity sweep. Long after a low sweep, short after a high one; stop beyond the wick + 0.25 ATR, target the midpoint of the chart's range if that clears 2:1, else its far edge. Not in the Propr executor's setup list.
 
-Stops are never tighter than 0.75 ATR (1h), so a tight stop can't inflate R:R. There is no hard R:R line: an idea's rank is its score weighed by its R:R, at full weight from 2:1 and shrinking smoothly below it (a 1.8 to 1 still ranks, a little lower); only an idea with no reward after its stop goes to the watchlist for its R:R.
+Stops are never tighter than 0.75 ATR on 1h and one ATR of the chart on the slower ones, so a tight stop can't inflate R:R. There is no hard R:R line: an idea's rank is its score weighed by its R:R, at full weight from 2:1 and shrinking smoothly below it (a 1.8 to 1 still ranks, a little lower); only an idea with no reward after its stop goes to the watchlist for its R:R.
 
 **Volatility**: every idea says how its stop compares with a normal day's range for that coin, and what size follows. The same daily read (ATR 14, realized volatility over 7d, 14d and 30d, DVOL, each ranked on the coin's own past year) is in the desk snapshot, the relay, the desk agent's context and Today (`docs/volatility.md`). It informs only.
 
-**Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`). It measures how unusual the reading is, not how good the trade is. R:R is not in it: stop and target both come off the stretch, so the quoted R:R grows with the same move that makes the z, and in the replay the ideas quoted at the highest R:R reached their target least often. R:R is still shown, and it weighs the rank without a hard line: rank = score × min(1, (R:R / 2)²). Best idea per coin (the highest rank); every one is reported, best first, with no limit on how many. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
+**Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`). It measures how unusual the reading is, not how good the trade is. R:R is not in it: stop and target both come off the stretch, so the quoted R:R grows with the same move that makes the z, and in the replay the ideas quoted at the highest R:R reached their target least often. R:R is still shown, and it weighs the rank without a hard line: rank = score × min(1, (R:R / 2)²). Best idea per coin on each chart (the highest rank); every one is reported, with no limit on how many. An idea already sent in the last 12h (one bar of its chart, if longer) at a similar entry is marked `repeat` and not pushed again.
 
 ### Replay
 
-`bun run replay` walks about 200 days of Hyperliquid 1h candles forward and reports what the scanner's own ideas did next. At each scan hour (9, 13, 17, 21 UTC) every coin is cut to what the scan would have seen (bars closed before that hour plus the hour's open as the mark), run through the same `computeFeatures`, `detectSignals`, `buildIdeas` and the scan's own ranking and 12h repeat rule, and each fresh idea is graded on 1h bars: first touch of stop or target (the stop when one bar holds both), else the close after 72h, net of a 0.15% round-trip fee. Per setup and side it prints n, UTC-day clusters, hit rate, the breakeven hit rate at the mean quoted R:R, and the mean net R with a 95% interval that resamples whole days. Under 30 day clusters a row is marked insufficient. It prints numbers, not a verdict.
+`bun run replay` walks about 200 days of Hyperliquid 1h candles forward and reports what the scanner's own ideas did next. At each scan hour (9, 13, 17, 21 UTC) every coin is cut to what the scan would have seen (bars closed before that hour plus the hour's open as the mark), run through the same `computeFeatures`, `detectSignals`, `buildIdeas` and the scan's own ranking and 12h repeat rule, and each fresh idea is graded on 1h bars: first touch of stop or target (the stop when one bar holds both), else the close at the end of its hold (72h on 1h, `hold_bars` on the others), net of a 0.15% round-trip fee. Per chart, setup and side it prints n, UTC-day clusters, hit rate, the breakeven hit rate at the mean quoted R:R, and the mean net R with a 95% interval that resamples whole days. Under 30 day clusters a row is marked insufficient. It prints numbers, not a verdict.
 
 ```bash
 bun run replay                 # default list: the core coins plus nine liquid perps
@@ -229,7 +238,7 @@ screen still loads. What the desk covers:
   weekly review. Worked out in the browser (`web/src/lib/perf.ts`); setup and time frame come from the trade record.
 - **Today:** the regime, a markets table for his coins (price, 24 h change, funding, open interest, volume; any
   Hyperliquid coin can be added and is kept in the browser), the selected coin's price chart with a funding strip, the
-  last 24 hours of scan ideas (one per coin, side and setup, newest kept) with the ladder the executor would build for
+  last 24 hours of scan ideas (by chart, one per coin, side and setup on each, newest kept) with the ladder the executor would build for
   each and whether it would take it, drawn on the chart when selected, and the auto-trader settings. "Gate it" puts an idea in
   the journal's form and runs the gate. It reads only what the scan stored (see Trading Desk feed below): one store read
   when the tab opens or on Refresh, nothing in the background.

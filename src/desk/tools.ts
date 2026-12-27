@@ -3,6 +3,7 @@
 // the entry quality read (level anchoring, anti-chase, confidence rung), breakeven sanity, the event blackout, the
 // duplicate-ticket skip, margin reclaim. The sizing, the checks and the sending are the engine's (src/engine/run.ts, via
 // ctx.engine): one Intent, every account it names (default every active one), each sized on its own figures.
+import { chartOf } from "../charts/settings.ts";
 import type { StopAtCluster } from "../gates.ts";
 import { clearOf, edgeOf, marketLine, zoneAt, type MarketRead } from "../market-read.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -340,7 +341,7 @@ const fmt = (x: number | null | undefined, d = 5) => (x == null || !Number.isFin
 
 /** The radar's ideas and recent signals, compact. */
 export function radarText(radar: Radar, n = 6): string {
-  const ideas = radar.ideas.slice(0, n).map((i) => `IDEA ${i.coin} ${i.side} ${i.setup} entry ${fmt(i.entry)} stop ${fmt(i.stop)} target ${fmt(i.target)} zone ${fmt(i.zone)} R:R ${i.rr.toFixed(1)} score ${i.score.toFixed(1)}${i.regime ? ` regime ${i.regime.note}` : ""}${i.repeat ? " repeat" : ""} | ${i.thesis.slice(0, 160)}${i.evidence ? `\n  ${i.evidence.split("; tape:")[0]}` : ""}`);
+  const ideas = radar.ideas.slice(0, n).map((i) => `IDEA ${chartOf(i)} ${i.coin} ${i.side} ${i.setup} entry ${fmt(i.entry)} stop ${fmt(i.stop)} target ${fmt(i.target)} zone ${fmt(i.zone)} R:R ${i.rr.toFixed(1)} score ${i.score.toFixed(1)}${i.regime ? ` regime ${i.regime.note}` : ""}${i.repeat ? " repeat" : ""} | ${i.thesis.slice(0, 160)}${i.evidence ? `\n  ${i.evidence.split("; tape:")[0]}` : ""}`);
   const feats = Object.entries(radar.features).map(([c, f]) => `${c} ${fmt(f.mark)} 24h ${fmt(f.ret24hPct, 3)}% atr1h ${fmt(f.atr1h, 4)} 24h ${fmt(f.lo24h)}-${fmt(f.hi24h)} 72h ${f.range72h ? `${fmt(f.range72h.lo)}-${fmt(f.range72h.hi)}` : "-"} fund ${fmt(f.fundingApr, 3)}%apr`);
   const sigs = radar.signals.slice(0, n).map((s) => `SIGNAL ${s.ts.slice(5, 16)} ${s.severity} ${s.coin} ${s.kind}: ${s.text.slice(0, 160)}`);
   const vol = Object.values(radar.dayVol ?? {}).map((v) => `VOL ${dayVolLine(v)}`);

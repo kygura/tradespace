@@ -128,6 +128,15 @@ Fire URL:
 https://api.anthropic.com/v1/claude_code/routines/trig_01J6McQ4byakKC4gqy8p5QmP/fire
 ```
 
+## Timeframes
+
+Each run asks `GET /api/v1/timeframes` which charts are due and starts one agent per due chart, all at once. A reader gets that chart's packet and its instructions (`prompts/timeframes/reader.md` and `<chart>.md`), nothing about the others and no key. The run stores each read (`PUT /api/v1/timeframes/<chart>`), puts them side by side and keeps the verdicts, the positions and every other write to itself.
+
+- A chart is due when it was never read, when one of its bars closed since its last read (4h, daily, weekly), or when a signal on it was queued since. 1h reads on signals only. A chart that isn't due keeps its last read until its next bar closes.
+- This starts no run of its own: due charts are read when something else wakes the routine.
+- To add a chart: an entry in `radar/timeframes.json` and a file beside the others in `prompts/timeframes/`. Charts the code can read: 15m, 1h, 4h, 1d, 1w.
+- A read is a dated note. It arms nothing and places no order.
+
 ## The key
 
 The app is on the public internet, so `/api/v1/*` needs a key: without one anyone could read the positions and the theses,

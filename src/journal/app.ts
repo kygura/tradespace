@@ -7,6 +7,7 @@
 //
 // No timers: the Propr read (every 5 minutes at most, JOURNAL_PROPR_SYNC) and the regime read (hourly) run when the page
 // asks for its state and they're due, and their results are kept in the store, so a cold instance starts from the last read.
+import { chartOf } from "../charts/settings.ts";
 import { LoginLimit } from "./login-limit.ts";
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readDeskBalances } from "../desk/balances.ts";
@@ -1715,14 +1716,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (method === "GET") return json({ enabled: routineEnabled(env) });
       if (method !== "POST") return bad("Method not allowed", 405);
       if (!routineEnabled(env)) return json({ enabled: false, error: "The Claude routine is off: set CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN on the server." }, 503);
-      const b = (await req.json().catch(() => ({}))) as { coin?: unknown; side?: unknown; setup?: unknown };
+      const b = (await req.json().catch(() => ({}))) as { coin?: unknown; side?: unknown; setup?: unknown; tf?: unknown };
       const coin = typeof b.coin === "string" ? b.coin.trim().toUpperCase() : "";
       if (!coin) return bad("Which idea? Send coin, side and setup.");
       const now = Date.now();
       const last = (await journal.kv.get("routine:asked").catch(() => null)) as { at?: number } | null;
       if (last?.at && now - last.at < ASK_GAP_MS) return json({ error: `Claude was asked ${Math.round((now - last.at) / 1000)} s ago. Ask again in a minute.` }, 429);
       const { runs } = await todayRuns();
-      const match = (i: Idea) => i.coin === coin && (b.side == null || i.side === b.side) && (b.setup == null || i.setup === b.setup);
+      const match = (i: Idea) => i.coin === coin && (b.side == null || i.side === b.side) && (b.setup == null || i.setup === b.setup) && (typeof b.tf !== "string" || chartOf(i) === chartOf({ tf: b.tf }));
       const run = runs.find((r) => (r.report?.ideas ?? []).some(match));
       const idea = run?.report.ideas.find(match);
       if (!run || !idea) return bad("That idea isn't in the scan's recent runs.", 404);

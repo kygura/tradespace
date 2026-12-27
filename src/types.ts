@@ -90,8 +90,13 @@ export type Idea = {
   coin: string;
   side: "long" | "short";
   setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading" | "sweep_reclaim" | "trend_pullback" | "climax_follow";
-  /** The timeframe the setup is read on ("4h", "1D", "1D trend, 4h entry", or "1h trigger, 72h hold"); HTF and LTF are separate views. */
+  /** The chart the setup is read on ("1h", "4h", "1D", "1D trend, 4h entry", "1h trigger, 72h hold"; src/charts/settings.ts
+   * chartOf reads it). Each chart is its own view. */
   tf?: string;
+  /** Its place among the ideas of its own chart in this run, from 1. Never compared across charts. */
+  rank?: number;
+  /** "owner": `target` is only the first level on the way, and the exit is his (radar/timeframes.json). */
+  exit?: "owner";
   thesis: string;
   entry: number;
   stop: number;
@@ -126,7 +131,10 @@ export type Report = {
   universe: string[];
   /** Hyperliquid size decimals per scanned coin (order quantity step). */
   sizeDecimals?: Record<string, number>;
+  /** The best of each chart first, then the second of each, slowest chart first, so no chart fills the top of the list. */
   ideas: Idea[];
+  /** The 15m, 4h, 1d and 1w charts as read, by chart and coin (src/charts/read.ts), and the settings they were read with. */
+  charts?: { settings: import("./charts/settings.ts").Charts; reads: Partial<Record<import("./timeframe.ts").Timeframe, Record<string, import("./charts/read.ts").ChartRead>>> };
   watch: Array<Omit<Idea, "score"> & { score: number; why: string }>;
   signals: Record<string, Signal[]>;
   features: Record<string, Features>;
