@@ -470,7 +470,7 @@ describe("the journal's hourly regime read", () => {
     const f = (async (u: string | URL | Request) => (urls.push(String(u)), new Response("blocked", { status: 451 }))) as unknown as typeof fetch;
     return { f, urls };
   };
-  const cached: CycleCache = { at: NOW, overlay: computeCycle({ price: fx.price, series: fx.series }, NOW), error: null };
+  const cached: CycleCache = { at: NOW, overlay: computeCycle({ price: fx.price, series: fx.series }, NOW), error: null, history: null };
 
   test("a cycle cache from the same UTC day is reused and handed back; the sources are not called", async () => {
     const { f, urls } = blocked();

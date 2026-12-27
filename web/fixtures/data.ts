@@ -1,5 +1,6 @@
 // The made-up desk. Every name, price, balance and trade here is invented. Typed against the server's own shapes, so a
 // change there fails the typecheck here; the journal's figures come from its real engine.
+import { computeHistory } from '../../src/cycle/index.ts'
 import { checkerScore } from '../../src/desk/plan.ts'
 import type { AskView } from '../src/lib/asks'
 import type { ClosePreview, ExitsPreview, RunningView, TrailPreview } from '../src/lib/orders'
@@ -376,6 +377,16 @@ const intel = (): IntelFeed => ({
   },
 })
 
+/** Invented daily closes run through the server's own reading of cycles. */
+const cycle = () => {
+  const corners = [[3000, 20], [2700, 100], [2300, 18], [1500, 260], [1130, 60], [420, 900], [30, 300], [0, 380]]
+  const price = corners.slice(1).flatMap(([to, b], k) => {
+    const [from, a] = corners[k]!
+    return Array.from({ length: from! - to! }, (_, i) => ({ t: Math.floor(NOW / D - from! + i) * D, v: a! * (b! / a!) ** (i / (from! - to!)) * (1 + 0.04 * Math.sin(i / 3) * Math.sin((Math.PI * i) / (from! - to!))) }))
+  })
+  return computeHistory({ price, series: {} }, NOW)
+}
+
 const evalFeed = (): EvalFeed => ({
   refreshedAt: ago(9 * H),
   view: {
@@ -579,6 +590,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/research': return empty ? ({ enabled: false, note: null, review: null } satisfies ResearchFeed) : research()
     case '/api/thesis': return { items: empty ? [] : theses() }
     case '/api/intel': return empty ? ({ enabled: false, thesis: null, history: [] } satisfies IntelFeed) : intel()
+    case '/api/cycle': return old ? undefined : { history: empty ? null : cycle() }
     case '/api/eval': return empty ? ({ view: null, refreshedAt: null } satisfies EvalFeed) : evalFeed()
     case '/api/goals': return { chat: !empty, goals: empty ? [] : ([{ id: id('goal'), title: 'Pass the demo evaluation', status: 'active', updatedAt: ago(2 * D) }] satisfies GoalIndexRow[]) }
     case '/api/cases': return empty ? { at: null, total: 0, counts: { real: ZERO, paper: ZERO, passed: ZERO }, items: [] } : cases()

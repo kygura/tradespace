@@ -199,7 +199,7 @@ describe("scan end to end on a fake exchange", () => {
     expect(first.state.cycle?.error).toContain("451");
     const seen: string[] = [];
     const counting = (async (u: RequestInfo | URL, init?: RequestInit) => (seen.push(String(u)), fakeFetch(u, init))) as typeof fetch;
-    const prev = { ...first.state, cycle: { at: NOW, overlay: null, error: null } };
+    const prev = { ...first.state, cycle: { at: NOW, overlay: null, error: null, history: null } };
     const again = await scan({ fetch: counting, now: NOW + H, config: cfg, state: prev });
     expect(again.report.venues.cycle).toBe(`cached ${new Date(NOW).toISOString().slice(0, 10)}`);
     expect(seen.some((u) => u.includes("coinmetrics") || u.includes("bitcoin-data"))).toBe(false);

@@ -1616,6 +1616,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return json({ enabled: await aiOn(), thesis, history: history.slice(0, 60), ask });
     }
 
+    // ---------- Cycle: Bitcoin's past cycles beside this one (read only; kept with the day's cycle read, src/cycle) ----------
+
+    if (method === "GET" && path === "/api/cycle") {
+      const [meta, scan] = await Promise.all([journal.meta(), journal.kv.get("scan:state").catch(() => null)]);
+      const c = newerCache(meta.regime?.cycle, (scan as { cycle?: CycleCache } | null)?.cycle);
+      return json({ history: c?.history ?? null });
+    }
+
     // ---------- Goals: any goal as a live tree, revised by him, by Claude in its chat and by the agent API (src/goals) ----------
     const gm = /^\/api\/goals(?:\/([a-z0-9-]+)(?:\/(revise|chat))?)?\/?$/.exec(path);
     if (gm) {

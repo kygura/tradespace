@@ -5,6 +5,7 @@ import { useAskDone } from '../../lib/asks'
 import { errText, intel, type IntelFeed } from '../../lib/api'
 import { MINUS, ago, dayText, spaced } from '../../lib/num'
 import type { RegimeThesis, Stance } from '../../../../src/intel/core/types.ts'
+import { CycleSection } from './Cycle'
 import { EvalSection } from './Eval'
 
 // Regime (docs/intel-spec.md): the living regime thesis. One document about where the market sits, rewritten when new
@@ -99,6 +100,7 @@ export function Regime() {
           </div>
         )}
       </div>
+      <CycleSection />
       <EvalSection />
     </PageContainer>
   )
