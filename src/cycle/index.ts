@@ -19,8 +19,9 @@ export type CycleInputs = {
 };
 
 /** `tries`: fetches made on the UTC day of `at` (absent on caches written before it existed: read as 1). `history`: past
- * cycles beside this one, for the Regime page only; absent on a cache from before it existed, which is fetched again. */
-export type CycleCache = { at: number; overlay: CycleOverlay | null; error: string | null; tries?: number; history?: CycleHistory | null };
+ * cycles beside this one, for the Regime page only; absent on a cache from before it existed, which is fetched again.
+ * `board`: this fetch's inputs were handed to `keep` (src/cycle/board.ts). */
+export type CycleCache = { at: number; overlay: CycleOverlay | null; error: string | null; tries?: number; history?: CycleHistory | null; board?: true };
 
 type Env = Record<string, string | undefined>;
 
@@ -76,16 +77,19 @@ export function newerCache(a: CycleCache | null | undefined, b: CycleCache | nul
   return b.at > a.at ? b : a;
 }
 
+/** Gets a complete fetch's inputs, for the page's board. It returns at once and works on its own: this read never waits for it. */
+export type KeepInputs = (inputs: CycleInputs, now: number) => void;
+
 /**
  * The cache if it still answers, else a fresh fetch and recompute. A fetch with no errors holds for the rest of its UTC
  * day; one with errors is tried again after an hour. On an incomplete fetch the previous overlay is kept and the error
  * recorded. Never throws.
  */
-export async function refreshCycle(cache: CycleCache | null, deps: { fetch: Fetch; env: Env; now: number }): Promise<CycleCache> {
+export async function refreshCycle(cache: CycleCache | null, deps: { fetch: Fetch; env: Env; now: number; keep?: KeepInputs }): Promise<CycleCache> {
   const { now } = deps;
   const sameDay = !!cache && Math.floor(cache.at / DAY) === Math.floor(now / DAY) && now - cache.at >= 0;
   if (cache && sameDay) {
-    if ((!cache.error && cache.history !== undefined) || now - cache.at < CYCLE_RETRY_MS || (cache.tries ?? 1) >= CYCLE_MAX_TRIES) return cache;
+    if ((!cache.error && cache.history !== undefined && (!deps.keep || cache.board)) || now - cache.at < CYCLE_RETRY_MS || (cache.tries ?? 1) >= CYCLE_MAX_TRIES) return cache;
   }
   const tries = (sameDay ? (cache!.tries ?? 1) : 0) + 1;
   try {
@@ -95,7 +99,12 @@ export async function refreshCycle(cache: CycleCache | null, deps: { fetch: Fetc
     const history = (inputs.price.length ? computeHistory(inputs, now) : null) ?? cache?.history ?? null;
     if (error && cache?.overlay) return { at: now, overlay: cache.overlay, error, tries, history };
     if (!inputs.price.length) return { at: now, overlay: cache?.overlay ?? null, error: error ?? "no price history", tries, history };
-    return { at: now, overlay: computeCycle(inputs, now), error, tries, history };
+    const overlay = computeCycle(inputs, now);
+    if (!error && deps.keep) {
+      deps.keep(inputs, now);
+      return { at: now, overlay, error, tries, history, board: true };
+    }
+    return { at: now, overlay, error, tries, history };
   } catch (e) {
     return { at: now, overlay: cache?.overlay ?? null, error: e instanceof Error ? e.message : String(e), tries, history: cache?.history ?? null };
   }

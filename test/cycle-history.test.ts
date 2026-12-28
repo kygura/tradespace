@@ -113,9 +113,9 @@ describe("kept with the day's cycle read", () => {
     expect((await get()).status).toBe(401);
     const login = await app(new Request("http://localhost/api/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost" }, body: JSON.stringify({ password: "pw" }) }));
     const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
-    expect(await (await get({ cookie })).json()).toEqual({ history: null });
+    expect(await (await get({ cookie })).json()).toEqual({ history: null, board: null });
     const history = read(rows);
     await kv.set("scan:state", { cycle: { at: now, overlay: null, error: null, history } });
-    expect(await (await get({ cookie })).json()).toEqual(JSON.parse(JSON.stringify({ history })));
+    expect(await (await get({ cookie })).json()).toEqual(JSON.parse(JSON.stringify({ history, board: null })));
   });
 });

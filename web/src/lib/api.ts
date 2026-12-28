@@ -2,6 +2,7 @@
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
 import type { AskView } from '../../../src/ask/service.ts'
 import type { EvalView } from '../../../src/eval/service.ts'
+import type { CycleBoard } from '../../../src/cycle/board.ts'
 import type { CycleHistory } from '../../../src/cycle/history.ts'
 import type { VerdictsView } from '../../../src/verdicts/read.ts'
 import type { CalibrationReport, ForcedView, ManualSetup } from './timing'
@@ -344,6 +345,8 @@ export const evalApi = {
 export interface CycleFeed {
   /** Null until the first daily price read. */
   history: CycleHistory | null
+  /** Absent from a server older than the board. */
+  board?: CycleBoard | null
 }
 
 export const cycleApi = {

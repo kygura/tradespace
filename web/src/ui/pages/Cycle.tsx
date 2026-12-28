@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DataTable, EmptyBlock, ErrorBlock, HowToRead, Panel, PanelBody, PanelHeader, SkeletonRows, type Column, type Term } from '../components'
 import { cycleApi, errText, type CycleFeed } from '../../lib/api'
+import { CycleBoardView } from './CycleBoard'
 import { fallText, labelRows, yearVol } from '../../lib/cycle'
 import { dayText, fmt } from '../../lib/num'
 import type { Cycle, CycleHistory } from '../../../../src/cycle/history.ts'
@@ -133,12 +134,15 @@ export function CycleSection() {
   }
   useEffect(load, [])
   return (
-    <Panel>
+    <>
+      <Panel>
       <PanelHeader title="Bitcoin cycle" />
       <PanelBody>
         <HowToRead terms={TERMS}>This fall beside each past one, from daily closes. Every high and low is found in the price history on each read, so the figures move as new days come in.</HowToRead>
         {error ? <ErrorBlock message={error} onRetry={load} /> : !feed ? <SkeletonRows /> : feed.history ? <View h={feed.history} /> : <EmptyBlock label="Nothing yet. It fills in after the next daily price read." />}
       </PanelBody>
-    </Panel>
+      </Panel>
+      {feed?.board && <CycleBoardView b={feed.board} />}
+    </>
   )
 }

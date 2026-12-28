@@ -5,6 +5,7 @@
 //
 // The scan reports ideas and places no order: every entry goes through the execution engine (src/engine/run.ts), from
 // the desk, the routine or the agent API.
+import { boardKeeper } from "./cycle/board.ts";
 import { loadCharts } from "./charts/load.ts";
 import { chartOf, chartsOn } from "./charts/settings.ts";
 import { writeLatest } from "./charts/store.ts";
@@ -64,7 +65,7 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     // Which charts are read and what each looks for (radar/timeframes.json).
     const charts = await loadCharts(env, f);
     // Binance and Bybit refuse Vercel's US address: the coins perps-relay does not serve read the Fly feed (read only).
-    const run = await (deps.scanFn ?? scan)({ config: { ...DEFAULT_CONFIG, charts: charts.charts }, state, cycle, env, fetch: f, now, narratives, cexFeed: createCexFeedReader(kv, env) });
+    const run = await (deps.scanFn ?? scan)({ config: { ...DEFAULT_CONFIG, charts: charts.charts }, state, cycle, env, fetch: f, now, narratives, cexFeed: createCexFeedReader(kv, env), keepCycle: boardKeeper(kv, f, env) });
     const report = run.report;
     const per = chartsOn(charts.charts).map((tf) => `${tf} ${report.ideas.filter((i) => chartOf(i) === tf).length}`).join(", ");
     const log: string[] = [`scan: ${report.ideas.length} idea(s) (${per}), ${report.watch.length} on watch`, `charts: ${charts.note}`];

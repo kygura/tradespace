@@ -18,7 +18,8 @@ import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type ProprLive, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
 import { fillsSince, mergePositions, openOwners, readPropr, type LivePosition } from "./propr-sync.ts";
-import { newerCache, type CycleCache } from "../cycle/index.ts";
+import { CYCLE_BOARD_KEY, boardKeeper, isBoard } from "../cycle/board.ts";
+import { newerCache, type CycleCache, type KeepInputs } from "../cycle/index.ts";
 import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
 import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
 import { newId, parseLine, parseNum } from "./util.ts";
@@ -115,7 +116,7 @@ export type AppDeps = {
   journal: Journal;
   /** Stand-ins for tests. */
   readProprFn?: typeof readPropr;
-  readRegimeFn?: (env: Env, now: number, cycle?: CycleCache | null) => Promise<RegimeCache>;
+  readRegimeFn?: (env: Env, now: number, cycle?: CycleCache | null, fetchFn?: typeof fetch, keep?: KeepInputs) => Promise<RegimeCache>;
   /** Daily candles for a branch replay; tests pass fixtures. Default: fetched, with completed days kept in the store. */
   loadCandlesFn?: typeof loadCandles;
   /** The network the cash-out runs read leverage caps, funding and Bitget from (tests). */
@@ -517,7 +518,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       .then(async (meta) => {
         // The scheduled scan keeps its own cycle cache in the store; use whichever is newer, so one fetch a day serves both.
         const scanned = ((await journal.kv.get("scan:state").catch(() => null)) as { cycle?: CycleCache } | null)?.cycle;
-        return readR(env, Date.now(), newerCache(meta.regime?.cycle, scanned));
+        return readR(env, Date.now(), newerCache(meta.regime?.cycle, scanned), undefined, boardKeeper(journal.kv, fetch, env));
       })
       .then((c) =>
         journal.updateMeta((m) => {
@@ -1619,9 +1620,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // ---------- Cycle: Bitcoin's past cycles beside this one (read only; kept with the day's cycle read, src/cycle) ----------
 
     if (method === "GET" && path === "/api/cycle") {
-      const [meta, scan] = await Promise.all([journal.meta(), journal.kv.get("scan:state").catch(() => null)]);
+      const [meta, scan, board] = await Promise.all([journal.meta(), journal.kv.get("scan:state").catch(() => null), journal.kv.get(CYCLE_BOARD_KEY).catch(() => null)]);
       const c = newerCache(meta.regime?.cycle, (scan as { cycle?: CycleCache } | null)?.cycle);
-      return json({ history: c?.history ?? null });
+      return json({ history: c?.history ?? null, board: isBoard(board) ? board : null });
     }
 
     // ---------- Goals: any goal as a live tree, revised by him, by Claude in its chat and by the agent API (src/goals) ----------
