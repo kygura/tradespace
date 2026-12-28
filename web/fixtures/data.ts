@@ -1,5 +1,7 @@
 // The made-up desk. Every name, price, balance and trade here is invented. Typed against the server's own shapes, so a
 // change there fails the typecheck here; the journal's figures come from its real engine.
+import { buildBoard } from '../../src/cycle/board.ts'
+import { computeHistory } from '../../src/cycle/index.ts'
 import { checkerScore } from '../../src/desk/plan.ts'
 import type { AskView } from '../src/lib/asks'
 import type { ClosePreview, ExitsPreview, RunningView, TrailPreview } from '../src/lib/orders'
@@ -376,6 +378,21 @@ const intel = (): IntelFeed => ({
   },
 })
 
+/** Invented daily closes, and invented figures around them, run through the server's own reading of cycles. */
+const cycle = () => {
+  const corners = [[3000, 20], [2700, 100], [2300, 18], [1500, 260], [1130, 60], [420, 900], [30, 300], [0, 380]]
+  const price = corners.slice(1).flatMap(([to, b], k) => {
+    const [from, a] = corners[k]!
+    return Array.from({ length: from! - to! }, (_, i) => ({ t: Math.floor(NOW / D - from! + i) * D, v: a! * (b! / a!) ** (i / (from! - to!)) * (1 + 0.04 * Math.sin(i / 3) * Math.sin((Math.PI * i) / (from! - to!))) }))
+  })
+  const wave = (base: number, swing: number, every: number) => price.map((r, i) => ({ t: r.t, v: base * (1 + swing * Math.sin(i / every)) }))
+  const near = (k: number, lag: number) => price.map((r, i) => ({ t: r.t, v: price[Math.max(0, i - lag)]!.v * k }))
+  const series = { 'sth-realized-price': near(1, 60), 'true-market-mean': near(0.9, 200), 'sth-sopr': wave(1, 0.03, 50), 'etf-flow-btc': wave(1, 1, 9).slice(-600).map((r) => ({ t: r.t, v: (r.v - 1) * 900 })), totalStablecoinMcapUSD: wave(1e9, 0.05, 90), RealizedCapUSD: wave(1e9, 0.08, 110) }
+  const extra = { CapMVRVCur: wave(1.6, 0.5, 120), SplyExNtv: wave(1e6, 0.05, 140), FlowInExNtv: wave(1e4, 0.3, 70), AdrActCnt: wave(5e5, 0.2, 80), TxCnt: wave(4e5, 0.2, 95), FeeTotNtv: wave(20, 0.5, 60), HashRate: wave(1e8, 0.1, 200), BlkCnt: price.map((r) => ({ t: r.t, v: 144 })), lth_realized_price: near(0.6, 300), supply: wave(1e6, 0, 1), supply_in_profit: wave(7e5, 0.3, 120), nupl: wave(0.3, 0.8, 120), fearGreed: wave(50, 0.6, 25), DTWEXBGS: wave(100, 0.05, 100), DGS10: wave(4, 0.1, 100), DGS2: wave(3.8, 0.1, 80), DFEDTARU: wave(4, 0, 1), T10Y2Y: wave(0.2, 0.9, 90), SP500: wave(5000, 0.1, 75) }
+  const alts = [1.2, 0.8, 1.5, 0.7, 1.1, 0.9].map((k) => price.slice(-80).map((r, i) => ({ t: r.t, v: 10 * k ** (i / 80) })))
+  return { history: computeHistory({ price, series: {} }, NOW), board: buildBoard({ price, series }, { series: extra, alts, errors: [] }, NOW) }
+}
+
 const evalFeed = (): EvalFeed => ({
   refreshedAt: ago(9 * H),
   view: {
@@ -384,8 +401,8 @@ const evalFeed = (): EvalFeed => ({
       const spot = MARK[asset]!
       const bands = Array.from({ length: 61 }, (_, d) => { const w = 0.035 * Math.sqrt(d); return { day: d, p5: spot * (1 - 1.5 * w * 0.8), p25: spot * (1 - 0.6 * w), p50: spot * (1 + d * 0.0004), p75: spot * (1 + 0.65 * w), p95: spot * (1 + 1.8 * w) } })
       return {
-        asset, asOf: day(D), spot, regime: 'range' as const, ivSource: 'realized' as never, sthSource: 'none' as never, sthRp: at(asset, 4),
-        paths: { asset, asOf: day(D), spot, regime: 'range' as const, horizon: 60, n: 5000, vol0: 52, iv: 55, rv: 48, bands, levels: [-20, -10, 10, 20].map((k) => ({ level: at(asset, k), touch: k === -20 || k === 20 ? 0.24 : 0.58, close: 0.2, medianDay: 22 })), races: [{ lo: at(asset, -10), hi: at(asset, 10), loFirst: 0.44, hiFirst: 0.46, neither: 0.1 }], regimeMix: [{ regime: 'range' as const, share: 0.7 }, { regime: 'bear' as const, share: 0.3 }], paths: [] },
+        asset, asOf: day(D), spot, regime: 'range' as const, ivSource: 'realized' as never, live: true, cost: { value: at(asset, 4), at: null, source: 'estimate' as const },
+        paths: { asset, asOf: day(D), spot, regime: 'range' as const, horizon: 60, n: 5000, vol0: 52, iv: 55, rv: 48, bands, levels: [-20, -10, 10, 20].map((k) => ({ level: at(asset, k), name: { [-20]: '12-week low', [-10]: 'Last week’s low', 10: 'Last week’s high', 20: '12-week high' }[k], touch: k === -20 || k === 20 ? 0.24 : 0.58, close: 0.2, medianDay: 22 })), races: [{ lo: at(asset, -10), hi: at(asset, 10), loFirst: 0.44, hiFirst: 0.46, neither: 0.1 }], regimeMix: [{ regime: 'range' as const, share: 0.7 }, { regime: 'bear' as const, share: 0.3 }], paths: [] },
         champions: [{ name: 'Trend 20/100', why: 'The least fitted of the ones that held up.', key: 'demo', spec: { family: 'trend' as const, params: { fast: 20, slow: 100 } }, now: 0, lastYear: { sharpe: 0.8, maxDD: -0.21, totalReturn: 0.24, exposure: 0.55, ivCarry: 0 } }],
       }
     }),
@@ -579,6 +596,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/research': return empty ? ({ enabled: false, note: null, review: null } satisfies ResearchFeed) : research()
     case '/api/thesis': return { items: empty ? [] : theses() }
     case '/api/intel': return empty ? ({ enabled: false, thesis: null, history: [] } satisfies IntelFeed) : intel()
+    case '/api/cycle': return old ? undefined : (empty ? { history: null, board: null } : cycle())
     case '/api/eval': return empty ? ({ view: null, refreshedAt: null } satisfies EvalFeed) : evalFeed()
     case '/api/goals': return { chat: !empty, goals: empty ? [] : ([{ id: id('goal'), title: 'Pass the demo evaluation', status: 'active', updatedAt: ago(2 * D) }] satisfies GoalIndexRow[]) }
     case '/api/cases': return empty ? { at: null, total: 0, counts: { real: ZERO, paper: ZERO, passed: ZERO }, items: [] } : cases()

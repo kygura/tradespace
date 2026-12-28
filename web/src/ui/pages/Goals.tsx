@@ -230,7 +230,7 @@ function Chat({ id, turns, ask, enabled, onChanged }: { id: string; turns: GoalC
             rows={3}
             maxLength={4000}
             className="w-full"
-            placeholder="Move the short zone to 63-67K; add a SOL short on the 4h if it loses 70…"
+            placeholder="Move the short zone up; add a SOL short on the 4h if it loses last week’s low…"
             disabled={busy || !enabled}
           />
           <div className="flex justify-end">

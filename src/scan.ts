@@ -16,7 +16,7 @@ import { relayDesk, relayFunding, relayOiCoins, RELAY_COINS, type RelayReply } f
 import { tapeSnapshot } from "./tape/index.ts";
 import { tapeBrief } from "./tape/read.ts";
 import { feedMaxAgeMs, freshFrom, type CexFeed, type CexFeedCoin } from "./watch/cexfeed.ts";
-import { refreshCycle, type CycleCache } from "./cycle/index.ts";
+import { refreshCycle, type CycleCache, type KeepInputs } from "./cycle/index.ts";
 import { readVolatility, withEvidence, VOL_COINS } from "./volatility.ts";
 import { closedDays, readDayVol, withDayVol } from "./volatility-day.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
@@ -47,12 +47,12 @@ const HISTORY_DAYS = 45;
 const FAST_DAYS = 11;
 
 /** The cycle overlay for this run, kept per UTC day in the state. Never throws. `venues.cycle` says where it came from. */
-export async function readCycle(prev: CycleCache | null, enabled: boolean, f: Fetch, now: number, env: Record<string, string | undefined>, venues: Record<string, string>): Promise<CycleCache | null> {
+export async function readCycle(prev: CycleCache | null, enabled: boolean, f: Fetch, now: number, env: Record<string, string | undefined>, venues: Record<string, string>, keep?: KeepInputs): Promise<CycleCache | null> {
   if (!enabled) {
     venues.cycle = "off";
     return prev;
   }
-  const next = await refreshCycle(prev, { fetch: f, env, now });
+  const next = await refreshCycle(prev, { fetch: f, env, now, keep });
   const day = new Date(next.at).toISOString().slice(0, 10);
   venues.cycle = next === prev ? `cached ${day}${next.error ? ` (${next.error})` : ""}` : next.error ?? (next.overlay?.vectorState ? "ok" : "no regime computed");
   return next;
@@ -150,7 +150,7 @@ export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
 }
 
 export async function scan(
-  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean; /** Open narratives (src/narratives-load.ts): each idea is tagged with the ones on its coin. */ narratives?: LoadedNarratives; /** The Fly CEX feed from the shared store (src/watch/cexfeed.ts createCexFeedReader): Binance and Bybit for the coins perps-relay does not serve, read only when this host is refused. */ cexFeed?: (now: number) => Promise<CexFeed | null> } = {},
+  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Gets a fresh cycle fetch's inputs (src/cycle/board.ts). */ keepCycle?: KeepInputs; /** Read for BGEOMETRICS_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean; /** Open narratives (src/narratives-load.ts): each idea is tagged with the ones on its coin. */ narratives?: LoadedNarratives; /** The Fly CEX feed from the shared store (src/watch/cexfeed.ts createCexFeedReader): Binance and Bybit for the coins perps-relay does not serve, read only when this host is refused. */ cexFeed?: (now: number) => Promise<CexFeed | null> } = {},
 ): Promise<{ report: Report; state: State }> {
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now();
@@ -237,7 +237,7 @@ export async function scan(
     return { coin, ctx, bars1h: bars, fundingHist: fh.ok ? fh.value : [], oiHist, funding, liq: liq.ok ? liq.value : null };
   });
   venues.okx = okxOk ? "ok" : okxErr || "no data";
-  const cycle = opts.regime === false ? (prev.cycle ?? null) : await readCycle(prev.cycle ?? null, opts.cycle !== false, f, now, opts.env ?? {}, venues);
+  const cycle = opts.regime === false ? (prev.cycle ?? null) : await readCycle(prev.cycle ?? null, opts.cycle !== false, f, now, opts.env ?? {}, venues, opts.keepCycle);
   const regime = opts.regime === false ? null : await readRegime(cfg.core.filter((c) => byCoin.has(c)), f, now, cycle?.overlay ?? null, venues);
 
   // The 4h compression read plus live venue volume: an evidence line on BTC and ETH ideas, never a block or a weight.

@@ -9,9 +9,9 @@
 //             one experiment (an agent's proposal): scores it, keeps it in best.json if it beats the family's best,
 //             appends a row to results.tsv either way, prints the row
 //   finalize  [--data f.json] [--dir .eval/run]    holdout + deflated Sharpe for best.json
-//   paths     [--data f.json] [--asset BTC] [--horizon 60] [--n 5000] [--levels 58500,66000] [--races 58500:66000]
+//   paths     [--data f.json] [--asset BTC] [--horizon 60] [--n 5000] [--levels price,price] [--races low:high]
 //   calibrate [--data f.json] [--asset BTC] [--horizon 30]
-//   report    [--data f.json] [--dir .eval/run] [--out .eval/report.html] [--horizon 60] [--levels BTC=58500,66000;ETH=...]
+//   report    [--data f.json] [--dir .eval/run] [--out .eval/report.html] [--horizon 60] [--levels COIN=price,price;COIN=...]
 // Without --data, panels load from the store (KV_REST_API_URL / KV_REST_API_TOKEN for the desk's Upstash, else the local
 // JSON file). Output dirs are git-ignored.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,6 +25,7 @@ import { FAMILIES, type Family, type StrategySpec } from "./core/strategies.ts";
 import { refreshEval } from "./refresh.ts";
 import { loadPanels } from "./service.ts";
 import { panelsFromSnapshot, snapshotOf } from "./snapshot.ts";
+import { levelsFor } from "./levels.ts";
 import { EvalStore } from "./store.ts";
 
 const env = process.env as Record<string, string | undefined>;
@@ -153,7 +154,7 @@ async function main() {
     case "paths": {
       const [panel] = await panelsOf({ ...f, assets: f.asset ?? "BTC" });
       const races = f.races?.split(",").map((r) => r.split(":").map(Number) as [number, number]);
-      const r = simulatePaths(panel!, { horizon: Number(f.horizon ?? 60), n: Number(f.n ?? 5000), levels: nums(f.levels), races, keepPaths: 0 });
+      const r = simulatePaths(panel!, { horizon: Number(f.horizon ?? 60), n: Number(f.n ?? 5000), levels: nums(f.levels) ?? levelsFor(panel!).map((l) => l.level), races, keepPaths: 0 });
       console.log(JSON.stringify({ ...r, bands: r.bands.filter((b) => b.day % 5 === 0 || b.day === r.horizon), paths: undefined }, null, 1));
       return;
     }
@@ -170,7 +171,7 @@ async function main() {
         lv[a!.toUpperCase()] = nums(xs) ?? [];
       }
       const horizon = Number(f.horizon ?? 60);
-      const paths = panels.map((p) => simulatePaths(p, { horizon, levels: lv[p.asset], keepPaths: 12 }));
+      const paths = panels.map((p) => simulatePaths(p, { horizon, levels: lv[p.asset] ?? levelsFor(p).map((l) => l.level), keepPaths: 12 }));
       const calibration = f.calibrate === "false" ? undefined : panels.map((p) => calibrate(p, { horizon: 30 }));
       const fin = existsSync(join(dir, "finalists.json")) ? JSON.parse(readFileSync(join(dir, "finalists.json"), "utf8")) : undefined;
       const out = f.out ?? ".eval/report.html";

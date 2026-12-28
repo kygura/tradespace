@@ -125,9 +125,9 @@ export function equalLevels(c4h: Bar[], atr1d: number, now: number): LiqLevel[] 
  * The obvious levels around `mark` from closed 4h and 1d bars before `now`: the 20-bar 4h range, previous day and week
  * high/low, the extremes of the available daily history (up to 12 weeks; skipped under 4), equal highs/lows and the
  * nearest round numbers. Highs above mark and lows below it only. Levels within 0.1 ATR(1d) of each other merge into
- * the higher-priority one (equal > week > day > range > round), touches summed.
+ * the higher-priority one (equal > week > day > range > round), touches summed. `only` reads just those sources.
  */
-export function liquidityLevels(o: { mark: number; c4h: Bar[]; c1d: Bar[]; atr1d: number; now: number }): LiqLevel[] {
+export function liquidityLevels(o: { mark: number; c4h: Bar[]; c1d: Bar[]; atr1d: number; now: number; only?: readonly LiqLevel["source"][] }): LiqLevel[] {
   const { mark, atr1d, now } = o;
   const c4h = o.c4h.filter((b) => b.t + 4 * H <= now);
   const c1d = o.c1d.filter((b) => b.t + D <= now);
@@ -148,7 +148,7 @@ export function liquidityLevels(o: { mark: number; c4h: Bar[]; c1d: Bar[]; atr1d
 
   const kept: LiqLevel[] = [];
   const tol = 0.1 * atr1d;
-  for (const l of raw.filter((x) => (x.side === "high" ? x.px > mark : x.px < mark)).sort((a, b) => PRIORITY[b.source] - PRIORITY[a.source])) {
+  for (const l of raw.filter((x) => (!o.only || o.only.includes(x.source)) && (x.side === "high" ? x.px > mark : x.px < mark)).sort((a, b) => PRIORITY[b.source] - PRIORITY[a.source])) {
     const k = kept.find((x) => x.side === l.side && Math.abs(x.px - l.px) <= tol);
     if (k) k.touches += l.touches;
     else kept.push({ ...l });

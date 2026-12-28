@@ -1,7 +1,7 @@
 // Vector regime and Wall-of-Cost phase, ported from hl-cycles (backend/src/model/vector.ts, MODEL section 8).
-// Only what the overlay reads: the six stress conditions, momentum, flows, the committed state and its start day.
-// Flips, key levels, the Compass lenses, the brief and the macro strip are not ported. Pure functions.
-import { carry, change, commitWithHysteresis, DAY, onSpine, pct, rollMean, type Row, type Series } from "./indicators.ts";
+// The six stress conditions, momentum, flows, the committed state, its start day and its flips. The key levels are in
+// board.ts and the Compass in compass.ts. Not ported: the % of BTC to hold per state, which is a view on size. Pure.
+import { carry, change, commitWithHysteresis, DAY, onSpine, pct, rollMean, zip, type Row, type Series } from "./indicators.ts";
 
 // Regime constants (MODEL 8.3).
 export const ON_MAX = 0.25; // mild_risk_on needs riskOff <= this
@@ -85,6 +85,20 @@ export function stateSince(t: number[], committed: (RegimeState | null)[]): numb
   return t[i]!;
 }
 
+export type Flip = { t: number; from: RegimeState; to: RegimeState; price: number };
+
+/** The state reaching the opposite extreme (strong risk-on after strong risk-off, or the reverse). Mild states are steps, not flips. */
+export function flipsOf(t: number[], committed: (RegimeState | null)[], price: number[]): Flip[] {
+  const out: Flip[] = [];
+  let last: RegimeState | null = null;
+  committed.forEach((s, i) => {
+    if (s !== "strong_risk_on" && s !== "strong_risk_off") return;
+    if (last != null && s !== last) out.push({ t: t[i]!, from: committed[i - 1]!, to: s, price: price[i]! });
+    last = s;
+  });
+  return out;
+}
+
 /** What the regime reads: the daily spine and its closes, plus the source series by name. */
 export type Ctx = {
   spine: number[];
@@ -118,6 +132,8 @@ type CondDef = {
   key: string;
   /** Series whose last row dates the condition; null = price-derived (as fresh as the spine). */
   src: string | null;
+  /** The figure the condition is about: a price, a ratio, a percent or BTC. */
+  value: Series;
   on: (i: number) => boolean | null;
   /** Before this day the condition reads false and its staleness is not checked. */
   exemptBefore?: number;
@@ -141,12 +157,12 @@ export function computeRegime(c: Ctx) {
   const flows = pct(change(c.s("RealizedCapUSD"), 30));
   const lt = (a: number | null, b: number | null) => (a == null || b == null ? null : a < b);
   const conds: CondDef[] = [
-    { key: "price_below_sth", src: "sth-realized-price", on: (i) => lt(price[i]!, sth[i]!) },
-    { key: "sth_sopr_below_1", src: "sth-sopr", on: (i) => lt(sopr7[i]!, 1) },
-    { key: "price_below_tmm", src: "true-market-mean", on: (i) => lt(price[i]!, tmm[i]!) },
-    { key: "downside_vol_high", src: null, on: (i) => lt(dsvMed[i]!, dsv[i]!) },
-    { key: "stables_contracting", src: "totalStablecoinMcapUSD", on: (i) => lt(stab30[i]!, 0) },
-    { key: "etf_outflow_7d", src: "etf-flow-btc", on: (i) => lt(etf7[i]!, 0), exemptBefore: ETF_START },
+    { key: "price_below_sth", src: "sth-realized-price", value: sth, on: (i) => lt(price[i]!, sth[i]!) },
+    { key: "sth_sopr_below_1", src: "sth-sopr", value: sopr7, on: (i) => lt(sopr7[i]!, 1) },
+    { key: "price_below_tmm", src: "true-market-mean", value: tmm, on: (i) => lt(price[i]!, tmm[i]!) },
+    { key: "downside_vol_high", src: null, value: zip(dsv, dsvMed, (a, b) => a / b), on: (i) => lt(dsvMed[i]!, dsv[i]!) },
+    { key: "stables_contracting", src: "totalStablecoinMcapUSD", value: pct(stab30), on: (i) => lt(stab30[i]!, 0) },
+    { key: "etf_outflow_7d", src: "etf-flow-btc", value: etf7, on: (i) => lt(etf7[i]!, 0), exemptBefore: ETF_START },
   ];
   // The regime starts once every cost-basis input exists; no proxies before.
   const ready = (i: number) => sth[i] != null && tmm[i] != null && sopr7[i] != null && dsvMed[i] != null && stab30[i] != null && momentum[i] != null;
@@ -165,9 +181,10 @@ export function computeRegime(c: Ctx) {
     state,
     cur: n ? state[L]! : null,
     since: stateSince(spine, state),
+    flips: flipsOf(spine, state, price),
     /** True when a condition source is missing or its last row is more than CARRY_DAYS before the last spine day. */
     stale: tLast == null || srcAsOf.some((a) => a == null || tLast - a > CARRY_DAYS * DAY),
     oldestInputAsOf: oldest.length ? Math.min(...oldest) : null,
-    conditions: conds.map((d, j) => ({ key: d.key, on: n && start >= 0 ? condOn(d, spine, L) === true : false, asOf: srcAsOf[j] ?? null })),
+    conditions: conds.map((d, j) => ({ key: d.key, on: n && start >= 0 ? condOn(d, spine, L) === true : false, value: n ? (d.value[L] ?? null) : null, asOf: srcAsOf[j] ?? null })),
   };
 }

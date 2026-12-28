@@ -1,6 +1,5 @@
 // Where the eval dataset lives, on the journal's Kv (Upstash Redis on the desk, a JSON file locally):
 //   eval:series:<ASSET>   one EvalSeries per asset: daily columns on one calendar from t0 (about 25 KB a year)
-//   eval:view             the last EvalView the refresh computed (what GET /api/eval serves by default)
 //   eval:refreshed        { day, at, notes } of the last refresh, so the scan's cron refreshes once per UTC day
 import type { Kv } from "../journal/store.ts";
 import type { Row } from "../cycle/indicators.ts";
@@ -9,7 +8,6 @@ import { buildPanel, type EvalPanel } from "./core/panel.ts";
 
 export const EVAL_KEYS = {
   series: (asset: string) => `eval:series:${asset.toUpperCase()}`,
-  view: "eval:view",
   refreshed: "eval:refreshed",
 } as const;
 
@@ -89,12 +87,6 @@ export class EvalStore {
   }
   setSeries(s: EvalSeries): Promise<void> {
     return this.kv.set(EVAL_KEYS.series(s.asset), s);
-  }
-  async view<T>(): Promise<T | null> {
-    return ((await this.kv.get(EVAL_KEYS.view)) as T | null) ?? null;
-  }
-  setView(v: unknown): Promise<void> {
-    return this.kv.set(EVAL_KEYS.view, v);
   }
   async refreshed(): Promise<Refreshed | null> {
     return ((await this.kv.get(EVAL_KEYS.refreshed)) as Refreshed | null) ?? null;

@@ -6,6 +6,7 @@ import { EVAL_ASSETS, medianRatio, realizedVol, type EvalPanel } from "./core/pa
 import { simulatePaths, type PathResult } from "./core/paths.ts";
 import { labelRegimes, type Regime } from "./core/regimes.ts";
 import { positions, specKey, type StrategySpec } from "./core/strategies.ts";
+import { costOf, levelsFor, type LiveMarket, type NamedLevel, type readLive } from "./levels.ts";
 import { panelOf, type EvalStore } from "./store.ts";
 
 export interface ChampionView {
@@ -20,12 +21,15 @@ export interface ChampionView {
 
 export interface AssetView {
   asset: string;
+  /** The last daily close: the regime, the moves and the rules are read from closes to here. */
   asOf: string;
+  /** The live price, or that close when `live` is false. */
   spot: number;
+  live: boolean;
   regime: Regime;
   ivSource: EvalPanel["ivSource"];
-  sthSource: EvalPanel["sthSource"];
-  sthRp: number | null;
+  /** What recent buyers paid, with the day it was measured (levels.ts costOf). */
+  cost: ReturnType<typeof costOf>;
   paths: PathResult;
   champions: ChampionView[];
 }
@@ -39,16 +43,21 @@ export interface EvalView {
 
 export interface EvalOptions {
   horizon?: number;
-  /** Levels per asset (upper-case ticker); default ±10/20%, the 200-day mean and the STH cost basis. */
+  /** Levels per asset (upper-case ticker); default the desk's own (levels.ts). */
   levels?: Record<string, number[]>;
   races?: Record<string, Array<[number, number]>>;
   n?: number;
+  /** Each coin's market now; a coin without one starts at its last close. */
+  live?: Record<string, LiveMarket>;
 }
 
 export function assetView(panel: EvalPanel, o: EvalOptions = {}): AssetView {
   const regimes = labelRegimes(panel);
   const last = panel.price.length - 1;
-  const paths = simulatePaths(panel, { horizon: o.horizon ?? 60, n: o.n ?? 4000, levels: o.levels?.[panel.asset], races: o.races?.[panel.asset], keepPaths: 12 });
+  const live = o.live?.[panel.asset];
+  const named: NamedLevel[] | null = o.levels?.[panel.asset] ? null : levelsFor(panel, live);
+  const paths = simulatePaths(panel, { horizon: o.horizon ?? 60, n: o.n ?? 4000, spot: live?.price, levels: named?.map((l) => l.level) ?? o.levels![panel.asset], races: o.races?.[panel.asset], keepPaths: 12 });
+  if (named) paths.levels = paths.levels.map((l, i) => ({ ...l, name: named[i]!.name }));
   const from = Math.max(1, last - 365);
   const champions = CHAMPIONS.filter((c) => !c.assets || c.assets.includes(panel.asset)).map((c): ChampionView => {
     const pos = positions(c.spec, panel, regimes);
@@ -62,15 +71,14 @@ export function assetView(panel: EvalPanel, o: EvalOptions = {}): AssetView {
       lastYear: { sharpe: m.sharpe, maxDD: m.maxDD, totalReturn: m.totalReturn, exposure: m.exposure, ivCarry: m.ivCarry },
     };
   });
-  const sth = panel.sthRp[last];
   return {
     asset: panel.asset,
     asOf: paths.asOf,
-    spot: panel.price[last]!,
+    spot: paths.spot,
+    live: !!live,
     regime: regimes[last]!,
     ivSource: panel.ivSource,
-    sthSource: panel.sthSource,
-    sthRp: sth !== undefined && Number.isFinite(sth) ? sth : null,
+    cost: costOf(panel),
     paths,
     champions,
   };
@@ -99,7 +107,7 @@ export function buildView(panels: readonly EvalPanel[], o: EvalOptions = {}, not
   return { generatedAt: new Date(now).toISOString(), horizon: o.horizon ?? 60, assets: panels.map((p) => assetView(p, o)), notes };
 }
 
-/** "BTC:58500,66000;ETH:1500" → { BTC: [58500, 66000], ETH: [1500] }. Unknown shapes are dropped. */
+/** "COIN:price,price;COIN:price" → prices by coin. Unknown shapes are dropped. */
 export function parseLevels(s: string | null | undefined): Record<string, number[]> | undefined {
   if (!s) return undefined;
   const out: Record<string, number[]> = {};
@@ -112,7 +120,7 @@ export function parseLevels(s: string | null | undefined): Record<string, number
   return Object.keys(out).length ? out : undefined;
 }
 
-/** "BTC:58500-66000,53700-74100" → { BTC: [[58500, 66000], [53700, 74100]] }. */
+/** "COIN:low-high,low-high" → pairs by coin. */
 export function parseRaces(s: string | null | undefined): Record<string, Array<[number, number]>> | undefined {
   if (!s) return undefined;
   const out: Record<string, Array<[number, number]>> = {};
@@ -129,14 +137,45 @@ export function parseRaces(s: string | null | undefined): Record<string, Array<[
   return Object.keys(out).length ? out : undefined;
 }
 
-/** GET /api/eval: the stored view, or one computed from the stored history when the caller asks for its own levels. */
-export async function evalFeed(store: EvalStore, q: URLSearchParams, now = Date.now()): Promise<{ view: EvalView | null; refreshedAt: string | null }> {
-  const refreshed = await store.refreshed();
-  const h = Number(q.get("horizon") ?? 60);
-  const horizon = Number.isInteger(h) && h >= 5 && h <= 180 ? h : 60;
-  const levels = parseLevels(q.get("levels"));
-  const races = parseRaces(q.get("races"));
-  if (horizon === 60 && !levels && !races) return { view: await store.view<EvalView>(), refreshedAt: refreshed?.at ?? null };
-  const { panels, notes } = await loadPanels(store);
-  return { view: panels.length ? buildView(panels, { horizon, levels, races }, notes, now) : null, refreshedAt: refreshed?.at ?? null };
+export interface EvalFeed {
+  view: EvalView | null;
+  /** When the daily history was last refreshed. */
+  refreshedAt: string | null;
+}
+
+/** An answer is worked out again after this long, so the page's price is never older. */
+export const FEED_TTL_MS = 5 * 60_000;
+
+/** GET /api/eval: worked out from the stored history and the market now, one answer per question every few minutes. */
+export function evalFeeds(store: EvalStore, read: typeof readLive): (q: URLSearchParams, now?: number) => Promise<EvalFeed> {
+  const kept = new Map<string, { at: number; feed: Promise<EvalFeed> }>();
+  let market: { at: number; read: ReturnType<typeof readLive> } | null = null;
+  return (q, now = Date.now()) => {
+    const h = Number(q.get("horizon") ?? 60);
+    const horizon = Number.isInteger(h) && h >= 5 && h <= 180 ? h : 60;
+    const levels = parseLevels(q.get("levels"));
+    const races = parseRaces(q.get("races"));
+    const key = JSON.stringify([horizon, levels, races]);
+    for (const [k, v] of kept) if (now - v.at >= FEED_TTL_MS) kept.delete(k);
+    const had = kept.get(key);
+    if (had) return had.feed;
+    const feed = (async (): Promise<EvalFeed> => {
+      const refreshed = await store.refreshed();
+      const { panels, notes } = await loadPanels(store);
+      if (!panels.length) return { view: null, refreshedAt: refreshed?.at ?? null };
+      if (!market || now - market.at >= FEED_TTL_MS) market = { at: now, read: read(panels.map((p) => p.asset), undefined, now) };
+      const m = await market.read;
+      // A coin that didn't answer is asked again by the next question.
+      if (m.errors.length) market = null;
+      return { view: buildView(panels, { horizon, levels, races, live: m.live }, [...notes, ...m.errors], now), refreshedAt: refreshed?.at ?? null };
+    })();
+    kept.set(key, { at: now, feed });
+    // A failed or empty answer, or one without every live price, isn't kept.
+    feed.then(
+      (r) => (!r.view || r.view.assets.some((a) => !a.live)) && kept.delete(key),
+      () => kept.delete(key),
+    );
+    if (kept.size > 12) kept.delete(kept.keys().next().value!);
+    return feed;
+  };
 }

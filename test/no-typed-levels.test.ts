@@ -17,10 +17,13 @@ const FIELD = new RegExp(String.raw`\b(?:entry|entries|stop|stops|target|targets
 /** A coin named beside a price in words: "BTC under 54K", "BTC long ladder 41,000". */
 const WORDS = /\b(?:BTC|ETH|SOL|HYPE|Bitcoin|Ether)\b[^\n.;{}]{0,40}?(?<![\d$.,])(\d{2,3}(?:\.\d+)?K\b|\d{1,3},\d{3}\b)/g;
 
+/** An input's hint that reads as a real price: `placeholder="BTC 58500"`, `placeholder="to 63-67K"`. Years and negative results pass. */
+const HINT = /placeholder="[^"]*?(?<![\d-])(?!20\d\d\b)(?:\d{3,}|\d[\d.,-]*K\b)[^"]*"/g;
+
 const value = (s: string) => Number(s.replaceAll(/[_,]/g, ""));
 export function typedLevels(text: string): string[] {
   const fields = [...text.matchAll(FIELD)].filter((m) => value(m[1]!) >= 100 || /[kK]$/.test(m[0]));
-  return [...fields, ...text.matchAll(WORDS)].map((m) => m[0].trim());
+  return [...fields, ...text.matchAll(WORDS), ...text.matchAll(HINT)].map((m) => m[0].trim());
 }
 
 /** Files whose numbers in these fields are not prices, each with why. */
@@ -36,8 +39,11 @@ describe("no order or price level is typed in", () => {
       '"order": { "entry": 49980 }',
       "BTC under 40.8K (a new low)",
       "BTC long ladder 41,000 / 35,000",
+      'placeholder="BTC 58500, 66000; ETH 1500"',
+      'placeholder="Move the short zone to 63-67K"',
+      'placeholder="1950"',
     ]) expect(typedLevels(bad).length).toBeGreaterThan(0);
-    for (const ok of ["stop: null", "level: number", "entry: s.entry", "level: 2", "a BTC setup sized on a 100% risk"]) expect(typedLevels(ok)).toEqual([]);
+    for (const ok of ["stop: null", "level: number", "entry: s.entry", "level: 2", "a BTC setup sized on a 100% risk", 'placeholder="-120"', 'placeholder="Required"']) expect(typedLevels(ok)).toEqual([]);
   });
 
   test("in no source, prompt or radar file", () => {

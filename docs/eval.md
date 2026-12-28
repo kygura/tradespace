@@ -45,8 +45,8 @@ day and the regime thesis shares it (`BGEOMETRICS_TOKEN` lifts the quota).
 What Glassnode measures that no free API serves as history, and what the panel uses instead:
 
 - **STH realized price** needs UTXO ages. The stand-in is a 155-day trailing mean of price (155 days is Glassnode's
-  short-term holder cut-off), scaled by the median stored/stand-in ratio where both exist, so it continues the stored
-  series at its level. The panel's `sthSource` says which was used (`stored`, `mixed`, `proxy`).
+  short-term holder cut-off). After the last measured day it is scaled to that day's own ratio, so it carries on from
+  the last measured value; days before the first measured one use the median ratio. The panel's `sthSource` says which was used (`stored`, `mixed`, `proxy`).
 - **HYPE implied vol**: HYPE has no listed options. The stand-in is 30-day realized vol times BTC's implied-over-realized
   ratio (the variance premium). `ivSource` says `dvol`, `mixed` or `realized`.
 - **DVOL before 2021**: the same realized-vol stand-in with the asset's own measured ratio.
@@ -131,6 +131,10 @@ smaller exposure in this regime: every gated spec lost far less than holding.
   Drift is the regime's mean shock, shrunk by half.
 - Outputs: percentile bands per day, for each level the odds of touching it and of closing beyond it with the median
   day of first touch, races (which of two levels comes first), and the regime mix the fan assumed.
+- The paths start at the live price. The regime, the vol and the shocks come from daily closes.
+- Levels, when the reader types none (`levels.ts`): last week's and the 12-week high and low and the highs and lows the
+  price turned at more than once, from the desk's own level reader (`src/levels.ts`); the 200-day average; and what
+  recent buyers paid, the last measured figure while it is under two weeks old. None is a percentage from the price.
 
 ## 7. Calibration
 
@@ -147,7 +151,9 @@ The tails are close to right; the inner band is a little wide for BTC. HYPE has 
 
 ## 8. Live view
 
-`GET /api/eval` (signed in) returns `{ view, refreshedAt }`: the view the last refresh stored, per asset today's regime,
-the 60-day fan with default levels, and each tracked spec's last year and current position. With `?horizon=`,
-`?levels=BTC:58500,66000;ETH:1500` or `?races=BTC:58500-66000` it computes one from the stored history instead
-(`service.ts`). The Regime page draws it under the thesis; the levels you type are kept in the browser.
+`GET /api/eval` (signed in) returns `{ view, refreshedAt }`, worked out when it is asked and kept five minutes: per
+asset the live Hyperliquid price, today's regime, the 60-day fan with its levels, and each tracked spec's last year and
+current position. `?horizon=`, `?levels=COIN:price,price;COIN:price` and `?races=COIN:low-high` change the question
+(`service.ts`). If Hyperliquid doesn't answer, a coin starts at its last stored close, and the page says so with the
+date. No finished view is stored, so none can go stale. The Regime page draws it under the thesis; the levels you type
+are kept in the browser.

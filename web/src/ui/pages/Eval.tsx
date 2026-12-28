@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { DataTable, EmptyBlock, ErrorBlock, HowToRead, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, type Column, type Term } from '../components'
 import { errText, evalApi, type EvalFeed } from '../../lib/api'
-import { MINUS, ago, fixed, level, signClass } from '../../lib/num'
-import { fromLevels, toLevels } from '../../lib/odds'
+import { MINUS, ago, dayText, fixed, level, signClass } from '../../lib/num'
+import { apart, fromLevels, toLevels } from '../../lib/odds'
 import type { AssetView } from '../../../../src/eval/service.ts'
 
 // The eval (docs/eval.md): per asset, today's regime, the simulated path fan with the odds of touching each level the
@@ -10,6 +10,7 @@ import type { AssetView } from '../../../../src/eval/service.ts'
 
 const TERMS: readonly Term[] = [
   ['The fan', 'thousands of simulated 60-day paths built from history: shocks drawn from past stretches in the same regime, rescaled to today’s implied vol. Dark band: half the paths. Light band: nine in ten. Line: the median.'],
+  ['The levels', 'last week’s and the 12-week high and low, highs and lows the price turned at more than once, its 200-day average and what recent buyers paid. Type your own to measure those instead.'],
   ['Touch', 'share of paths that reach the level at least once before the horizon.'],
   ['Close', 'share of paths that end the horizon beyond the level.'],
   ['Holds now', 'what the tracked rule would hold today, as a fraction of a full position. Information only.'],
@@ -60,6 +61,7 @@ function Fan({ a }: { a: AssetView }) {
   const y = (v: number) => pad.t + (1 - (Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo) || 1)) * (H - pad.t - pad.b)
   const band = (a1: 'p5' | 'p25', b1: 'p95' | 'p75') =>
     r.bands.map((b, i) => `${i ? 'L' : 'M'}${x(b.day)},${y(b[a1])}`).join('') + [...r.bands].reverse().map((b) => `L${x(b.day)},${y(b[b1])}`).join('') + 'Z'
+  const words = apart(r.levels.map((l) => y(l.level) + 4), 13, pad.t + 8, H - pad.b)
   const line = (pts: number[]) => pts.map((v, d) => `${d ? 'L' : 'M'}${x(d)},${y(v)}`).join('')
   return (
     <div ref={box} className="fan">
@@ -70,10 +72,10 @@ function Fan({ a }: { a: AssetView }) {
         <path key={i} d={line(p)} fill="none" stroke="var(--color-text-primary)" strokeWidth={0.6} opacity={0.3} />
       ))}
       <path d={line(r.bands.map((b) => b.p50))} fill="none" stroke="var(--color-text-primary)" strokeWidth={1.5} />
-      {r.levels.map((l) => (
+      {r.levels.map((l, i) => (
         <g key={l.level}>
           <line x1={pad.l} x2={W - pad.r} y1={y(l.level)} y2={y(l.level)} stroke="var(--color-amber)" strokeDasharray="4 4" strokeWidth={1} />
-          <text x={W - pad.r + 4} y={y(l.level) + 4} fontSize={12} fill="var(--color-text-secondary)">
+          <text x={W - pad.r + 4} y={words[i]} fontSize={12} fill="var(--color-text-secondary)">
             {level(l.level)}, {pct(l.touch)}
           </text>
         </g>
@@ -83,7 +85,7 @@ function Fan({ a }: { a: AssetView }) {
           {d ? `${d} days` : 'Now'}
         </text>
       ))}
-      {[lo, Math.sqrt(lo * hi), hi].map((v) => (
+      {[lo, a.spot, hi].filter((v) => v === a.spot || Math.abs(y(v) - y(a.spot)) > 13).map((v) => (
         <text key={v} x={pad.l - 6} y={y(v) + 4} fontSize={12} textAnchor="end" fill="var(--color-text-secondary)">
           {level(v)}
         </text>
@@ -96,7 +98,7 @@ function Fan({ a }: { a: AssetView }) {
 type Level = AssetView['paths']['levels'][number]
 type Rule = AssetView['champions'][number]
 const LEVEL_COLS: Column<Level>[] = [
-  { key: 'level', label: 'Level', priority: 1, render: (l) => level(l.level) },
+  { key: 'level', label: 'Level', priority: 1, render: (l) => <>{level(l.level)}{l.name && <span className="block text-xs text-text-secondary">{l.name}</span>}</> },
   { key: 'touch', label: 'Touch', priority: 1, align: 'right', render: (l) => pct(l.touch) },
   { key: 'close', label: 'Close', priority: 1, align: 'right', render: (l) => pct(l.close) },
   { key: 'day', label: 'Usual day', priority: 1, align: 'right', render: (l) => l.medianDay ?? '–' },
@@ -113,12 +115,12 @@ function AssetOdds({ a }: { a: AssetView }) {
   return (
     <section aria-label={a.asset}>
       <h3>
-        {a.asset} <span>{level(a.spot)}, {a.regime}, moves {Math.round(a.paths.vol0)}% a year</span>
+        {a.asset} <span>{level(a.spot)}{a.live ? '' : ` at the ${dayText(a.asOf)} close`}, {a.regime}, moves {Math.round(a.paths.vol0)}% a year</span>
       </h3>
       <Fan a={a} />
       <p>
         In {a.paths.horizon} days half the paths end between {level(last.p25)} and {level(last.p75)}, nine in ten between {level(last.p5)} and {level(last.p95)}.
-        {a.sthRp ? ` Recent buyers paid ${level(a.sthRp)} on average${a.sthSource === 'proxy' ? ' (a 155-day stand-in)' : ''}.` : ''}
+        {a.cost && a.cost.source !== 'average' ? ` Recent buyers paid ${level(a.cost.value)} on average, ${a.cost.at ? `measured ${dayText(a.cost.at)}` : 'estimated'}.` : ''}
         {a.paths.races.map((q) => ` ${level(q.lo)} comes before ${level(q.hi)} in ${pct(q.loFirst)}, after it in ${pct(q.hiFirst)}.`)}
       </p>
       {a.paths.levels.length > 0 && <DataTable columns={LEVEL_COLS} rows={a.paths.levels} rowKey={(l) => String(l.level)} />}
@@ -140,7 +142,12 @@ export function EvalSection() {
       .then(setFeed)
       .catch((e) => setError(errText(e)))
   }
-  useEffect(load, [horizon, levels])
+  useEffect(() => {
+    load()
+    // The price moves, so an open page asks again.
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 5 * 60_000)
+    return () => clearInterval(t)
+  }, [horizon, levels])
   const view = feed?.view
   const save = () => {
     const next = toLevels(draft)
@@ -150,17 +157,17 @@ export function EvalSection() {
   return (
     <Panel>
       <PanelHeader title="Path odds">
-        {feed?.refreshedAt && <span className="text-sm text-text-secondary">{ago(feed.refreshedAt)}</span>}
+        {view && <span className="text-sm text-text-secondary">{ago(view.generatedAt)}</span>}
         <Segmented label="How far ahead" value={horizon} onChange={setHorizon} options={['30', '60', '90'].map((h) => ({ value: h, label: `${h}D` }))} />
       </PanelHeader>
       <PanelBody>
         <HowToRead terms={TERMS}>
-          Simulated paths are what history says is plausible from here, not a forecast. The tracked rules come from a research run scored on return, drawdown and tail loss; none beat staying flat on the data held back.
+          Simulated paths are what history says is plausible from here, not a forecast. The tracked rules come from a research run scored on return, drawdown and tail loss; none beat staying flat on the data held back. They start at the live price; the regime, the size of the moves and the rules come from daily closes{view?.assets[0] ? ` to ${dayText(view.assets[0].asOf)}` : ''}.
         </HowToRead>
         {view && (
           <label className="odds-levels">
             <span className="label">My levels</span>
-            <input placeholder="BTC 58500, 66000; ETH 1500" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />
+            <input placeholder="A coin and its prices; the next coin" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />
           </label>
         )}
         {error ? <ErrorBlock message={error} onRetry={load} /> : !feed ? <SkeletonRows /> : !view ? <EmptyBlock label="No odds yet. They fill in after the next scheduled scan." /> : null}

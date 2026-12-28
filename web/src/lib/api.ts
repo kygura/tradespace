@@ -2,6 +2,8 @@
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
 import type { AskView } from '../../../src/ask/service.ts'
 import type { EvalView } from '../../../src/eval/service.ts'
+import type { CycleBoard } from '../../../src/cycle/board.ts'
+import type { CycleHistory } from '../../../src/cycle/history.ts'
 import type { VerdictsView } from '../../../src/verdicts/read.ts'
 import type { CalibrationReport, ForcedView, ManualSetup } from './timing'
 import type { FrameView } from '../../../src/desk/frames.ts'
@@ -336,6 +338,20 @@ export const evalApi = {
     const qs = q.toString()
     return api<EvalFeed>(`/api/eval${qs ? `?${qs}` : ''}`)
   },
+}
+
+// ---- Bitcoin's past cycles beside this one (docs/cycle.md), read only; worked out with the day's cycle read. ----
+
+export interface CycleFeed {
+  /** Null until the first daily price read. */
+  history: CycleHistory | null
+  /** Absent from a server older than the board. */
+  board?: CycleBoard | null
+}
+
+export const cycleApi = {
+  /** 404 on a server from before it existed. */
+  get: () => api<CycleFeed>('/api/cycle'),
 }
 
 // ---- Goals (src/goals): any goal as a live tree, revised on the page, in its chat and by the agent API. ----

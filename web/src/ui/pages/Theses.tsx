@@ -509,11 +509,11 @@ function ReviseFormView({ subject, base, onSaved }: { subject: ThesisSubject; ba
           </div>
           <label className="field" style={{ width: 150 }}>
             <span className="label">Level</span>
-            <input value={f.level} onChange={(e) => set({ level: e.target.value })} inputMode="decimal" autoComplete="off" placeholder="1950" />
+            <input value={f.level} onChange={(e) => set({ level: e.target.value })} inputMode="decimal" autoComplete="off" placeholder="Price" />
           </label>
         </div>
         <p className="m-0 text-xs text-text-secondary">
-          The watch checks this against the Hyperliquid mark. Spanish numbers are fine: 1.950 is 1950.
+          The watch checks this against the Hyperliquid mark. Spanish numbers are fine: 1.234 is 1234.
           {wrongIfLeft > 0 ? ` ${wrongIfLeft} “wrong if” already stands; a new one adds to it.` : ''}
         </p>
       </fieldset>
