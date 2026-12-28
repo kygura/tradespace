@@ -65,6 +65,11 @@
       "at": "2026-12-28T08:06:00Z",
       "odds": 0.95,
       "note": "07:50Z radar wake (NVDA move, range_break): Polymarket veto odds fell to 4.2% ($380K volume) from 9.1% at 03:00Z. No report found of a change of mind since Trump said he will let the bill become law unsigned (deadline Jan 1). NVDA (HL xyz) closed its 04:00Z 4h bar at 137.29 after a 136.56 low, -2.7% over 24h against -0.9% for XYZ100, so the story's direction is still showing. It fell together with BTC and the index perps in the 07:00Z hour. No confirmed Chinese countermeasure found. Odds 0.90 to 0.95."
+    },
+    {
+      "at": "2026-12-28T14:18:00Z",
+      "odds": 0.95,
+      "note": "14:15Z radar wake (NVDA move_2sigma): Polymarket veto 6.4% ($426K volume), 4.2% at 08:06Z, too small a change to move the odds. Correction to the last note's reading of the 07:00Z hour: US strikes on Havana began at 07:00Z (CBS News, 2 a.m. ET) and BTC, the index perps and NVDA fell from 07:05Z, so that leg was not the bill's alone. Reuters (Dec 28) names both causes for the fall in futures and says China is weighing rare-earth export restrictions; no official Chinese step found. NVDA 139.33 (HL xyz), -1.7% over 24h against -0.3% for XYZ100. Odds stay 0.95."
     }
   ]
 }
