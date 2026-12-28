@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "XPL trades under 0.0220 (the Dec 22 low on Hyperliquid) at any point before Dec 29 2026 as about 227.8M XPL unlocks on Dec 25",
   "expectedBy": "2026-12-28",
-  "odds": 0.11,
+  "odds": 0.06,
   "assets": [
     {
       "symbol": "XPL",
@@ -89,6 +89,11 @@
       "at": "2026-12-28T14:18:00Z",
       "odds": 0.11,
       "note": "14:15Z radar wake: XPL 0.023175 (HL), 5% over the 0.0220 line with under 10 hours left. The low since the last note is 0.022596 (08:00Z hour), 2.7% over the line, and price has made higher lows since. HL funding is +11% APR at baseline, so the hedging tell has not shown there. HL 24h volume $1.9M. Odds 0.22 to 0.11 on distance and time."
+    },
+    {
+      "at": "2026-12-28T17:33:00Z",
+      "odds": 0.06,
+      "note": "17:30Z radar wake: XPL 0.0230 (HL), 4.5% over the 0.0220 line with about 6 hours left. The low since the last note is 0.022961, over the day's 0.022596. HL funding is +11% APR at baseline, so the hedging tell has not shown there. HL 24h volume $2.1M. Odds 0.11 to 0.06 on time."
     }
   ]
 }
