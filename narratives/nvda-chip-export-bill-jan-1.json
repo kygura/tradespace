@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The Export Controls Modernization Act becomes law, signed or without a signature, by Jan 2 2027",
   "expectedBy": "2027-01-02",
-  "odds": 0.88,
+  "odds": 0.9,
   "assets": [
     {
       "symbol": "NVDA",
@@ -55,6 +55,11 @@
       "at": "2026-12-27T22:13:00Z",
       "odds": 0.88,
       "note": "22:10Z radar wake (NVDA move, range_break, funding_extreme): the first tell fired again, the other way on the signature. Trump said on Truth Social he will not sign the bill but will let it become law without his signature (Axios, 21:49Z; Reuters, 21:54Z; AP and NBC, Dec 27, read through search and headlines). AP puts it into law on Jan 1. A text to Republican lawmakers warns of a Chinese attack on Taiwan (Axios, WSJ headline). Polymarket: veto about 10.6% ($276K volume), up from 6.9%; no signature by Jan 8 88%. NVDA (HL xyz) went from 141.8 to 144.34 from 21:25Z and was 143.1 at 22:11Z, up on news that should weigh on it by this file's own reading, so the law itself looks priced. HL funding peaked near +133% APR and is about +42 to +48%. Open risk: a change of mind before Jan 1. Odds 0.72 to 0.88."
+    },
+    {
+      "at": "2026-12-28T03:05:00Z",
+      "odds": 0.9,
+      "note": "03:00Z radar wake (XYZ100 move_2sigma, funding_extreme): the jump to 144.34 is gone. NVDA (HL xyz) fell to 138.91 in the 01:00Z hour and is 139.8, down 2.5% from its 22:00Z hourly close against 0.5% for XYZ100, so the fourth tell (NVDA 2% against XYZ100 on the bill) has about fired and the file's direction is showing. AFP (Yahoo Finance, Dec 28 02:45Z) ties the fall in Asian chip stocks to Trump letting the bill become law, and says Chinese officials warned of countermeasures. Polymarket: veto 9.1% ($325K volume), down from 10.6%. Open risks: a change of mind before Jan 1, and what China does. Odds 0.88 to 0.90."
     }
   ]
 }
