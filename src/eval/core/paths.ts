@@ -10,7 +10,7 @@
 // Out come percentile bands per day, the odds of touching or closing beyond each level, which of two levels comes
 // first, the mix of regimes the paths drew from, and a calibration check of the method itself on history.
 import { fork, mulberry32, type Rng } from "./rng.ts";
-import { logReturns, trailingMean, type EvalPanel } from "./panel.ts";
+import { logReturns, type EvalPanel } from "./panel.ts";
 import { labelRegimes, REGIMES, transitionMatrix, type Regime } from "./regimes.ts";
 
 export interface PathOptions {
@@ -25,6 +25,8 @@ export interface PathOptions {
   /** Share of the regime's mean shock kept as drift. */
   driftKeep?: number;
   levels?: number[];
+  /** The price the paths start at (the live one). Default the last close. */
+  spot?: number;
   /** Pairs [lo, hi]: P(lo is touched before hi). */
   races?: Array<[number, number]>;
   /** Paths to return whole (for drawing). */
@@ -35,6 +37,8 @@ export interface PathOptions {
 
 export interface LevelOdds {
   level: number;
+  /** What the level is, when the desk chose it. */
+  name?: string;
   /** P(any close at or beyond the level within the horizon), beyond = below if under spot, above if over. */
   touch: number;
   /** P(the horizon's close is beyond it). */
@@ -45,7 +49,9 @@ export interface LevelOdds {
 
 export interface PathResult {
   asset: string;
+  /** The last daily close the paths are built from. */
   asOf: string;
+  /** Where they start. */
   spot: number;
   regime: Regime;
   horizon: number;
@@ -114,14 +120,6 @@ function dailyVol(lr: readonly number[], win = 30): number[] {
   return out;
 }
 
-export function defaultLevels(spot: number, panel: EvalPanel, at: number): number[] {
-  const ma200 = trailingMean(panel.price, 200)[at];
-  const sth = panel.sthRp[at];
-  const raw = [spot * 0.8, spot * 0.9, spot * 1.1, spot * 1.2, ...(Number.isFinite(ma200) ? [ma200!] : []), ...(Number.isFinite(sth) ? [sth!] : [])];
-  const mag = 10 ** Math.max(0, Math.floor(Math.log10(spot)) - 2);
-  return [...new Set(raw.map((x) => Math.round(x / mag) * mag))].sort((a, b) => a - b);
-}
-
 export function simulatePaths(panel: EvalPanel, o: PathOptions = {}): PathResult {
   const horizon = o.horizon ?? 60;
   const n = o.n ?? 5000;
@@ -154,7 +152,7 @@ export function simulatePaths(panel: EvalPanel, o: PathOptions = {}): PathResult
     const vols = starts[r].map((i) => dv[i - 1]!);
     regVol[r] = vols.length >= 30 ? (median(vols) ?? allVol) / allVol : 1;
   }
-  const spot = price[end]!;
+  const spot = o.spot ?? price[end]!;
   const regime0 = regimes[end]!;
   const rvNow = dv[end]!;
   const ivNow = panel.iv[end];
@@ -162,7 +160,7 @@ export function simulatePaths(panel: EvalPanel, o: PathOptions = {}): PathResult
   const sigma0 = Number.isFinite(ivDaily) ? ivW * ivDaily + (1 - ivW) * rvNow : rvNow;
   const sigmaLong = median(dv.slice(Math.max(31, end - 730), end + 1)) ?? rvNow;
   const P = matPow(transitionMatrix(regimes.slice(Math.max(0, end - 1460), end + 1)), block);
-  const levels = o.levels?.length ? o.levels : defaultLevels(spot, panel, end);
+  const levels = o.levels ?? [];
   const races = o.races ?? [];
   const rng = mulberry32(o.seed ?? 7);
 

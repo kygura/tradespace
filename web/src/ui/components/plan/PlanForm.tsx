@@ -1045,11 +1045,11 @@ export function PlanForm({
               onChange={(e) => onLine(e.target.value)}
               autoComplete="off"
               spellCheck={false}
-              placeholder="propr eth long 1850 sl 1810 tp 1940"
+              placeholder="propr eth long, price, sl and tp"
               className="w-full"
             />
             <span id="line-hint" role="status" className="text-xs text-text-secondary">
-              {lineLost ? 'That line couldn’t be read, so nothing changed.' : 'Fills the price, the stop and the target. 91.200 is read as 91200.'}
+              {lineLost ? 'That line couldn’t be read, so nothing changed.' : 'Fills the price, the stop and the target. 1.234 is read as 1234.'}
             </span>
             {state.vision && (
               <div

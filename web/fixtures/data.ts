@@ -401,8 +401,8 @@ const evalFeed = (): EvalFeed => ({
       const spot = MARK[asset]!
       const bands = Array.from({ length: 61 }, (_, d) => { const w = 0.035 * Math.sqrt(d); return { day: d, p5: spot * (1 - 1.5 * w * 0.8), p25: spot * (1 - 0.6 * w), p50: spot * (1 + d * 0.0004), p75: spot * (1 + 0.65 * w), p95: spot * (1 + 1.8 * w) } })
       return {
-        asset, asOf: day(D), spot, regime: 'range' as const, ivSource: 'realized' as never, sthSource: 'none' as never, sthRp: at(asset, 4),
-        paths: { asset, asOf: day(D), spot, regime: 'range' as const, horizon: 60, n: 5000, vol0: 52, iv: 55, rv: 48, bands, levels: [-20, -10, 10, 20].map((k) => ({ level: at(asset, k), touch: k === -20 || k === 20 ? 0.24 : 0.58, close: 0.2, medianDay: 22 })), races: [{ lo: at(asset, -10), hi: at(asset, 10), loFirst: 0.44, hiFirst: 0.46, neither: 0.1 }], regimeMix: [{ regime: 'range' as const, share: 0.7 }, { regime: 'bear' as const, share: 0.3 }], paths: [] },
+        asset, asOf: day(D), spot, regime: 'range' as const, ivSource: 'realized' as never, live: true, cost: { value: at(asset, 4), at: null, source: 'estimate' as const },
+        paths: { asset, asOf: day(D), spot, regime: 'range' as const, horizon: 60, n: 5000, vol0: 52, iv: 55, rv: 48, bands, levels: [-20, -10, 10, 20].map((k) => ({ level: at(asset, k), name: { [-20]: '12-week low', [-10]: 'Last week’s low', 10: 'Last week’s high', 20: '12-week high' }[k], touch: k === -20 || k === 20 ? 0.24 : 0.58, close: 0.2, medianDay: 22 })), races: [{ lo: at(asset, -10), hi: at(asset, 10), loFirst: 0.44, hiFirst: 0.46, neither: 0.1 }], regimeMix: [{ regime: 'range' as const, share: 0.7 }, { regime: 'bear' as const, share: 0.3 }], paths: [] },
         champions: [{ name: 'Trend 20/100', why: 'The least fitted of the ones that held up.', key: 'demo', spec: { family: 'trend' as const, params: { fast: 20, slow: 100 } }, now: 0, lastYear: { sharpe: 0.8, maxDD: -0.21, totalReturn: 0.24, exposure: 0.55, ivCarry: 0 } }],
       }
     }),

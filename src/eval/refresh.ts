@@ -1,12 +1,12 @@
 // Keeps the eval dataset fresh (docs/eval.md §2). The scan's schedule calls maybeRefreshEval after each scan; it runs
-// once per UTC day, asks each source only for the days it does not have yet, then recomputes the stored view. A
+// once per UTC day and asks each source only for the days it does not have yet. A
 // source that fails is a note: the rest still refresh. `bun run eval backfill` does the first full pull.
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Row } from "../cycle/indicators.ts";
 import { cmHistory, DAY, dayOf, dvolHistory, fngHistory, hlDaily, hlDailyFunding, sthHistory, type Col } from "./collect.ts";
 import { EVAL_ASSETS } from "./core/panel.ts";
-import { buildView, loadPanels } from "./service.ts";
+import { loadPanels } from "./service.ts";
 import { emptySeries, EvalStore, upsert, type EvalSeries } from "./store.ts";
 
 type Env = Record<string, string | undefined>;
@@ -77,7 +77,8 @@ export async function refreshEval(o: RefreshOptions): Promise<RefreshResult> {
 
   const { panels, notes: loadNotes } = await loadPanels(store, assets);
   notes.push(...loadNotes);
-  if (panels.length) await store.setView(buildView(panels, {}, notes, now));
+  // The view is worked out when it is read; the copy older versions kept went stale within a day.
+  await o.kv.del("eval:view");
   await store.setRefreshed({ day: new Date(now).toISOString().slice(0, 10), at: new Date(now).toISOString(), notes });
   return { status: "done", notes, days: Object.fromEntries(panels.map((p) => [p.asset, p.t.length])) };
 }

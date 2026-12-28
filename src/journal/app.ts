@@ -58,7 +58,8 @@ import { ResearchStore } from "../research/store.ts";
 import { updateThesis, type IntelDeps } from "../intel/run.ts";
 import { IntelStore } from "../intel/store.ts";
 import { maybeRefreshEval, type RefreshOptions } from "../eval/refresh.ts";
-import { evalFeed } from "../eval/service.ts";
+import { readLive } from "../eval/levels.ts";
+import { evalFeeds } from "../eval/service.ts";
 import { EvalStore } from "../eval/store.ts";
 import { ResearchError, researchModel, sdkStream } from "../research/claude.ts";
 import { parseTurns, simChat } from "../branches/chat.ts";
@@ -138,6 +139,8 @@ export type AppDeps = {
   /** Stand-ins for the execution engine's approval (tests): the account reads, the order client (null: no key), the clock, the live mid. */
   engine?: { state?: StateDeps; client?: OrderPort | null; now?: () => number; fetch?: Fetch; mid?: (coin: string) => Promise<number | null> };
   /** Stand-ins for the eval refresh the scan's schedule runs after the scan (tests). */
+  /** The market now, for Path odds (tests pass their own). */
+  evalLive?: typeof readLive;
   evalRefresh?: Omit<RefreshOptions, "env" | "kv"> & { fn?: typeof maybeRefreshEval };
   /** 1h candles for the verdict grading (tests); default Hyperliquid's. */
   verdictCandles?: Candles;
@@ -260,7 +263,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const devices = PASSWORD ? deviceRoutes({ kv: journal.kv, prints }) : null;
   const phones = deps.server?.phones ? phoneRoutes({ env, kv: journal.kv, ...deps.server.phones }) : null;
   const intel = new IntelStore(journal.kv);
-  const evalStore = new EvalStore(journal.kv);
+  const evalFeed = evalFeeds(new EvalStore(journal.kv), (coins, _f, at) => (deps.evalLive ?? readLive)(coins, fetch, at));
   const ledger = thesisService(journal.kv);
   // Who is asked: his setting and what the server has (src/ask/backend.ts), read at each use so a change needs no restart.
   const aiChoice = () => readAiChoice(journal.kv);
@@ -1686,8 +1689,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
     // ---------- Research: the desk note (read only) and the weekly review ----------
 
-    // ---------- Eval: regime, path odds and tracked specs for BTC, ETH, HYPE (read only; refreshed after the daily scan) ----------
-    if (method === "GET" && path === "/api/eval") return json(await evalFeed(evalStore, new URL(req.url).searchParams));
+    // ---------- Eval: regime, path odds and tracked specs for BTC, ETH, HYPE (read only; daily history, live price) ----------
+    if (method === "GET" && path === "/api/eval") return json(await evalFeed(new URL(req.url).searchParams));
 
     if (method === "GET" && path === "/api/research") {
       const now = Date.now();

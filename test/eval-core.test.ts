@@ -7,6 +7,7 @@ import { buildPanel, realizedVol, trailingMean, type EvalPanel } from "../src/ev
 import { simulatePaths } from "../src/eval/core/paths.ts";
 import { labelRegimes, rawRegimes, regimeCounts, smoothRegimes, transitionMatrix, type Regime } from "../src/eval/core/regimes.ts";
 import { contextOf, finalize, runSearch, scoreSpec } from "../src/eval/core/search.ts";
+import { costOf } from "../src/eval/levels.ts";
 import { assetView } from "../src/eval/service.ts";
 import { DEFAULT_SPECS, FAMILIES, normalizeSpec, positions, specKey } from "../src/eval/core/strategies.ts";
 
@@ -59,6 +60,22 @@ describe("panel", () => {
     const p = buildPanel({ asset: "BTC", t: price.map((_, i) => i * DAY), price, sthRp: stored });
     expect(p.sthSource).toBe("mixed");
     expect(p.sthRp[350]! / proxy[350]!).toBeCloseTo(1.2, 6);
+  });
+
+  test("after the last measured day the STH stand-in joins on to it, however far that is from the median", () => {
+    const price = Array.from({ length: 400 }, (_, i) => 100 + 10 * Math.sin(i / 9));
+    const proxy = trailingMean(price);
+    // Measured at 1.2 times the average for most of it, sinking to 0.8 by the last measured day.
+    const stored = proxy.map((v, i) => (i >= 200 && i < 380 ? v * (i < 340 ? 1.2 : 1.2 - (0.4 * (i - 340)) / 39) : NaN));
+    const t = price.map((_, i) => i * DAY);
+    const p = buildPanel({ asset: "BTC", t, price, sthRp: stored });
+    expect(p.sthThrough).toBe(379 * DAY);
+    expect(p.sthRp[380]! / p.sthRp[379]!).toBeCloseTo(proxy[380]! / proxy[379]!, 9);
+    expect(p.sthRp[399]! / proxy[399]!).toBeCloseTo(0.8, 9);
+    expect(costOf(buildPanel({ asset: "BTC", t: t.slice(0, 390), price: price.slice(0, 390), sthRp: stored.slice(0, 390) }))).toEqual({ value: stored[379]!, at: new Date(379 * DAY).toISOString().slice(0, 10), source: "measured" });
+    expect(costOf(buildPanel({ asset: "ETH", t, price }))!.source).toBe("average");
+    // Measured too long ago: the estimate, with no date.
+    expect(costOf(buildPanel({ asset: "BTC", t, price, sthRp: stored.map((v, i) => (i < 300 ? v : NaN)) }))).toEqual({ value: proxy[399]! * 1.2, at: null, source: "estimate" });
   });
 
   test("snapshot round-trips", () => {

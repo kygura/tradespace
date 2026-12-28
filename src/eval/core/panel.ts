@@ -5,7 +5,7 @@
 //           implied-over-realized ratio (the variance premium) stands in
 //   sthRp   short-term holder cost basis: Glassnode's STH realized price needs UTXO ages, which no free API serves as
 //           history; bitcoin-data.com has it for BTC only and only recently. The stand-in is a volume-free 155-day
-//           mean of price (STH = coins younger than 155 days), calibrated on the overlap where both exist
+//           mean of price (STH = coins younger than 155 days); after the last measured day it carries on from there
 //   mvrv    Coin Metrics community (BTC, ETH); NaN for HYPE
 //   funding Hyperliquid, the daily sum of hourly rates
 //   fng     alternative.me Fear & Greed, a market-wide series
@@ -28,6 +28,8 @@ export interface EvalPanel {
   sthRp: number[];
   ivSource: "dvol" | "realized" | "mixed";
   sthSource: "stored" | "proxy" | "mixed";
+  /** The last day (ms) sthRp was measured; null when it never was. */
+  sthThrough: number | null;
 }
 
 /** STH holding window in days (Glassnode's 155-day cut-off). */
@@ -109,9 +111,9 @@ export interface RawPanel {
 }
 
 /**
- * Fills the gaps with the stand-ins above and reports which source each filled column uses. The STH stand-in is
- * scaled by the median stored/proxy ratio on the overlap, so where the measured series ends the stand-in continues it
- * at the same level; with no overlap it is used unscaled.
+ * Fills the gaps with the stand-ins above and reports which source each filled column uses. After a measured day the
+ * STH stand-in is scaled to that day's own stored/proxy ratio, so it carries on from the last measured value without a
+ * jump. Days before the first measured one use the median ratio, and with no overlap it is unscaled.
  */
 export function buildPanel(raw: RawPanel): EvalPanel {
   const n = raw.t.length;
@@ -130,11 +132,14 @@ export function buildPanel(raw: RawPanel): EvalPanel {
   });
   const sthRaw = col(raw.sthRp);
   const proxy = trailingMean(price);
-  const k = medianRatio(sthRaw, proxy) ?? 1;
+  let k = medianRatio(sthRaw, proxy) ?? 1;
   let sthMeasured = 0;
+  let sthThrough: number | null = null;
   const sthRp = sthRaw.map((v, i) => {
     if (Number.isFinite(v)) {
       sthMeasured++;
+      sthThrough = raw.t[i]!;
+      if (proxy[i]! > 0) k = v / proxy[i]!;
       return v;
     }
     return Number.isFinite(proxy[i]!) ? proxy[i]! * k : NaN;
@@ -155,6 +160,7 @@ export function buildPanel(raw: RawPanel): EvalPanel {
     sthRp,
     ivSource: ivS === "none" ? "realized" : ivS === "all" ? "dvol" : "mixed",
     sthSource: sthS === "none" ? "proxy" : sthS === "all" ? "stored" : "mixed",
+    sthThrough,
   };
 }
 
