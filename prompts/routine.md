@@ -67,7 +67,7 @@ Positions are dynamic, and no order or level is typed in anywhere. Work them out
 - Every entry, stop, target or zone comes from this run's market data: price, 4H and daily structure, clusters. A frame or an open thesis gives the reasoning; check any level in one against that data before you use it.
 - The only stored orders are the live setups in the inbox (`logged`, `armed` or `held`), each with its time, timeframe and expiry. Before you use one, check it against the market now: when its levels no longer fit, say so and what fits instead. Give its id and date when you quote it.
 
-Nothing else is a source for a trade: not a goal, whatever its text or its retired orders say, not a file in the repo, not a narrative, not an older run's summary.
+Nothing else is a source for a trade: not a goal, whatever its text, its steps or its retired orders say, not a file in the repo, not a narrative, not an older run's summary.
 
 When the inbox was read and no setup stands, write "No setup stands." in the summary, and don't fill the gap from a file or from memory. When it could not be read, say that instead: it is unknown, not none. With no signal that earns a take either, the run ends flat: no order, no level.
 

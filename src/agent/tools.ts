@@ -8,7 +8,10 @@ import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
 import { proprLadder, proprOrder } from "../core/ladder.ts";
-import { onNamedAccount, paperReset } from "../paper/index.ts";
+import { isPaperName, onNamedAccount, PAPER_ID, paperCtx, paperReset } from "../paper/index.ts";
+import { runnerAlive } from "../algo/store.ts";
+import { PLAN_SHAPE } from "../goals/plan.ts";
+import { tryNow } from "../goals/carry.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
@@ -17,7 +20,7 @@ import { getMacro } from "../macro.ts";
 import { loadEvents } from "../intel/events.ts";
 import { isOutlierKind, windowsNow } from "../intel/windows.ts";
 import { readQueue } from "../watch/queue.ts";
-import { goalService } from "../goals/service.ts";
+import { goalService, planWords } from "../goals/service.ts";
 import { addLine, LINE_DAYS, LINE_DAYS_MAX, LINE_TFS, LINE_WHEN, readLines, removeLine } from "../watch/lines.ts";
 import { loadAssets } from "../watch/assets.ts";
 import { readOrder } from "../say/index.ts";
@@ -513,7 +516,7 @@ const BARE_TOOLS: Tool[] = [
     name: "goal_read",
     title: "Read a goal",
     description:
-      "One goal: its statement, every node (id, parent, kind, horizon, title, body, cadence, status, due, thesis_ref, checks with their live state, value and time, options with the chosen one, last review), `due` (node ids whose review cycle came round), `nextReview`, the revision log (who changed what and why) and the tail of his conversation with the goal on the page. `retired` on a node is an old order kept as history, never a source for a trade. Check states are written by code: tape checks every 15 minutes by the watch, gate checks daily against the macro gate. A check going true/false queues a `goal_check` desk event; due nodes queue a daily `goal_review`.",
+      "One goal: its statement, every node (id, parent, kind, horizon, title, body, cadence, status, due, thesis_ref, checks with their live state, value and time, options with the chosen one, last review; on a plan, `step`: what it does and what it did), `plan` when it is one that the desk carries out (docs/plans.md), `due` (node ids whose review cycle came round), `nextReview`, the revision log (who changed what and why) and the tail of his conversation with the goal on the page. `retired` on a node is an old order kept as history, never a source for a trade. Check states are written by code: tape checks every 15 minutes by the watch, gate checks daily against the macro gate. A check going true/false queues a `goal_check` desk event; due nodes queue a daily `goal_review`.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ id: str("The goal id (goals_list).") }, ["id"]),
@@ -536,7 +539,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "goal_revise",
     title: "Revise a goal",
-    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${WRITE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Orders and price checks are refused: a trade with levels is a setup (setup_submit). Never invent facts.`,
+    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${WRITE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Orders and price checks are refused: a trade with levels is a setup (setup_submit). Never invent facts. On a goal with \`plan\` (docs/plans.md), action nodes also take {step: {do, wait_days?}, before?: step id}, and there is update_plan {until?, on_end?, state?}. Without the person you can't raise its risk, take out what ends it, move its last day later, go on after a pause or choose an option: put those in set_options. ${PLAN_SHAPE}`,
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj(
@@ -547,7 +550,64 @@ const BARE_TOOLS: Tool[] = [
       },
       ["id", "reason", "ops"],
     ),
-    run: (a, c) => goalService(c.kv, c.now ?? Date.now).revise(String(a.id ?? ""), { reason: a.reason, ops: a.ops }, "agent"),
+    run: (a, c) => goalService(c.kv, c.now ?? Date.now).revise(String(a.id ?? ""), { reason: a.reason, ops: a.ops }, "agent", { alone: true }),
+  },
+  {
+    name: "plan_write",
+    title: "Write a plan that runs for weeks",
+    description: `One plan for one coin and side, from what the person said, that the desk watches and carries out step by step for days, weeks or months (docs/plans.md). Paper account only: it starts at once. ${PLAN_SHAPE} The person's own words are kept with it. Answers with the plan in words, and \`if_it_ran_now\`: whether the desk's checks would take its opening step today. If they wouldn't, tell the person and say what would. Read it later with goal_read, change it with plan_revise.`,
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        account: str("paper: the only account a plan runs on."),
+        said: str("What the person asked for, word for word."),
+        title: str("Short name."),
+        coin: str("e.g. BTC"),
+        side: SIDE,
+        timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart it is read on. ATRs are this chart's." },
+        until: str("The last day it may run, YYYY-MM-DD."),
+        on_end: { type: "string", enum: ["keep", "close"], description: "What happens to an open trade when the plan ends. keep (default): it stays with its stop. close only when they asked for it." },
+        review: { type: "string", enum: CADENCES.filter((c) => c !== "tick"), description: "How often it is reviewed. Default weekly." },
+        why: str("The thesis in a few sentences."),
+        thesis_ref: str("asset:<COIN> or theme:<slug>, when it rests on an open thesis in the ledger. The plan ends if that one breaks."),
+        ends: { type: "array", items: { type: "object" }, description: "What would prove it wrong: [{text, check}], at least one. Any that holds ends the plan." },
+        steps: { type: "array", items: { type: "object" }, description: "In order: [{title, why?, do, wait_days?, waits?: [{text, check}]}]." },
+      },
+      ["account", "said", "title", "coin", "side", "timeframe", "until", "why", "ends", "steps"],
+    ),
+    run: async (a, c) => {
+      if (!isPaperName(a.account)) throw new Refused("Plans run on the paper account only for now.");
+      const t = trade(c);
+      const coin = String(a.coin ?? "").trim().toUpperCase();
+      const tracked = (await loadAssets(c.env, c.fetch ?? fetch)).map((x) => x.symbol);
+      if (!tracked.includes(coin)) throw new InputError(`coin: the watch doesn't follow ${coin || "that"}, so no step would ever come. It follows ${tracked.join(", ")}.`);
+      const p = paperCtx(t);
+      if (!(await runnerAlive(p))) throw new Refused("The server's order loop is off, so nothing would carry this out.");
+      const { positions = [] } = (await proprPositions(p, PAPER_ID)) as { positions?: Array<{ symbol: string; side: string; position_id: string; entry: number }> };
+      const mine = positions.find((x) => x.symbol === coin && x.side === a.side);
+      const { account: _a, ...plan } = a;
+      const doc = await goalService(c.kv, c.now ?? Date.now).createPlan(plan, "agent", { account: PAPER_ID, open: mine ? { positionId: mine.position_id, entry: mine.entry } : null });
+      return { status: "running", paper: true, ...planWords(doc), if_it_ran_now: await tryNow(p, doc), ...(mine ? { note: `It takes over the ${coin} ${a.side} already open on paper.` } : {}) };
+    },
+    statusOf: () => 201,
+  },
+  {
+    name: "plan_revise",
+    title: "Change a running plan",
+    description: `Change a plan because the person asked: {id, reason, ops}, all or none, logged. The ops are goal_revise's. A step is an action node: add_node {kind: "action", horizon: "short", parent, title, step: {do, wait_days?}, checks: its waits, before?: step id}, update_node {node, step}, update_node {node, status: "dropped"} to skip one, add_check, remove_check. update_plan {until?, on_end?, state?: running (go on)|paused|ended}. A step that has run can't be changed. ${PLAN_SHAPE}`,
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj(
+      { id: str("The plan's goal id."), reason: str("Why, in one line."), ops: { type: "array", items: { type: "object", properties: { op: { type: "string", enum: [...OP_NAMES] } }, required: ["op"] }, description: "The ops, as described." } },
+      ["id", "reason", "ops"],
+    ),
+    run: async (a, c) => {
+      const g = goalService(c.kv, c.now ?? Date.now);
+      if (!(await g.read(String(a.id ?? ""))).plan) throw new InputError("id: that goal is not a plan");
+      const r = await g.revise(String(a.id), { reason: a.reason, ops: a.ops }, "agent");
+      return { status: "changed", paper: true, changes: r.changes, ...planWords(r.goal), if_it_ran_now: await tryNow(paperCtx(trade(c)), r.goal) };
+    },
   },
   {
     name: "journal_add_entry",

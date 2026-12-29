@@ -63,7 +63,7 @@ import { evalFeeds } from "../eval/service.ts";
 import { EvalStore } from "../eval/store.ts";
 import { ResearchError, researchModel, sdkStream } from "../research/claude.ts";
 import { parseTurns, simChat } from "../branches/chat.ts";
-import { deskHands, deskModel, runDesk, type DeskDeps } from "../say/agent.ts";
+import { deskHands, deskModel, runDesk, saidIn, type DeskDeps } from "../say/agent.ts";
 import { runScanJob, type ScanJobDeps } from "../scan-job.ts";
 import { askedEvent, fireRoutine, routineEnabled } from "../routine.ts";
 import type { Fetch } from "../http.ts";
@@ -1315,7 +1315,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       try {
         return await apiOrRoutine(w, async () => {
           const call = researchDeps?.messagesStream ?? sdkStream(apiKey(env)!, { kv: journal.kv, env });
-          return json(await runDesk(turns, { account, hands: deskHands(desk, { id, account, words: turns.at(-1)!.text }), call, model: deskModel(env), now: Date.now }));
+          return json(await runDesk(turns, { account, hands: deskHands(desk, { id, account, words: turns.at(-1)!.text, said: saidIn(turns) }), call, model: deskModel(env), now: Date.now }));
         }, () => askRoutine("desk", { subject: "desk", question: turns.at(-1)!.text, input: { turns, account } }));
       } catch (e) {
         if (e instanceof LlmCapError) return bad(e.message, 429);

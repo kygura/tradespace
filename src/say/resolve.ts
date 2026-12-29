@@ -11,6 +11,8 @@ import { PLATFORM_FEE } from "../journal/firms.ts";
 import { clearOf, edgeOf, mapMaxAge, readMarket, type Zone } from "../market-read.ts";
 import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
 import { atr } from "../stats.ts";
+import { liveLevel, refWords } from "../goals/plan.ts";
+import { TF_HOURS } from "../timeframe.ts";
 import type { Action, Close, Enter, Exits, How, Out, Side, StopSpec, Trail, Trigger, Work } from "./intent.ts";
 
 export type Args = Record<string, unknown>;
@@ -97,6 +99,18 @@ async function stopAt(ctx: TradeCtx, s: StopSpec, m: Market, side: Side, from: n
     if (entry == null) throw new InputError("Breakeven is for a position that is open: give this stop as a price or a %.");
     return { px: entry, note: "Breakeven is the entry price: the fees of both ends still come off." };
   }
+  if ("live" in s || "atrs" in s) {
+    const now = (ctx.now ?? Date.now)();
+    const f = ctx.fetch ?? fetch;
+    const [days, tf] = await Promise.all(["live" in s ? hlCandles(m.coin, "1h", 32 * 24, f, now) : [], hlCandles(m.coin, s.tf, 49 * TF_HOURS[s.tf], f, now)]);
+    const one = atr(tf);
+    if (!one) throw new Error(`the ${s.tf} candles of ${m.coin} could not be read`);
+    const out = side === "long" ? -1 : 1;
+    if ("atrs" in s) return { px: from + out * s.atrs * one, note: `${s.atrs} ATR of the ${s.tf} chart ${right} ${price(from)}.` };
+    const level = liveLevel(s.live, days, now);
+    if (level == null) throw new Error(`the ${m.coin} candles for ${refWords(s.live)} are not all there`);
+    return { px: level + out * s.room * one, note: `${refWords(s.live)} is ${price(level)}${s.room ? `, with ${s.room} ATR of the ${s.tf} chart as room` : ""}.` };
+  }
   if ("cluster" in s) return pastCluster(ctx, m, side, s.cluster);
   if (!(s.pct < 100)) throw new InputError("A stop is less than 100% away.");
   const base = s.of === "entry" && entry != null ? entry : from;
@@ -123,7 +137,7 @@ async function enter(ctx: TradeCtx, e: Enter, account: string, m: Market, text: 
   const said = x.risk_pct != null ? { pct: x.risk_pct } : x.risk_usd != null ? { usd: x.risk_usd } : e.risk;
   const sizeWords = coins == null ? e.side.replace(/^./, (c) => c.toUpperCase()) : `${e.side === "long" ? "Long" : "Short"} ${amount(floorQty(coins, m.dec) || coins)}`;
   const words = [`${sizeWords} ${m.coin}, ${howWords(e.how)}`, stop != null ? `stop ${price(stop)}` : "", targets.length ? `target${targets.length > 1 ? "s" : ""} ${targets.map(price).join(", ")}` : reach ? `target ${"r" in reach ? `${reach.r}R` : `${reach.pct}%`}` : "", said ? `risk ${"pct" in said ? `${said.pct}%` : `$${amount(said.usd)}`}` : ""].filter(Boolean).join(", ");
-  const needs: Need[] = [...(stop == null ? ["stop" as const] : []), ...(!targets.length && !reach ? ["target" as const] : []), ...(coins == null && !said ? ["size" as const] : [])];
+  const needs: Need[] = [...(stop == null ? ["stop" as const] : []), ...(!targets.length && !reach && e.exit !== "owner" ? ["target" as const] : []), ...(coins == null && !said ? ["size" as const] : [])];
   if (stop == null || needs.length) {
     const ask: Record<Need, string> = { stop: 'a stop ("stop 2%", or a price)', target: 'a target ("target 2R", or a price)', size: 'a size, or a risk ("risk 1%")' };
     return { ok: false, needs, words, notes, problem: `It still needs ${needs.map((n) => ask[n]).join(" and ")}.` };
@@ -150,7 +164,7 @@ async function enter(ctx: TradeCtx, e: Enter, account: string, m: Market, text: 
       words, notes, tool: plain ? "propr_place_order" : "propr_place_algo", ...(coins != null ? { asked: coins } : {}),
       args: {
         symbol: m.coin, side: e.side, type, ...(limit != null ? { [plain ? "price" : "limit"]: limit } : {}), ...how, ...("pct" in risk ? { risk_pct: risk.pct } : { total_risk_usd: risk.usd }), ...(coins != null ? { max_quantity: Number(coins.toPrecision(12)) } : {}),
-        stop, targets, leverage, accounts: [account], reason: x.reason?.trim() || `Asked in words: "${text}"`,
+        stop, targets, ...(e.exit ? { exit: e.exit } : {}), ...(e.timeframe ? { timeframe: e.timeframe } : {}), leverage, accounts: [account], reason: x.reason?.trim() || `Asked in words: "${text}"`,
       },
     },
   };

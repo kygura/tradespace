@@ -143,7 +143,7 @@ async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput
   const gate = entryGate(now, calendar(), { coin: x.symbol });
   const limit = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, atr1d: atr(days), blackout: gate.blackout }, accounts, claim);
   const { entry: _none, ...unpriced } = limit;
-  const intent: Intent = { ...(market ? { ...unpriced, orderType: "market" as const } : limit), ...(algo ? { algo } : {}), ...(postOnly ? { postOnly: true as const } : {}), ...(maxQty != null ? { maxQty } : {}), ...(ctx.screen ? { setup: SCREEN_SETUP } : {}), ...(ctx.screen?.maxSlipPct != null && market ? { maxSlipPct: ctx.screen.maxSlipPct } : {}) };
+  const intent: Intent = { ...(market ? { ...unpriced, orderType: "market" as const } : limit), ...(algo ? { algo } : {}), ...(postOnly ? { postOnly: true as const } : {}), ...(maxQty != null ? { maxQty } : {}), ...(ctx.paper && raw.exit === "owner" && !x.targets.length ? { exit: "owner" as const } : {}), ...(ctx.screen ? { setup: SCREEN_SETUP } : {}), ...(ctx.screen?.maxSlipPct != null && market ? { maxSlipPct: ctx.screen.maxSlipPct } : {}) };
 
   // From the screen an account on auto is held to a proposal, as one that asks first is.
   const outcomes = await runIntent(intent, { ...engineDeps(ctx), ...(ctx.screen ? {} : { origin: { agent: ctx.caller.name, keyId: ctx.caller.keyId } }) }, { preview: x.dry_run, ...(ctx.screen ? { maxMode: "approve" as const } : {}) });

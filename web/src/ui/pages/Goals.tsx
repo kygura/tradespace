@@ -4,6 +4,7 @@ import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, P
 import { ApiError, errText, goalsApi, type GoalChatTurn, type GoalIndexRow, type GoalNode, type GoalView, type NodeCheck } from '../../lib/api'
 import { useAskDone, type AskView } from '../../lib/asks'
 import { AskPr, AskWait } from '../components/AskWait'
+import { GoalPlan } from '../components/GoalPlan'
 import { ago, dayText, px, spaced } from '../../lib/num'
 import { prefersReducedMotion } from '../../lib/ease'
 import { GOALS, THESES } from '../../lib/places'
@@ -11,7 +12,8 @@ import { GOALS, THESES } from '../../lib/places'
 // Goals (src/goals): any goal as a live tree on three horizons. It holds no orders or price levels; old ones show as history. Checks are written by code
 // (tape every 15 minutes, macro gate daily); a flip or a review coming due reaches him on the desk channel. He changes
 // the tree here directly (choose an option, mark reviewed, met or dropped) or by talking to the goal: Claude answers
-// and revises the tree itself, at once or a few minutes later (lib/asks.ts). Nothing here places orders.
+// and revises the tree itself, at once or a few minutes later (lib/asks.ts). Nothing here places orders, but a goal that is
+// a plan has steps the desk carries out on paper (GoalPlan, docs/plans.md).
 
 const HORIZON_TITLE = { long: 'Long term', mid: 'Mid term', short: 'Now' } as const
 const KIND_TEXT: Record<GoalNode['kind'], string> = { objective: 'Goal', milestone: 'Step', thesis: 'Thesis', proposal: 'Trade idea', action: 'To do' }
@@ -45,7 +47,7 @@ function ordered(nodes: GoalNode[], horizon: GoalNode['horizon']): GoalNode[] {
   return out
 }
 
-function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: GoalView; depth: number; busy: boolean; act: (reason: string, ops: unknown[]) => void }) {
+function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: GoalView; depth: number; busy: boolean; act: (reason: string, ops: unknown[]) => unknown }) {
   const due = goal.due.includes(node.id)
   const next = goal.nextReview[node.id]
   const parent = node.parent ? goal.nodes.find((x) => x.id === node.parent) : null
@@ -141,7 +143,7 @@ function NodeCard({ node, goal, depth, busy, act }: { node: GoalNode; goal: Goal
   )
 }
 
-function Chat({ id, turns, ask, enabled, onChanged }: { id: string; turns: GoalChatTurn[]; ask: AskView | null; enabled: boolean; onChanged: () => void }) {
+function Chat({ id, plan, turns, ask, enabled, onChanged }: { id: string; plan: boolean; turns: GoalChatTurn[]; ask: AskView | null; enabled: boolean; onChanged: () => void }) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [local, setLocal] = useState<GoalChatTurn[]>([])
@@ -186,7 +188,7 @@ function Chat({ id, turns, ask, enabled, onChanged }: { id: string; turns: GoalC
     <Panel>
       <PanelHeader title="Talk to this goal" />
       <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-2">
-        {all.length === 0 && <p className="m-0 text-xs text-text-secondary">Tell it what changed: a level you moved, a thesis, a decision, a step done. Claude answers and changes the steps itself.</p>}
+        {all.length === 0 && <p className="m-0 text-xs text-text-secondary">{plan ? 'Say what you want changed. Claude changes the plan, and the change shows under What changed.' : 'Tell it what changed: a level you moved, a thesis, a decision, a step done. Claude answers and changes the steps itself.'}</p>}
         <div className="flex flex-col gap-2 max-h-[28rem] overflow-y-auto">
           {all.slice(-30).map((t, i) =>
             t.role === 'user' ? (
@@ -230,7 +232,7 @@ function Chat({ id, turns, ask, enabled, onChanged }: { id: string; turns: GoalC
             rows={3}
             maxLength={4000}
             className="w-full"
-            placeholder="Move the short zone up; add a SOL short on the 4h if it loses last week’s low…"
+            placeholder={plan ? 'Take half off at 8% up instead; run it a month longer…' : 'Move the short zone up; add a SOL short on the 4h if it loses last week’s low…'}
             disabled={busy || !enabled}
           />
           <div className="flex justify-end">
@@ -307,15 +309,30 @@ export function Goals() {
   useEffect(load, [current])
 
   async function act(reason: string, ops: unknown[]) {
-    if (!current) return
+    if (!current) return false
     setBusy(true)
     try {
       await goalsApi.revise(current, reason, ops)
       load()
+      return true
+    } catch (e) {
+      setError(errText(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function say(text: string) {
+    if (!current) return
+    setBusy(true)
+    try {
+      await goalsApi.chat(current, text)
     } catch (e) {
       setError(errText(e))
     } finally {
       setBusy(false)
+      load()
     }
   }
 
@@ -355,10 +372,11 @@ export function Goals() {
                 error ? <ErrorBlock message={error} onRetry={load} /> : <SkeletonRows rows={6} />
               ) : (
                 <>
-                  {goal.goal.statement && <p className="m-0 p-[var(--panel-pad)] pb-0 text-base text-text-primary">{goal.goal.statement}</p>}
+                  {goal.goal.statement && <p className="m-0 p-[var(--panel-pad)] pb-0 text-base text-text-primary whitespace-pre-wrap">{goal.plan ? `“${goal.goal.statement}”` : goal.goal.statement}</p>}
                   {error && <ErrorBlock message={error} />}
+                  {goal.plan && <GoalPlan goal={goal} busy={busy} act={act} say={data?.chatEnabled && data.ask?.state !== 'running' ? (text) => void say(text) : null} />}
                   {(['long', 'mid', 'short'] as const).map((h) => {
-                    const nodes = ordered(goal.nodes, h)
+                    const nodes = ordered(goal.nodes, h).filter((n) => !goal.plan || (!n.step && n.id !== goal.plan.thesisNode))
                     return nodes.length ? (
                       <section key={h} aria-label={HORIZON_TITLE[h]} className="goal-part">
                         <h3>{HORIZON_TITLE[h]}</h3>
@@ -377,7 +395,7 @@ export function Goals() {
         </div>
         {goal && data && (
           <div>
-            <Chat key={goal.goal.id} id={goal.goal.id} turns={data.chat} ask={data.ask ?? null} enabled={data.chatEnabled} onChanged={load} />
+            <Chat key={goal.goal.id} id={goal.goal.id} plan={!!goal.plan} turns={data.chat} ask={data.ask ?? null} enabled={data.chatEnabled} onChanged={load} />
             <Panel>
               <PanelHeader title="What changed" />
               <PanelBody>

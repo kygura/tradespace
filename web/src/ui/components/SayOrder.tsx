@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '../../lib/api'
 import { useAskDone } from '../../lib/asks'
+import { GOALS } from '../../lib/places'
 import { useDesk } from '../../lib/desk'
 import { fmt, usdCompact, weekday } from '../../lib/num'
 import { useProposals } from '../../lib/proposals'
@@ -119,7 +121,7 @@ export function SayOrder({ start, onClose }: { start: string; onClose: () => voi
           ) : (
             <div key={i} className="grid gap-3">
               <p className="m-0 whitespace-pre-wrap">{t.text}</p>
-              {!!t.steps?.length && <Steps steps={t.steps} account={account?.label ?? ''} onDone={() => proposals.refetch()} />}
+              {!!t.steps?.length && <Steps steps={t.steps} account={account?.label ?? ''} onDone={() => proposals.refetch()} onLeave={onClose} />}
             </div>
           ),
         )}
@@ -181,7 +183,7 @@ export function SayOrder({ start, onClose }: { start: string; onClose: () => voi
 }
 
 /** What the agent did on paper, or the plan it made, which one press asks for, step by step in order. */
-function Steps({ steps, account, onDone }: { steps: DeskStep[]; account: string; onDone: () => void }) {
+function Steps({ steps, account, onDone, onLeave }: { steps: DeskStep[]; account: string; onDone: () => void; onLeave: () => void }) {
   const [sent, setSent] = useState<Record<number, string>>({})
   const planned = steps.flatMap((s, i) => (s.kind === 'planned' ? [{ s, i }] : []))
   const left = planned.filter(({ i }) => !(i in sent))
@@ -195,6 +197,11 @@ function Steps({ steps, account, onDone }: { steps: DeskStep[]; account: string;
               <>
                 {s.cut && <span className="note note--warn">{s.cut}</span>}
                 <span className="text-text-secondary">On paper: {s.status}</span>
+                {s.plan && (
+                  <Link className="link-btn justify-self-start" to={`${GOALS}/${s.plan}`} onClick={onLeave}>
+                    See the plan
+                  </Link>
+                )}
               </>
             ) : (
               <>

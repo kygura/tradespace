@@ -3867,6 +3867,34 @@ button.book-row:focus-visible {
 .goal-part + .goal-part {
   border-top: 1px solid var(--color-border-subtle);
 }
+.plan-top,
+.plan-ends {
+  display: grid;
+  gap: 10px;
+  padding: 12px var(--panel-pad);
+}
+.plan-ends {
+  padding-top: 8px;
+}
+.plan-steps {
+  margin: 0;
+  padding: 0 var(--panel-pad);
+  list-style: none;
+}
+.plan-checks {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.goal-part ul.plan-checks {
+  padding: 0;
+}
+.plan-checks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
 .sim-ask {
   display: grid;
   gap: 16px;

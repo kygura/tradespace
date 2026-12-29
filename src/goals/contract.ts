@@ -5,10 +5,14 @@
 // changes only by revisions: a list of ops with a reason and an author (he on the page, Claude in the goal's chat or through the agent API, or the system), appended
 // to the goal's log. Check states are written by the rechecks (src/goals/recheck.ts), never by an op.
 //
+// A goal may be a plan (docs/plans.md): its action nodes then carry a step the desk does by itself, on the paper account.
+// Such a step names how its levels are read, never a price.
+//
 // This file is the contract: types, limits and the hand-written parsers every writer goes through. Bad input is a
 // GoalInputError naming the field, which the chat hands back to Claude as a tool error.
 import { InputError } from "../core/risk.ts";
 import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
+import { isLiveCheck, LIVE_CHECK_KINDS, parseLiveCheck, parseStep, type LiveCheck, type PlanHead, type Step } from "./plan.ts";
 import { CMP_OPS, parseCheck, type CmpOp, type ThesisCheck } from "../thesis/contract.ts";
 
 export const GOAL_LIMITS = {
@@ -55,7 +59,7 @@ export type GateCheck =
 export const GATE_CHECK_KINDS = ["gate_open", "gate_condition", "gate_phase"] as const;
 /** A node's check: one of the thesis ledger's tape checks (src/thesis/contract.ts) or a gate check. TRUE when the
  * condition the text describes holds. */
-export type GoalCheck = ThesisCheck | GateCheck;
+export type GoalCheck = ThesisCheck | GateCheck | LiveCheck;
 /** Checks that hold a typed price: refused in a goal, retired where an old one has them. */
 export const LEVEL_CHECK_KINDS = ["price_vs_level", "price_held"] as const;
 export const isLevelCheck = (c: { kind: string }): boolean => (LEVEL_CHECK_KINDS as readonly string[]).includes(c.kind);
@@ -94,6 +98,8 @@ export type GoalNode = {
   /** Always null once the goals pass has run: see `retired`. */
   proposal: Proposal | null;
   retired?: RetiredOrder[];
+  /** What the desk does when this node's checks hold (docs/plans.md). Only on a goal with a plan. */
+  step?: Step;
   /** A thesis in the ledger this node leans on: "asset:ETH" or "theme:eth-etf-flows". */
   thesisRef: string | null;
   lastReviewedAt: string | null;
@@ -103,7 +109,7 @@ export type GoalNode = {
 };
 export type GoalRevision = { rev: number; at: string; author: GoalAuthor; reason: string; changes: string[] };
 export type GoalHead = { id: string; title: string; statement: string; status: GoalStatus; createdAt: string; updatedAt: string; headRev: number };
-export type GoalDoc = { goal: GoalHead; nodes: GoalNode[]; revisions: GoalRevision[] };
+export type GoalDoc = { goal: GoalHead; nodes: GoalNode[]; revisions: GoalRevision[]; plan?: PlanHead };
 
 export type NewCheck = { text: string; check: GoalCheck };
 export type GoalOp =
@@ -121,6 +127,9 @@ export type GoalOp =
       thesisRef: string | null;
       checks: NewCheck[];
       options: string[];
+      step?: Step;
+      /** Put before this step, not last. */
+      before?: string;
     }
   | {
       op: "update_node";
@@ -134,14 +143,16 @@ export type GoalOp =
       status?: NodeStatus;
       due?: string | null;
       thesisRef?: string | null;
+      step?: Step;
     }
+  | { op: "update_plan"; until?: string; on_end?: "keep" | "close"; state?: "running" | "paused" | "ended" }
   | { op: "remove_node"; node: string }
   | { op: "add_check"; node: string; text: string; check: GoalCheck }
   | { op: "remove_check"; node: string; check: string }
   | { op: "set_options"; node: string; options: string[] }
   | { op: "choose_option"; node: string; option: string }
   | { op: "review"; node: string; note: string };
-export const OP_NAMES = ["update_goal", "add_node", "update_node", "remove_node", "add_check", "remove_check", "set_options", "choose_option", "review"] as const;
+export const OP_NAMES = ["update_goal", "add_node", "update_node", "remove_node", "add_check", "remove_check", "set_options", "choose_option", "review", "update_plan"] as const;
 export type GoalRevisionInput = { reason: string; ops: GoalOp[] };
 
 export class GoalInputError extends InputError {
@@ -213,10 +224,11 @@ export function parseGoalCheck(x: unknown, field: string): GoalCheck {
     return { kind: "gate_phase", phase: o.phase as 1 | 2 | 3 | 4 };
   }
   if (isObj(x) && isLevelCheck({ kind: String(x.kind) })) fail(at(field, "kind"), "a goal holds no price levels: put the setup in the inbox (setup_submit), with its expiry");
+  if (isObj(x) && isLiveCheck({ kind: String(x.kind) })) return parseLiveCheck(x, field);
   try {
     return parseCheck(x, field);
   } catch (e) {
-    if (e instanceof Error) throw new GoalInputError(`${e.message} (or a gate check: ${GATE_CHECK_KINDS.join(", ")})`);
+    if (e instanceof Error) throw new GoalInputError(`${e.message} (or a gate check: ${GATE_CHECK_KINDS.join(", ")}; or a live level: ${LIVE_CHECK_KINDS.join(", ")})`);
     throw e;
   }
 }
@@ -255,7 +267,7 @@ function parseOp(x: unknown, field: string): GoalOp {
       return out;
     }
     case "add_node": {
-      const o = strict(x, field, ["op", "ref", "parent", "kind", "horizon", "title", "body", "cadence", "due", "thesis_ref", "checks", "options"]);
+      const o = strict(x, field, ["op", "ref", "parent", "kind", "horizon", "title", "body", "cadence", "due", "thesis_ref", "checks", "options", "step", "before"]);
       const kind = oneOf(o, field, "kind", WRITE_KINDS);
       const checks = o.checks === undefined ? [] : o.checks;
       if (!Array.isArray(checks) || checks.length > GOAL_LIMITS.checks) fail(at(field, "checks"), `a list of up to ${GOAL_LIMITS.checks} checks`);
@@ -272,10 +284,12 @@ function parseOp(x: unknown, field: string): GoalOp {
         thesisRef: thesisRef(o, field, "thesis_ref"),
         checks: (checks as unknown[]).map((c, i) => parseNewCheck(c, `${at(field, "checks")}[${i}]`)),
         options: o.options === undefined ? [] : parseOptions(o.options, at(field, "options")),
+        ...(o.step === undefined ? {} : { step: kind === "action" ? parseStep(o.step, at(field, "step")) : fail(at(field, "step"), "only on an action") }),
+        ...(o.before === undefined ? {} : { before: idRef(o, field, "before") }),
       };
     }
     case "update_node": {
-      const o = strict(x, field, ["op", "node", ...NODE_FIELDS]);
+      const o = strict(x, field, ["op", "node", ...NODE_FIELDS, "step"]);
       const out: Extract<GoalOp, { op: "update_node" }> = { op, node: idRef(o, field, "node") };
       if (o.parent !== undefined) out.parent = o.parent === null ? null : idRef(o, field, "parent");
       if (o.kind !== undefined) out.kind = oneOf(o, field, "kind", WRITE_KINDS);
@@ -286,7 +300,17 @@ function parseOp(x: unknown, field: string): GoalOp {
       if (o.status !== undefined) out.status = oneOf(o, field, "status", NODE_STATUSES);
       if (o.due !== undefined) out.due = date(o, field, "due");
       if (o.thesis_ref !== undefined) out.thesisRef = thesisRef(o, field, "thesis_ref");
+      if (o.step !== undefined) out.step = parseStep(o.step, at(field, "step"));
       if (Object.keys(out).length === 2) fail(field, `change at least one of ${NODE_FIELDS.join(", ")}`);
+      return out;
+    }
+    case "update_plan": {
+      const o = strict(x, field, ["op", "until", "on_end", "state"]);
+      const out: Extract<GoalOp, { op: "update_plan" }> = { op };
+      if (o.until !== undefined) out.until = date(o, field, "until") ?? fail(at(field, "until"), "a date YYYY-MM-DD");
+      if (o.on_end !== undefined) out.on_end = oneOf(o, field, "on_end", ["keep", "close"] as const);
+      if (o.state !== undefined) out.state = oneOf(o, field, "state", ["running", "paused", "ended"] as const);
+      if (Object.keys(out).length === 1) fail(field, "change at least one of until, on_end, state");
       return out;
     }
     case "remove_node": {

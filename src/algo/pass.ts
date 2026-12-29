@@ -6,8 +6,13 @@ import { paperCtx } from "../paper/index.ts";
 import { askForPlan } from "../orders/screen.ts";
 import { runPlan } from "../say/index.ts";
 import { carryOutStanding, type Act } from "../say/standing.ts";
+import { carryOutPlans } from "../goals/carry.ts";
 import { tickAlgos } from "./run.ts";
 import { BEAT_KEY } from "./store.ts";
+
+/** The plans (docs/plans.md) are looked at this often: their steps come from the watch, every few minutes. */
+const PLANS_EVERY_MS = 30_000;
+const plansAt = new WeakMap<object, number>();
 
 /** Only for the paper account's own context. */
 const actOnPaper: Act = async (c, plan) => {
@@ -33,6 +38,11 @@ export async function algoPass(ctx: TradeCtx, log?: (m: string) => void): Promis
   const real = await one(ctx, "real accounts");
   // Paper never waits for, or fails with, the real ones.
   const paper = await one(paperCtx(ctx), "paper");
+  const now = (ctx.now ?? Date.now)();
+  if (!(now - (plansAt.get(ctx.kv) ?? -Infinity) < PLANS_EVERY_MS)) {
+    plansAt.set(ctx.kv, now);
+    await carryOutPlans(ctx.kv, { ...paperCtx(ctx), caller: { keyId: "plan", name: "Plan" } }).catch((e) => errors.push(`plans: ${e instanceof Error ? e.message : String(e)}`));
+  }
   if (errors.length) throw new Error(errors.join("; "));
   return { real, paper };
 }

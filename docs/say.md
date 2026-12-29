@@ -54,6 +54,8 @@ A size asked for is a most (`max_quantity`). The account's own risk limits still
 
 ## Waiting for something to happen
 
+For something that runs for weeks, in steps that also open trades, see `docs/plans.md`. This is one exit, once.
+
 "If top traders turn net short ETH, close half my long" (`waiting.ts`, `standing.ts`; tools `propr_standing_add`, `_list`,
 `_remove`). It can wait on a price, a % move, funding, open interest, liquidations or Binance's top traders.
 

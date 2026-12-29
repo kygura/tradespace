@@ -251,6 +251,8 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     if (!st[1] && method === "POST") return body().then((b) => ({ tool: "propr_standing_add", args: b }));
     return null;
   }
+  const pl = /^\/api\/v1\/plans(?:\/([a-z0-9-]+)\/revise)?\/?$/.exec(path);
+  if (pl) return method === "POST" ? body().then((b) => (pl[1] ? { tool: "plan_revise", args: { ...b, id: pl[1] } } : { tool: "plan_write", args: b })) : null;
   if (/^\/api\/v1\/propr\/read-order\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "propr_read_order", args: b }));
   const p = /^\/api\/v1\/propr\/(account|positions|orders|order|ladder|cancel|close|exits|trailing-stop|paper\/reset)\/?$/.exec(path);
   if (p) {

@@ -424,6 +424,36 @@ const goalView = (): GoalView => {
   }
 }
 
+/** The worked example of docs/plans.md in its fourth week, one step done and one suggestion waiting. */
+const planView = (): GoalView => {
+  const base = goalView()
+  const mark = at('ETH', 0)
+  const entry = at('ETH', -7)
+  const node = (n: string, more: Partial<GoalView['nodes'][number]>): GoalView['nodes'][number] => ({ ...base.nodes[0]!, id: n, parent: 'n1', kind: 'action', horizon: 'short', title: '', body: '', cadence: 'tick', status: 'active', due: null, checks: [], options: [], lastReviewedAt: null, ...more })
+  const check = (text: string, c: GoalView['nodes'][number]['checks'][number]['check'], state: 'true' | 'false', value: string | number) => ({ id: 'c1', text, check: c, state, value, source: 'hyperliquid', checkedAt: ago(4 * 60_000), changedAt: null })
+  const up = (n: string, title: string, pct: number, does: GoalView['nodes'][number]['step']) => node(n, { title, step: does, checks: [check(`${pct}% up`, { kind: 'since_entry', op: '>=', pct }, 'false', `+${(((mark - entry) / entry) * 100).toFixed(2)}%`)] })
+  return {
+    ...base,
+    goal: { ...base.goal, id: id('plan'), title: 'Long ETH over two months', statement: 'I want to be long ETH over the next two months. Get in when it closes a day above last week’s high and funding isn’t hot, take a third off when it’s working, then let the rest run. Forget it if it loses the 20-day low.', headRev: 4 },
+    plan: { account: 'propr-paper', coin: 'ETH', side: 'long', timeframe: '1d', until: day(-38 * D), on_end: 'keep', state: 'running', startedAt: ago(22 * D), riskPct: 0.5, thesisNode: 'n1', thesisId: null, positionId: id('p'), entry, lastStepAt: ago(5 * D) },
+    nodes: [
+      node('n1', { parent: null, kind: 'thesis', horizon: 'mid', title: 'Why ETH long, and what ends it', body: 'A daily close over last week’s high with calm funding says buyers are paying up without a crowd behind them.', cadence: 'weekly', checks: [check('Loses the 20-day low', { kind: 'price_vs_live', asset: 'ETH', op: '<', ref: '20d_low', close: '1d' }, 'false', `${sig(mark)} against ${sig(at('ETH', -14))}`)], options: [{ id: 'o1', text: 'Run it a month longer: the trend is slower than planned, and two steps are still to come.', chosen: false }], lastReviewedAt: ago(D) }),
+      node('n2', { title: 'Start', status: 'met', step: { do: { act: 'open', risk_pct: 0.5, stop: { atr: 1.5 } }, wait_days: 0, ran: { at: ago(12 * D), words: `Bought 0.21 ETH, stop ${sig(at('ETH', -12))}, $49.6 at risk`, note: '' } } }),
+      node('n3', { title: 'Protect', status: 'met', step: { do: { act: 'stop', stop: { at: 'entry' } }, wait_days: 0, ran: { at: ago(5 * D), words: `Move the stop on the ETH long to ${sig(entry)}`, note: '' } } }),
+      up('n4', 'Take some off', 14, { do: { act: 'reduce', percent: 33 }, wait_days: 0 }),
+      up('n5', 'Let it run', 18, { do: { act: 'trail', percent: 8 }, wait_days: 0 }),
+    ],
+    revisions: [
+      { rev: 4, at: ago(D), author: 'agent', reason: 'Daily swings have doubled since the start, so a third comes off later.', changes: ['removed check c1 from n4 "Take some off"', 'check on n4 "Take some off": 14% up', 'options on n1 "Why ETH long, and what ends it": 1'] },
+      { rev: 3, at: ago(5 * D), author: 'system', reason: `Protect: Move the stop on the ETH long to ${sig(entry)}`, changes: ['Move the stop to the entry'] },
+      { rev: 2, at: ago(12 * D), author: 'system', reason: `Start: Bought 0.21 ETH, stop ${sig(at('ETH', -12))}, $49.6 at risk`, changes: ['Buy ETH, risking 0.5% of the account, stop 1.5 ATR below the price, no take profit'] },
+      { rev: 1, at: ago(22 * D), author: 'agent', reason: 'Plan written from what you said', changes: ['added the thesis and 4 steps'] },
+    ],
+    due: [], nextReview: { n1: day(-6 * D) },
+    plain: { does: { n4: 'Close 33% of the trade', n5: 'Trail the stop 8% behind the best price' }, checks: { 'n1.c1': 'ETH closes a day under the 20-day low', 'n4.c1': 'the trade is over 14% up', 'n5.c1': 'the trade is over 18% up' } },
+  }
+}
+
 // ---------- simulate ----------
 
 const curve = (days: number, start: number, drift: number, w: number): Pt[] => Array.from({ length: days }, (_, i) => ({ ts: NOW - (days - i) * D, value: start * (1 + drift * (i / days) + w * Math.sin(i / 17) + (w / 2) * Math.sin(i / 5)) }))
@@ -561,6 +591,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     const hit = empty ? undefined : theses().find((x) => x.thesis.subject.kind === kind && x.thesis.subject.key === key)
     return hit && thesisMemory(hit)
   }
+  if (p === `/api/goals/${id('plan')}`) return empty ? undefined : { goal: planView(), chatEnabled: true, chat: [], ask: null }
   if (p.startsWith('/api/goals/')) return empty ? undefined : { goal: goalView(), chatEnabled: true, chat: [{ role: 'user', text: 'What is due?', at: ago(D) }, { role: 'assistant', text: 'One review: “Trade only the edges of the range”.', at: ago(D), changes: [] }] satisfies GoalChatTurn[] }
   switch (p) {
     case '/api/state': return deskState(empty, old)
@@ -602,7 +633,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/intel': return empty ? ({ enabled: false, thesis: null, history: [] } satisfies IntelFeed) : intel()
     case '/api/cycle': return old ? undefined : (empty ? { history: null, board: null } : cycle())
     case '/api/eval': return empty ? ({ view: null, refreshedAt: null } satisfies EvalFeed) : evalFeed()
-    case '/api/goals': return { chat: !empty, goals: empty ? [] : ([{ id: id('goal'), title: 'Pass the demo evaluation', status: 'active', updatedAt: ago(2 * D) }] satisfies GoalIndexRow[]) }
+    case '/api/goals': return { chat: !empty, goals: empty ? [] : ([{ id: id('goal'), title: 'Pass the demo evaluation', status: 'active', updatedAt: ago(2 * D) }, { id: id('plan'), title: 'Long ETH over two months', status: 'active', updatedAt: ago(D), plan: 'running' }] satisfies GoalIndexRow[]) }
     case '/api/cases': return empty ? { at: null, total: 0, counts: { real: ZERO, paper: ZERO, passed: ZERO }, items: [] } : cases()
     case '/api/agent-keys': return { keys: empty ? [] : keys(), scopes: ['journal:read', 'journal:write', 'trade:read', 'trade:execute'], ...(old ? {} : { paused: { all: null, routine: null }, routine: !empty }) }
     case '/api/agent-activity': return old ? undefined : activity(empty, url.searchParams)
@@ -618,7 +649,8 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
 }
 const waitingOne = (): Standing => ({ id: id('standing'), account: ONE, coin: 'BTC', text: 'if top traders turn net short BTC, close half my long', words: 'Close 50% of the BTC long, at market', when: "Binance's top traders hold more shorts than longs in BTC", expires: ago(-6 * D), saw: '1.2 (Binance top trader long/short)', lookedAt: ago(4 * 60_000) })
 /** The reader is the server's (src/say): this page only needs one answer of each kind. */
-function agentSaid({ account }: { account: string }): DeskAnswer {
+function agentSaid({ account, messages }: { account: string; messages?: Array<{ text: string }> }): DeskAnswer {
+  if (account === 'paper' && /months|weeks/.test(messages?.at(-1)?.text ?? '')) return { reply: 'The plan is running on paper. You gave no size, so it risks 0.5% of the account. I put the stop 1.5 ATR away, move it to the entry at 5% up, and call it working at 10% up. It takes no profit at a fixed level: selling is up to you, or to the trailing stop.', steps: [{ kind: 'done', tool: 'plan_write', words: `Started a plan: ETH long, 4 steps, until ${day(-60 * D)}`, status: 'running', plan: id('plan') }] }
   const [stop, target] = [Math.round(at('BTC', -4)), Math.round(at('BTC', 12))]
   if (account === 'paper') return { reply: 'Bought on paper, and the stop now follows 3% behind the best price.', steps: [{ kind: 'done', tool: 'propr_place_order', words: `Buy 0.02 BTC at market, stop ${stop}, target ${target}`, cut: 'Asked for 0.05 BTC, and the account\'s limits allow 0.02.', status: 'placed' }, { kind: 'done', tool: 'propr_trailing_stop', words: 'Trail the BTC position by 3%', status: 'started' }] }
   return {

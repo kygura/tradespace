@@ -20,7 +20,7 @@ import { PLAN_SCHEMA, PLAN_SYSTEM, buildPlanResearch, claimPlan, finishPlan, gat
 import { REVIEW_SCHEMA, REVIEW_SYSTEM, buildReview, reviewInput, type ReviewInput } from "../research/review.ts";
 import type { ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
-import { DESK_ONE_TOOL, DESK_SYSTEM, DESK_TOOL_NAME, deskDefs, deskHands, deskMessages, type DeskDeps, type Step } from "../say/agent.ts";
+import { DESK_ONE_TOOL, DESK_SYSTEM, DESK_TOOL_NAME, deskDefs, deskHands, deskMessages, saidIn, type DeskDeps, type Step } from "../say/agent.ts";
 import { AskClosed, ROUTINE_MODEL, type Ask, type AskHandler } from "./service.ts";
 
 export type KindDeps = {
@@ -187,10 +187,10 @@ export function askKinds(d: KindDeps) {
   const desk: AskHandler<DeskInput> = {
     build: async (x) => ({
       brief: { instructions: `${DESK_SYSTEM}\n\nEvery tool here is called through the one tool ${DESK_TOOL_NAME}: {"tool": "<name>", "args": {...}}.`, input: { thread: deskMessages(x.turns, x.account, d.now()), tools: deskDefs() }, schema: REPLY, tool: DESK_ONE_TOOL },
-      keep: { account: x.account, words: x.turns.at(-1)!.text },
+      keep: { account: x.account, words: x.turns.at(-1)!.text, said: saidIn(x.turns) },
     }),
     async tool(a, input) {
-      const k = a.keep as { account: string; words: string };
+      const k = a.keep as { account: string; words: string; said?: string };
       const x = (input ?? {}) as { tool?: unknown; args?: unknown };
       const hands = deskHands(d.desk, { id: a.id, ...k, steps: (a.log ?? []) as Step[] });
       const r = await hands.use(String(x.tool ?? ""), x.args);

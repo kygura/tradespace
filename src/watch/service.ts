@@ -3,6 +3,7 @@
 // only: it never sizes or places a trade. Sources, shadow mode and the CEX feed: see src/watch-cli.ts and
 // docs/radar-watch.md.
 import { PAPER_ID, paperKv } from "../paper/kv.ts";
+import { lookAtPlans } from "../goals/steps.ts";
 import { lookAtStanding } from "../say/waiting.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -619,6 +620,11 @@ async function runTick() {
         (r) => r.met && log(`standing: ${r.met} of ${r.looked} ${paper ? "on paper " : ""}met`),
         (err) => log(`standing: not looked at (${err instanceof Error ? err.message : err})`),
       );
+    // The next step of each long plan, and whether the plan is over (docs/plans.md).
+    await lookAtPlans(deskKv!, tape()).then(
+      (r) => (r.met || r.ended) && log(`plans: ${r.met} step(s) ready, ${r.ended} over, of ${r.looked}`),
+      (err) => log(`plans: not looked at (${err instanceof Error ? err.message : err})`),
+    );
     forcedNote = await forcedWriter.write(deskKv!, t.coins, now).catch((err: unknown) => `failed: ${err instanceof Error ? err.message : err}`);
   }
   mkdirSync(STATE_DIR, { recursive: true });

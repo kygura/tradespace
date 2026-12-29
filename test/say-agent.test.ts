@@ -201,3 +201,38 @@ describe("without an API key the routine does it", () => {
     expect(d.n.writes).toEqual([]);
   });
 });
+
+describe("a plan that runs for weeks (docs/plans.md)", () => {
+  const PLAN = {
+    title: "Long BTC for a month", coin: "BTC", side: "long", timeframe: "1d", until: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10), why: "The range broke.",
+    ends: [{ text: "Loses the 20-day low", check: { kind: "price_vs_live", asset: "BTC", op: "<", ref: "20d_low", close: "1d" } }],
+    steps: [{ title: "Start", do: { act: "open", risk_pct: 0.5, stop: { ref: "week_low" } }, waits: [{ text: "Over last week", check: { kind: "price_vs_live", asset: "BTC", op: ">", ref: "week_high", close: "1d" } }] }],
+  };
+  test("written on paper with the owner's own words, then changed on their word", async () => {
+    let id = "";
+    const change: [string, Row] = ["plan_revise", { id: "", reason: "asked", ops: [{ op: "update_plan", state: "paused" }] }];
+    const d = await desk([[["plan_write", { ...PLAN, said: "words Claude made up" }]], "Running.", [change], "Paused."]);
+    const r = await d.ask("be long btc this month, my line is 88,000");
+    expect(r.body.steps).toEqual([{ kind: "done", tool: "plan_write", words: expect.stringMatching(/^Started a plan: BTC long, 1 step, until /), status: "running", plan: expect.any(String) }]);
+    // This made-up market is flat, so last week's low is nearer than the desk's shortest stop: said now, not weeks later.
+    expect(d.got(1)[0]!.body.if_it_ran_now).toMatch(/^"Start" (would|could)/);
+    id = change[1].id = r.body.steps[0].plan;
+    const g = (await d.call(`/api/goals/${id}`)).body.goal;
+    expect([g.goal.statement, g.plan.state, g.plan.account]).toEqual(["be long btc this month, my line is 88,000", "running", "propr-paper"]);
+    expect(g.plain.does.n2).toContain("no take profit");
+    expect((await d.ask("pause that plan", "paper", "r2")).body.steps[0].words).toMatch(/^Changed the plan: /);
+    expect((await d.call(`/api/goals/${id}`)).body.goal.plan.state).toBe("paused");
+    expect(d.n.writes).toEqual([]);
+  });
+  test("on a real account it is refused, and nothing is planned", async () => {
+    const d = await desk([[["plan_write", PLAN]], "Only on paper."]);
+    expect((await d.ask("be long btc this month", DESK)).body.steps).toEqual([]);
+    expect(d.got(1)[0]).toMatchObject({ error: true, body: { error: expect.stringContaining("paper account only") } });
+    expect((await d.call("/api/goals")).body.goals.filter((g: Row) => g.plan)).toEqual([]);
+  });
+  test("a coin the watch doesn't follow is refused, as no step would ever come", async () => {
+    const d = await desk([[["plan_write", { ...PLAN, coin: "NOPE" }]], "No."]);
+    expect((await d.ask("be long nope")).body.steps).toEqual([]);
+    expect(d.got(1)[0]!.body.error).toContain("doesn't follow NOPE");
+  });
+});

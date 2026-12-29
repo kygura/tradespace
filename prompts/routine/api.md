@@ -86,6 +86,8 @@ HTF covers 1d and 4h: the week's bias, key levels, what flips it. LTF covers 1h 
 
 `{"reason":"<one line>","ops":[{"op":"review","node":"<id>","note":"<one line>"}]}`: a `review` on every due node, plus `update_node` or `add_node` only where data changed the picture (what the thesis rests on, a step done or dead). Words only: an order or a price check is refused. A trade is a setup in the inbox (`setups.md`).
 
+A goal with `plan` (docs/plans.md) also has steps, on paper only. The shapes are in the description of `goal_revise`. You may change, drop, add or reorder steps that haven't run, add a check that ends the plan, pause it, or end it when its thesis is gone. Give longs and shorts the same treatment, and write no price, probability, odds or conviction. What the server refuses as the owner's to decide (more risk in all, taking out what ends it, a later last day, going on after a pause) goes on the thesis node with `set_options`, one line each with the reason, for the owner to choose. Never try it another way.
+
 ## Guard review: `POST /api/v1/guard/upkeep/<id>`
 
 `{"verdict":"keep","reason":"<one line>"}`, with the item's id. `keep` or `close`. `close` makes the guard close at market on its next tick; no answer keeps the stop. 409: already settled, so report it and don't retry.
