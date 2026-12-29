@@ -18,7 +18,7 @@ export const COIN_AT: Record<string, "symbol" | "coin" | "setup" | "algo" | "rev
   setup_submit: "coin", trade_log: "coin", conjecture_submit: "coin",
   setup_update: "setup", setup_annotate: "setup", setup_read: "setup", plan_check: "setup", setup_hold: "setup", setup_release: "setup", setup_arm: "setup", setup_cancel: "setup",
   trade_fill: "setup", trade_close: "setup", conjecture_request: "setup", conjecture_different: "setup",
-  ask_tool: "none", ask_answer: "none", relay_save: "none", thesis_revise: "none", desk_frame_write: "none", timeframe_write: "none", desk_source_write: "none", signals_ack: "none", goal_create: "none", goal_revise: "none", plan_write: "coin", plan_revise: "none", line_add: "coin", line_remove: "none",
+  ask_tool: "none", ask_answer: "none", relay_save: "none", thesis_revise: "none", desk_frame_write: "none", desk_research_check: "none", timeframe_write: "none", desk_source_write: "none", signals_ack: "none", goal_create: "none", goal_revise: "none", plan_write: "coin", plan_revise: "none", line_add: "coin", line_remove: "none",
   journal_add_entry: "none", journal_update_entry: "none", journal_link_trade: "none", case_review: "none",
 };
 const PLACES = new Set(["propr_place_ladder", "propr_place_order", "propr_place_algo"]);

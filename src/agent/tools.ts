@@ -27,7 +27,7 @@ import { addLine, LINE_DAYS, LINE_DAYS_MAX, LINE_TFS, LINE_WHEN, readLines, remo
 import { readOrder } from "../say/index.ts";
 import { addStanding, listStanding, removeStanding } from "../say/standing.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_STATUSES, OP_NAMES, WRITE_KINDS } from "../goals/contract.ts";
-import { hlMarkets, loadAssets } from "../watch/assets.ts";
+import { hlDex, hlMarkets, loadAssets } from "../watch/assets.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
@@ -39,7 +39,8 @@ import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { chartPacket, readCharts, READ_MAX_CHARS, settingsOf, writeRead } from "../charts/store.ts";
 import { filePlans } from "../desk/plan-store.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource, type Frame } from "../desk/frames.ts";
-import { checkResearch, MOVE, readResearch, RESEARCH_MAX_CHARS, researchDue, researchRules, researchView, writeResearch } from "../desk/research.ts";
+import { dataLine, markLooked, refreshData } from "../desk/hydrate.ts";
+import { checkAnswer, checkResearch, LEAD, MOVE, readResearch, type Research, RESEARCH_MAX_CHARS, researchDue, researchRules, researchShort, researchView, writeResearch } from "../desk/research.ts";
 import { hlCandles } from "../sources/hyperliquid.ts";
 import { atr } from "../stats.ts";
 import { fileDrafts, parseDrafts, sentDrafts } from "../desk/drafts.ts";
@@ -86,12 +87,18 @@ const strs = (description: string) => ({ type: "array", items: { type: "string" 
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const trade = (c: ToolCtx): TradeCtx => c;
 /** The assets that get research: every one the watch follows, and any other with something live on it. */
+const inFull = async <T extends { coin: string; frame: Frame; was: Research | null }>(kv: Kv, { was, ...x }: T) => ({ ...x, was: was && { bias: was.bias, markdown: was.markdown, reason: was.reason, at: was.at, checked: was.checked, px: was.px }, drafts: await sentDrafts(kv, x.frame, x.coin) });
 async function researchCoins(c: ToolCtx) {
   const f = c.fetch ?? fetch;
   const [assets, narratives] = await Promise.all([loadAssets(c.env, f), stories(c.env, f)]);
   const board = boardTree(await readBoard(c.kv, frameCadence(c.env), (c.now ?? Date.now)(), narratives, researchRules(c.env)));
   const live = new Set(board.filter((x) => x.paper_trade || x.htf.setups.length || x.ltf.setups.length || x.no_chart).map((x) => x.coin));
-  return { coins: [...new Set([...assets.map((x) => x.symbol), ...live])], live, markets: hlMarkets(assets), narratives };
+  // Bitcoin first: the other crypto assets' research reads its view.
+  const coins = [...new Set([...assets.map((x) => x.symbol), ...live])].sort((a, b) => Number(b === LEAD) - Number(a === LEAD));
+  const cls = new Map(assets.map((x) => [x.symbol, x.class]));
+  // One the file doesn't name is crypto unless it trades on a named dex, where the stocks and indices are.
+  const crypto = new Set(coins.filter((x) => (cls.get(x) ?? (hlDex(x) ? "equity" : "crypto")) === "crypto"));
+  return { coins, live, crypto, board, markets: hlMarkets(assets), narratives };
 }
 const ACCOUNT = { account: str("The Propr account: a desk account id such as propr-nung1btt (or its full Propr id). Reads without it return every active Propr account; with exactly one active it is that one. A cancel or close without it is refused unless exactly one Propr account is active. `paper` is the paper account: live prices, no real order, never included unless named.") };
 
@@ -266,7 +273,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "desk_frames_read",
     title: "Read the research: the whole market, and each asset's own",
-    description: `Research on two views, HTF (${VIEW_CHARTS.htf.join(", ")}) and LTF (${VIEW_CHARTS.ltf.join(", ")}). \`frames\`: the two shared documents, facts about the whole market that every asset's research reads, each with when and why it was last written and whether it is \`due\`. \`assets\`: every asset that gets research, with each view's bias, when it was written and last checked, and \`counts\` (false: too old, so it has no bias). An asset with none has no bias. \`due\`: the few to write in this run, each with \`why\`, its last text (\`was\`) and the drafts that stand on it; \`waiting\`: how many more come due in later runs. \`sources\`: the dated outside report (Glassnode's weekly on-chain report), with its provenance and whether it is stale. With \`coin\`: only that asset's two texts in full, with their drafts.`,
+    description: `Research on two views, HTF (${VIEW_CHARTS.htf.join(", ")}) and LTF (${VIEW_CHARTS.ltf.join(", ")}). \`frames\`: the two shared documents, facts about the whole market that every asset's research reads, each with when and why it was last written and whether it is \`due\`. \`bitcoin\`: its two texts in full, which every crypto asset's research reads. \`assets\`: every asset that gets research, Bitcoin first, each with \`data\` (measured now by code: price and where it sits in its 1, 7 and 30-day range, trend, funding, open interest, where each side is forced out, and what couldn't be read), its open narratives and thesis, and each view's research in short. null: it has none, so no bias. \`reads_bitcoin: false\`: a stock or an index. \`data\` at the top says where the readings come from and when. \`due\`: the texts to look at in full in this run, each with \`why\`, its last text (\`was\`) and the drafts that stand on it; \`waiting\`: how many more come due in later runs. \`sources\`: the dated outside report (Glassnode's weekly on-chain report), with its provenance and whether it is stale. With \`coin\`: only that asset's two texts in full, with their drafts.`,
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ coin: str("One asset, its research in full.") }),
@@ -281,19 +288,44 @@ const BARE_TOOLS: Tool[] = [
       const stored = (await readSources(c.kv, now))[0];
       const file = (await readReportDir(c.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
       const report = newerSource(stored, reportView(file, now));
-      const { coins, live, markets, narratives } = await researchCoins(c);
-      const d = researchDue({ doc, coins, live, marks: await liveMarks(coins, f, markets), narratives, report: report.doc?.at, rules, now });
-      const slim = (coin: string, v: Frame) => {
+      const { coins, live, crypto, board, markets, narratives } = await researchCoins(c);
+      const data = await refreshData(c.kv, coins, markets, f, now);
+      const marks = Object.fromEntries(coins.map((x) => [x, data.coins[x]?.px ?? null]));
+      const d = researchDue({ doc, coins, live, crypto, marks, narratives, report: report.doc?.at, rules, now });
+      const short = (coin: string, v: Frame) => {
         const r = researchView(doc[coin]?.[v], v, rules, now);
-        return r && { bias: r.bias, at: r.at, checked: r.checked, counts: r.counts };
+        return r && researchShort(r);
+      };
+      const whole = (v: Frame) => {
+        const r = researchView(doc[LEAD]?.[v], v, rules, now);
+        return r && { bias: r.bias, counts: r.counts, checked: r.checked, markdown: r.markdown };
       };
       return {
+        bitcoin: { htf: whole("htf"), ltf: whole("ltf") },
+        data: { at: data.at, sources: data.sources, forced_at: Object.values(data.coins).find((x) => x.forced)?.forced!.at ?? null },
         frames: await readFrames(c.kv, frameCadence(c.env), now),
-        assets: coins.map((coin) => ({ coin, live: live.has(coin), htf: slim(coin, "htf"), ltf: slim(coin, "ltf") })),
-        due: await Promise.all(d.due.map(async ({ was, ...x }) => ({ ...x, was: was && { bias: was.bias, markdown: was.markdown, reason: was.reason, at: was.at, checked: was.checked, px: was.px }, drafts: await sentDrafts(c.kv, x.frame, x.coin) }))),
+        assets: coins.map((coin) => {
+          const on = board.find((x) => x.coin === coin), open = (on?.narratives ?? []).filter((n) => n.open).map((n) => n.slug);
+          return { coin, ...(live.has(coin) ? { live: true } : {}), ...(crypto.has(coin) ? {} : { reads_bitcoin: false }), ...(on?.thesis ? { thesis: on.thesis } : {}), ...(open.length ? { narratives: open } : {}), data: dataLine(data.coins[coin]!), ...(coin === LEAD ? {} : { htf: short(coin, "htf"), ltf: short(coin, "ltf") }) };
+        }),
+        due: await Promise.all(d.due.map((x) => inFull(c.kv, x))),
         waiting: d.waiting,
         sources: [report],
       };
+    },
+  },
+  {
+    name: "desk_research_check",
+    title: "Hold every asset's research against this run's data",
+    description: "One answer on every asset of `desk_frames_read`, once a run. `same`: the coins whose `data` leaves both their texts as they are, most of them on most runs. `changed`: each text the data does change, {coin, frame, why}, with `why` one line naming the reading. The answer gives those texts in full with their drafts (`write`), to rewrite with desk_frame_write, and names the assets you left out (`missing`). It changes no text and no bias: a text in `due` still wants its own answer.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ same: strs("Coins where nothing in the data changes the research."), changed: { type: "array", items: obj({ coin: str("The asset."), frame: { type: "string", enum: [...FRAMES] }, why: str("What in the data changes it, one line.") }, ["coin", "frame", "why"]), description: "The texts to rewrite." } }),
+    run: async (a, c) => {
+      const now = (c.now ?? Date.now)(), doc = await readResearch(c.kv);
+      const { same, changed, missing } = checkAnswer(a, (await researchCoins(c)).coins, doc);
+      await markLooked(c.kv, [...new Set([...same, ...changed.map((x) => x.coin)])], now);
+      return { write: await Promise.all(changed.map((x) => inFull(c.kv, { ...x, was: doc[x.coin]?.[x.frame] ?? null }))), missing };
     },
   },
   {

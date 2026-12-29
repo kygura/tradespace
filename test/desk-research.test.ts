@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { frameCadence, framesVersion, FRAME_HISTORY_KEY, readFrames, writeFrame } from "../src/desk/frames.ts";
 import { parseBias, thesisLevels } from "../src/desk/levels.ts";
 import { readBoard } from "../src/desk/board.ts";
-import { askEarly, biasOf, checkResearch, readResearch, researchDeadline, researchDocs, researchDue, researchRules, researchText, writeResearch, type DueIn } from "../src/desk/research.ts";
+import { askEarly, biasOf, checkAnswer, checkResearch, readResearch, researchDeadline, researchDocs, researchDue, researchRules, researchShort, researchText, researchView, writeResearch, type DueIn } from "../src/desk/research.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import type { Narrative } from "../src/watch/narratives.ts";
 
@@ -131,11 +131,47 @@ describe("what is due", () => {
   });
   test("a few a run, with something live first, and the rest wait their turn", async () => {
     const r = await due(new MemoryKv(), { rules: { ...RULES, perRun: 3 }, live: new Set(["SOL"]) });
-    expect([which(r), r.waiting]).toEqual([["SOL htf", "SOL ltf", "BTC htf"], 3]);
+    expect([which(r), r.waiting]).toEqual([["BTC htf", "BTC ltf", "SOL htf"], 3]);
+  });
+  test("the limit is for old and missing ones: every text where something happened is due now", async () => {
+    const kv = await full(), marks = { BTC: 110, ETH: 90, SOL: 110 };
+    expect(await due(kv, { marks, rules: { ...RULES, perRun: 1 } })).toMatchObject({ due: { length: 6 }, waiting: 0 });
+    const old = await due(kv, { marks: { BTC: 100, ETH: 90, SOL: 100 }, rules: { ...RULES, perRun: 1 }, now: NOW + DAY });
+    expect([which(old), old.waiting]).toEqual([["BTC ltf", "ETH htf", "ETH ltf"], 1]);
+  });
+  test("a rewritten Bitcoin view is due for a crypto asset with something live, on the same view, until it is checked", async () => {
+    const kv = await full(), o = { crypto: new Set(["BTC", "ETH", "SOL"]), live: new Set(["BTC", "ETH"]) };
+    await same(kv, "BTC", "htf", NOW + 1000);
+    expect(which(await due(kv, o))).toEqual([]);
+    await put(kv, "BTC", "htf", "short", NOW + 2000);
+    expect((await due(kv, o)).due.map((d) => [d.coin, d.frame, d.why])).toEqual([["ETH", "htf", "Bitcoin's HTF view was rewritten"]]);
+    expect(which(await due(kv, { ...o, crypto: new Set(["BTC", "SOL"]) }))).toEqual([]);
+    // Bitcoin's bias stays Bitcoin's.
+    expect(biasOf(await readResearch(kv), "ETH", "htf", RULES, NOW + H)).toBe("flat");
+    await same(kv, "ETH", "htf", NOW + 3000);
+    expect(which(await due(kv, o))).toEqual([]);
   });
   test("settings outside their range keep the default", () => {
     expect(researchRules({ DESK_RESEARCH_PER_RUN: "0", DESK_ASSET_LTF_EVERY: "soon" })).toEqual(RULES);
     expect(researchRules({ DESK_RESEARCH_PER_RUN: "2", DESK_ASSET_LTF_EVERY: "12h" })).toMatchObject({ perRun: 2, every: { ltf: 720 } });
+  });
+});
+
+describe("one run's answer on every asset", () => {
+  test("a text in short: its bias, first sentence and levels, and whether it still counts", async () => {
+    const kv = new MemoryKv();
+    await put(kv, "ETH", "htf", "long", NOW, { md: `# ETH\n- Holding 1.5 above its range. More words.\n${MD}\n## Flips it\n| no | 1 |\n` });
+    const at = async (now: number) => researchShort(researchView((await readResearch(kv)).ETH!.htf, "htf", RULES, now)!);
+    expect(await at(NOW)).toBe("long, checked 2030-06-12T12:00Z. Holding 1.5 above its range. Levels: Low 95 bounces; High 105-106 sellers");
+    expect(await at(NOW + 365 * DAY)).toStartWith("long (too old to count), checked");
+  });
+  test("what it left out is named, and a change needs its reason", async () => {
+    const kv = new MemoryKv();
+    for (const c of ["BTC", "ETH"]) await put(kv, c, "htf", "flat");
+    const d = await readResearch(kv);
+    expect(checkAnswer({ same: ["btc"] }, COINS, d)).toEqual({ same: ["BTC"], changed: [], missing: ["ETH"] });
+    expect(checkAnswer({ same: ["BTC"], changed: [{ coin: "ETH", frame: "ltf", why: " funding  turned " }] }, COINS, d)).toEqual({ same: ["BTC"], changed: [{ coin: "ETH", frame: "ltf", why: "funding turned" }], missing: [] });
+    for (const [a, why] of [[{ same: "BTC" }, /same must be a list/], [{ same: ["NOPE"] }, /NOPE gets no research/], [{ changed: {} }, /changed must be a list/], [{ changed: [{ coin: "ETH", why: "x" }] }, /frame must be/], [{ changed: [{ coin: "ETH", frame: "htf" }] }, /why is required/]] as const) expect(() => checkAnswer(a, COINS, d)).toThrow(why);
   });
 });
 
@@ -147,6 +183,7 @@ describe("the routes", async () => {
   const bars = Array.from({ length: 20 }, (_, i) => ({ t: NOW - (20 - i) * H, T: NOW - (19 - i) * H, o: "100", h: "101", l: "99", c: "100", v: "1", n: 1 }));
   const market = (async (_u: unknown, init?: RequestInit) => {
     const type = init?.body ? (JSON.parse(String(init.body)) as { type?: string }).type : "";
+    if (type === "metaAndAssetCtxs") return Response.json([{ universe: [{ name: "BTC", maxLeverage: 5 }, { name: "ETH", maxLeverage: 5 }] }, Array(2).fill({ markPx: "100", oraclePx: "100", funding: "0", openInterest: "10", dayNtlVlm: "1", prevDayPx: "100" })]);
     return new Response(JSON.stringify(type === "allMids" ? { BTC: "100", ETH: "100" } : type === "candleSnapshot" ? bars : {}), { status: type === "allMids" || type === "candleSnapshot" ? 200 : 500 });
   }) as unknown as typeof fetch;
   const app = createApp({ env: { AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW, fetch: market } });
@@ -166,13 +203,25 @@ describe("the routes", async () => {
     expect((await readResearch(kv))[coin]![frame as "htf"]).toMatchObject({ px: 100, atr: 2 });
     const b = (await call("")).body;
     expect(b.waiting).toBe(a.waiting - 1);
-    expect(b.assets.find((x: { coin: string }) => x.coin === coin)[frame]).toMatchObject({ bias: "flat", counts: true });
+    expect([coin, b.bitcoin[frame]]).toMatchObject(["BTC", { bias: "flat", counts: true, markdown: MD }]);
+    expect(b.assets[0]).toMatchObject({ coin: "BTC", data: expect.stringContaining("price 100") });
+    expect(b.assets.find((x: { coin: string }) => x.coin === "NVDA")).toMatchObject({ reads_bitcoin: false, htf: null, ltf: null });
+    expect(b.assets.find((x: { coin: string }) => x.coin === "ETH").reads_bitcoin).toBeUndefined();
     expect((await call(`?coin=${coin}`)).body[frame].research.markdown).toBe(MD);
     expect((await call(`/${frame}/${coin}`, { same: true })).body.changed).toBe(false);
     // A first text written from outside the routine, on a report's data.
     const seed = await call("/htf/XPL", { bias: "short", markdown: MD, reason: "from a report", data_as_of: new Date(NOW - 3 * DAY).toISOString() });
     expect([seed.status, seed.body]).toMatchObject([200, { coin: "XPL", asOf: new Date(NOW - 3 * DAY).toISOString() }]);
     expect((await readResearch(kv)).XPL!.htf).toMatchObject({ px: 100, atr: 2 });
+  });
+  test("the check gives back what it changes in full, keeps the time, and moves no text and no date a bias runs out by", async () => {
+    const was = await readResearch(kv);
+    const r = await call("/check", { same: ["BTC"], changed: [{ coin: "XPL", frame: "htf", why: "it broke the low" }] });
+    expect([r.status, r.body]).toMatchObject([200, { missing: [], write: [{ coin: "XPL", frame: "htf", why: "it broke the low", was: { bias: "short", markdown: MD }, drafts: [] }] }]);
+    expect(await readResearch(kv)).toEqual(was);
+    expect(await kv.get("desk:looked")).toEqual({ BTC: new Date(NOW).toISOString(), XPL: new Date(NOW).toISOString() });
+    expect((await call("/check", { same: [] })).body.missing).toEqual(["BTC", "XPL"]);
+    expect((await call("/check", { same: ["NOPE"] })).status).toBe(400);
   });
   test("a bad one is a 400 that names the field; the shared documents take no bias, no drafts and need no levels", async () => {
     expect(await call("/htf/BTC", { markdown: MD, reason: "r" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("bias") } });

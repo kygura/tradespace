@@ -53,9 +53,11 @@ words and their date stay, and only "checked" moves. A text comes due when
 - it was never written, or a strong on-chain alert went against its bias;
 - the price has moved 3 hourly ATRs (LTF) or 1 daily ATR (HTF) since it was last checked;
 - a narrative on the coin opened or ended, or a new on-chain report came in (Bitcoin's HTF);
+- Bitcoin's text on the same view was rewritten, for a crypto asset with a trade, a setup or a plan;
 - a day (LTF) or a week (HTF) has passed.
 
-Four a run at most (`DESK_RESEARCH_PER_RUN`), coins with something live first. The rest wait for the next run. Only the on-chain alert
+Texts where something happened are all looked at in that run, Bitcoin's first and then coins with something live. Of those that are only
+old or never written, four a run (`DESK_RESEARCH_PER_RUN`), and the rest wait. Only the on-chain alert
 wakes the routine for it. `DESK_ASSET_HTF_EVERY` and `DESK_ASSET_LTF_EVERY` change the week and the day.
 
 **The two old documents** stay as the one shared place, "The whole market": the calendar, flows, funding, positions, with sources.
@@ -72,23 +74,37 @@ a day, at up to 8,000 characters each. A coin's text is asked to stay under 1,50
 3,000. So the routine writes fewer words than before and reads somewhat more. The first fill is about 30 texts, so about 8 runs. This is a count of texts, not a
 measured bill.
 
-## Proposed: every run refreshes every asset (not built)
+## Every run refreshes every asset
 
 The owner's words, December 29, 2026: "the idea is that with each run the model hydrates its view, its thesis, its data, its research on
-every run, so that it can act with more actionable data." What follows is Claude's proposal.
+every run, so that it can act with more actionable data."
 
-- **Data, by code.** Before each run the server builds one short block per asset: price and where it sits in its day, week and month,
-  trend by chart, funding, open interest, forced-exit clusters, open narratives. Each number has its source and time, and one that couldn't be read says so.
-  The page shows it above the text. Most of it is measured already by the scan and the watch.
-- **The read, by the model.** Every run gets every asset's block beside a short form of its research: the bias, the first sentence and
-  the levels. It answers all of them in one call, "same" for most, and opens and rewrites only the texts the data changes. A thesis it no longer
-  supports is revised the same way. The price and age rules above become a floor that forces a full look.
-- **The limit of four.** It goes for texts the data changed. It stays for old and never-written ones, which can wait a run.
-- **Cost.** For about 17 assets and 35 runs a day: roughly 6,000 more tokens read a run (data 2,500, research 3,500), about 210,000 a
-  day, and about 200 more written a run, 7,000 a day. Rewrites from the data stay near today's estimate. The two parts below add about
-  25,000 read and 5,000 written a day. All of it is worked out from text lengths, not measured.
+**The data, by code** (`src/desk/hydrate.ts`). `GET /api/v1/frames` measures one short block per asset before it answers: the price and
+where it sits in its 1, 7 and 30-day range, the trend on the 4h and the daily (the last closed bar against its 20-bar average, and which way
+that average went over five bars), funding, open interest and its change in a day, and the nearest estimated liquidations of longs and of
+shorts. The answer names each source and when it was read. What couldn't be read is named and left empty, never filled from an older
+block. The day's change in open interest starts about a day after the first run. Two runs within ten minutes share one block, and the page
+shows the last one.
 
-**One Glassnode source, in Notion.** The owner, December 29, 2026: "they should all be folded into a single source of truth, which we
+**The read, by the model.** The run gets every asset's block beside its research in short: the bias, the first sentence, the levels. It
+answers for all of them in one call (`PUT /api/v1/frames/check`): "same" for most, and one line on why for each text the data changes. It gets
+those texts back in full and rewrites them. The check changes no text, no bias and no date a bias runs out by; it only keeps when the
+asset was last looked at. A thesis the data no longer supports is revised as before.
+
+**Bitcoin leads crypto.** The owner, the same day: "every other asset gets its dedicated narrative and research, but Bitcoin affects the
+entirety of crypto". Each run reads Bitcoin's two texts in full, and each crypto asset's research says what they mean for that coin.
+Stocks and indices don't read them; `radar/assets.json` says which is which. Bitcoin's bias is never copied to a coin, never blocks a coin's trade
+and is never shown as a conflict with it. A coin with no bias of its own has none. The page lists Bitcoin first.
+
+**What it costs.** Measured in December 2026 by replaying the research step on live prices, with 17 assets that all had research of a
+real length and one text due: about 13,300 tokens read a run, where the version before it read 6,800. So about 6,500 more a run, or
+230,000 a day at 35 runs. The answer to the check is about 100 tokens a run, 3,500 a day. A rewritten Bitcoin view makes each crypto asset
+with something live due: with eight of those, about 3,800 more read for that view, and up to 500 written for each one that changes. No
+limit holds back texts where something happened, so a crash makes most of them due in one run.
+
+## Proposed: one Glassnode source, in Notion (not built)
+
+The owner, December 29, 2026: "they should all be folded into a single source of truth, which we
 can store in Notion and have it update across all the places where it's used." Proposed:
 
 - One short Notion page holds the running read, with one writer, once a week when a report comes out. TradeSpace only reads it.
@@ -104,17 +120,6 @@ can store in Notion and have it update across all the places where it's used." P
   their use in `src/desk/main.ts`, `src/journal/app.ts` and `src/agent/tools.ts`; the `GLASSNODE_REPORTS_*` settings; the lines in
   `prompts/routine/api.md`, `docs/data-sources.md` and the deploy workflow's comment; two test files. The folder's files say "retired" on line 1.
   The switched-off "Glassnode reports" routine still has the old steps in its prompt and must stay off.
-
-**Bitcoin leads crypto.** The owner, the same day: "every other asset gets its dedicated narrative and research, but Bitcoin affects the
-entirety of crypto". Proposed:
-
-- Each run shows Bitcoin's HTF and LTF view once, first. Each crypto asset's research says what that view means for that coin. Stocks and
-  indices don't get it; `radar/assets.json` already says which is which.
-- Each crypto text keeps the date of the Bitcoin view it was written against. When Bitcoin's bias or text changes, crypto assets with a
-  position, a setup or a plan come due. The rest wait for their own turn.
-- The page lists Bitcoin first.
-- Bitcoin's bias is never copied to a coin, never blocks a coin's trade and is never shown as a conflict with it. A coin with no bias of
-  its own has none.
 
 ## Several at once: one worked example
 

@@ -32,7 +32,7 @@ export const REACH: Record<string, Reach> = {
   guard_upkeep_verdict: "review", setup_submit: "plan", trade_log: "log", conjecture_submit: "every",
   setup_update: "plan_id", setup_annotate: "plan_id", setup_read: "plan_id", plan_check: "plan_id", setup_hold: "plan_id", setup_release: "plan_id", setup_arm: "plan_id", setup_cancel: "plan_id",
   trade_fill: "plan_id", trade_close: "plan_id", conjecture_request: "plan_id", conjecture_different: "plan_id",
-  relay_save: "none", thesis_revise: "none", desk_frame_write: "none", timeframe_write: "none", desk_source_write: "none", signals_ack: "none", goal_create: "none", goal_revise: "none", plan_write: "paper", plan_revise: "paper", line_add: "none", line_remove: "none",
+  relay_save: "none", thesis_revise: "none", desk_frame_write: "none", desk_research_check: "none", timeframe_write: "none", desk_source_write: "none", signals_ack: "none", goal_create: "none", goal_revise: "none", plan_write: "paper", plan_revise: "paper", line_add: "none", line_remove: "none",
   journal_add_entry: "none", journal_update_entry: "none", journal_link_trade: "none", case_review: "none", ask_tool: "none", ask_answer: "none",
 };
 

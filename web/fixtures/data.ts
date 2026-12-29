@@ -547,11 +547,15 @@ const stories = (coin: string): AssetInfo['narratives'] =>
     { slug: 'demo-expiry', title: 'The quarterly options expiry pins the price', ifYes: 'down' as const, by: day(-4 * D), open: true, on: ['BTC', 'ETH'] },
     { slug: 'demo-court', title: 'The regulator answers the injunction', ifYes: 'up' as const, by: day(-8 * D), open: true, on: ['HYPE'] },
   ].flatMap(({ on, ...n }) => (on.includes(coin) ? [n] : []))
+const measured = (coin: string, day: 'up' | 'down' | 'sideways', funding: number, oiDay: number | null): Partial<AssetInfo> => ({
+  data: { px: at(coin, 0), range: { day: { lo: at(coin, -1), hi: at(coin, 1) }, week: { lo: at(coin, -4), hi: at(coin, 3) }, month: { lo: at(coin, -9), hi: at(coin, 8) } }, trend: { '4h': 'up', '1d': day }, funding, oi: 1000, oiDay, forced: { longs: at(coin, -4), shorts: at(coin, 3), at: ago(14 * 60_000) }, gaps: [], at: ago(12 * 60_000) },
+  looked: ago(9 * 60_000),
+})
 const assets = (): AssetInfo[] => [
-  { coin: 'BTC', views: { htf: 'short', ltf: 'long' }, research: RESEARCH.BTC!, narratives: stories('BTC'), thesis: 'long', trade: { side: 'long', positionId: id('p-btc'), plan: { id: id('plan-btc-long'), title: 'Buy the held low' } } },
-  { coin: 'ETH', views: { htf: 'long', ltf: null }, research: RESEARCH.ETH!, narratives: stories('ETH'), thesis: null, trade: { side: 'long', positionId: id('p'), plan: { id: id('plan'), title: 'Long ETH over two months' } } },
+  { ...measured('BTC', 'down', 4.1, 1.8), coin: 'BTC', views: { htf: 'short', ltf: 'long' }, research: RESEARCH.BTC!, narratives: stories('BTC'), thesis: 'long', trade: { side: 'long', positionId: id('p-btc'), plan: { id: id('plan-btc-long'), title: 'Buy the held low' } } },
+  { ...measured('ETH', 'up', -2.3, -3.4), coin: 'ETH', views: { htf: 'long', ltf: null }, research: RESEARCH.ETH!, narratives: stories('ETH'), thesis: null, trade: { side: 'long', positionId: id('p'), plan: { id: id('plan'), title: 'Long ETH over two months' } } },
   { coin: 'HYPE', views: { htf: null, ltf: null }, research: none, narratives: stories('HYPE'), thesis: null, trade: null },
-  { coin: 'SOL', views: { htf: 'flat', ltf: null }, research: RESEARCH.SOL!, narratives: [], thesis: null, trade: null },
+  { ...measured('SOL', 'sideways', 0, null), coin: 'SOL', views: { htf: 'flat', ltf: null }, research: RESEARCH.SOL!, narratives: [], thesis: null, trade: null },
 ]
 const board = (empty: boolean): Board => ({
   at: ago(0), views: frames(empty), assets: empty ? [] : assets(), setups: empty ? [] : inbox().items, plans: empty ? [] : plans(), drafts: empty ? [] : [draftView()],

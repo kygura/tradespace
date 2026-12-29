@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { sortBoard, type Board, type Sorted } from './board'
+import { dataWords, sortBoard, type Board, type Sorted } from './board'
 
 type Row = Record<string, unknown>
 const step = (id: string, title: string, over: Row = {}) => ({ id, title, status: 'active', step: { do: {}, wait_days: 0 }, checks: [{ id: 'c1', text: 'raw' }], options: [], ...over })
@@ -45,7 +45,7 @@ describe('the Plans page', () => {
   test('a coin with something for the owner comes first; one with only a narrative is kept apart', () => {
     const info = (coin: string) => ({ coin, views: { htf: null, ltf: null }, research: { htf: null, ltf: null }, narratives: [], thesis: null, trade: null })
     const b = sortBoard(board({ assets: ['BTC', 'ETH', 'HYPE'].map(info), setups: [setup('a')], plans: [plan('asks', {}, [{ id: 'o', text: 'Run it longer.', chosen: false }])] }))
-    expect(b.assets.map((a) => a.coin)).toEqual(['ETH', 'BTC'])
+    expect(b.assets.map((a) => a.coin)).toEqual(['BTC', 'ETH'])
     expect(b.quiet.map((a) => a.coin)).toEqual(['HYPE'])
   })
   test('plans that would open while another has the coin say what they wait for, whichever way they go; the one in it does not', () => {
@@ -56,4 +56,12 @@ describe('the Plans page', () => {
     expect(rows.map((r) => [r.key, r.held]).sort()).toEqual([['down', 'Waits for “Buy the low” to be out of its trade.'], ['in', undefined], ['up', 'Waits for “Buy the low” to be out of its trade.']])
     expect(rows.find((r) => r.key === 'down')!.from).toEqual(['Jobs come in hot', 'gone one'])
   })
+})
+
+test('the measurements in words: longs and shorts alike, and only what was read', () => {
+  const d = (o: Row) => ({ px: 100, range: null, trend: null, funding: null, oi: null, oiDay: null, forced: null, gaps: [], at: '', ...o }) as unknown as Parameters<typeof dataWords>[0]
+  const month = { lo: 0, hi: 100 }
+  expect(dataWords(d({ px: null }))).toBe('')
+  expect(dataWords(d({ px: 90, range: { day: month, week: month, month }, trend: { '4h': 'up', '1d': 'up' }, funding: 4, oiDay: 2, forced: { longs: 80, shorts: null, at: '' } }))).toBe('Price 90, near the top of its 30-day range. Up on the daily and the 4h. Longs pay 4.0% a year. Open positions up 2.0% in a day. Estimated liquidations: longs near 80.')
+  expect(dataWords(d({ px: 10, range: { day: month, week: month, month }, trend: { '4h': 'sideways', '1d': 'down' }, funding: -4, oiDay: -2, forced: { longs: null, shorts: 20, at: '' } }))).toBe('Price 10, near the bottom of its 30-day range. Down on the daily, sideways on the 4h. Shorts pay 4.0% a year. Open positions down 2.0% in a day. Estimated liquidations: shorts near 20.')
 })

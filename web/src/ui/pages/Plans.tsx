@@ -6,7 +6,7 @@ import { LongPlan, SuggestedPlan } from '../components/setups/LongPlan'
 import { Waiting } from '../components/setups/Waiting'
 import { useNames } from '../components/trade/Running'
 import { boardApi, setupsApi, thesisApi } from '../../lib/api'
-import { CHART_NAME, sortBoard, storyNames, VIEW_NAME, type Asset, type AssetInfo, type Row } from '../../lib/board'
+import { CHART_NAME, dataWords, sortBoard, storyNames, VIEW_NAME, type Asset, type AssetInfo, type Row } from '../../lib/board'
 import { frameGlance } from '../../lib/frames'
 import { useVisiblePoll } from '../../lib/hooks'
 import { nameOf } from '../../lib/markets'
@@ -127,6 +127,7 @@ function All({ board }: { board: BoardPoll }) {
             <div key={x.coin} className="asset-quiet">
               <b>{nameOf(x.coin)}</b>
               <Behind x={x} warned={warned.has(x.coin)} used={[]} open />
+              <Measured x={x} />
               {(x.research?.htf || x.research?.ltf) && FRAMES.map((f) => <OnView key={f} x={x} coin={x.coin} frame={f} />)}
             </div>
           ))}
@@ -140,7 +141,7 @@ function All({ board }: { board: BoardPoll }) {
       <ThemeTheses q={theses} />
       {score.data && <CheckerPanel v={score.data} />}
       <HowToRead className="px-[var(--panel-pad)]" terms={TERMS}>
-        Any number of plans can stand on one coin, long and short, on any chart. The coin with something for you comes first.
+        Any number of plans can stand on one coin, long and short, on any chart. Bitcoin comes first, then the coin with something for you.
       </HowToRead>
     </PageContainer>
   )
@@ -155,6 +156,7 @@ function OnCoin({ a, warned, account, onRemoved }: { a: Asset; warned: boolean; 
       <PanelHeader title={nameOf(a.coin)}>{t && <Tag tone={t.side === 'long' ? 'green' : 'red'}>{t.side === 'long' ? 'Long on paper' : 'Short on paper'}</Tag>}</PanelHeader>
       <PanelBody>
         {a.info && <Behind x={a.info} warned={warned} used={rows.flatMap((r) => r.from)} />}
+        {a.info && <Measured x={a.info} />}
         {a.views.map(({ frame, rows }) => (
           <OnView key={frame} x={a.info} coin={a.coin} frame={frame} none={!rows.length}>
             {rows.length > 0 && <Rows rows={rows} account={account} onRemoved={onRemoved} />}
@@ -209,6 +211,20 @@ function OnView({ x, coin, frame, none = false, children }: { x: AssetInfo | und
       )}
       {children}
     </section>
+  )
+}
+
+/** The readings the last run held the research against. */
+function Measured({ x }: { x: AssetInfo }) {
+  const words = x.data && dataWords(x.data)
+  if (!words) return null
+  return (
+    <p className="measured">
+      {words}
+      <small>
+        Measured {ago(x.data!.at)}.{x.looked ? ` Compared with the research ${ago(x.looked)}.` : ''}
+      </small>
+    </p>
   )
 }
 
