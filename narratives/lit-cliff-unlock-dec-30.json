@@ -209,6 +209,11 @@
       "at": "2026-12-27T18:05:00Z",
       "odds": 0.01,
       "note": "18:00Z radar wake (narrative_crowded, range_break): LIT 2.690 (HL), 49% over the 1.80 line with under 4 days left, after a 1h close at 2.6855 over the 24h high. HL funding between +11% and +23% APR and HL OI +1.6% over 24h, so no unlock hedging shows; OKX accounts L/S 0.90. The date is still open, read through search only: Tokenomist is quoted with about 3.2M LIT a week from Dec 27, and a social post says no written schedule exists. HL 24h volume $6.3M. Odds 0.02 to 0.01 on distance and time."
+    },
+    {
+      "at": "2026-12-29T12:15:00Z",
+      "note": "12:05Z radar wake (range_break, level_sweep): LIT 2.4705 (HL 12:07Z), 37% over the 1.80 line with under 2 days left; the 11Z 1h bar closed 2.4721, just under the 24h low 2.4732, after a 2.4522 low. HL funding +1.8% APR and HL OI flat over 24h (27.09M LIT): no unlock hedging. The date is weaker still: a Binance Square post (user content, no date shown) quotes Lighter's CEO that there is no cliff and the first tokens arrive Jan 29 2027, while trackers list about 13.5M LIT on Dec 30. No Lighter primary source found. HL 24h volume $6.4M. Odds unchanged.",
+      "odds": 0.01
     }
   ]
 }
