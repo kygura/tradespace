@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.01,
+  "odds": 0.03,
   "assets": [
     {
       "symbol": "LIT",
@@ -214,6 +214,11 @@
       "at": "2026-12-29T12:15:00Z",
       "note": "12:05Z radar wake (range_break, level_sweep): LIT 2.4705 (HL 12:07Z), 37% over the 1.80 line with under 2 days left; the 11Z 1h bar closed 2.4721, just under the 24h low 2.4732, after a 2.4522 low. HL funding +1.8% APR and HL OI flat over 24h (27.09M LIT): no unlock hedging. The date is weaker still: a Binance Square post (user content, no date shown) quotes Lighter's CEO that there is no cliff and the first tokens arrive Jan 29 2027, while trackers list about 13.5M LIT on Dec 30. No Lighter primary source found. HL 24h volume $6.4M. Odds unchanged.",
       "odds": 0.01
+    },
+    {
+      "at": "2026-12-29T18:03:00Z",
+      "note": "18:00Z radar wake (move_2sigma, funding_extreme, range_break, narrative_crowded): the 17Z 1h bar closed 2.288, -7.8%, under the 24h low 2.4449, after a 2.2747 low; the next hour traded 2.2587. LIT 2.3094 (HL 18:03Z), 28% over the 1.80 line with about 54 hours left. The first tell is back: HL funding -215% APR (-274% at 18:00Z) against Binance and Bybit +11%, HL OI 27.51M LIT, +2.8% over 1h, so new shorts came in. HYPE fell about 5% in the same half hour (BTC -0.3%), so the drop is not clearly the unlock's; no dated cause found. Trackers still disagree on the date (Dec 30, about 13.5M LIT, or late January). HL 24h volume $20.3M. Odds 0.01 to 0.03.",
+      "odds": 0.03
     }
   ]
 }
