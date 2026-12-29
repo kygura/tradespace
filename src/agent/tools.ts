@@ -313,10 +313,10 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "desk_frame_write",
     title: "Write one asset's research, or a shared document",
-    description: `With \`coin\`: that asset's own HTF or LTF research, the whole text and not a diff, at most ${RESEARCH_MAX_CHARS} characters. \`bias\` is long, short or flat as it stands now, and it is kept there only: no BIAS line in the text. What would change it is said in the text. The text needs a "## Levels" section with a table (level, price, what happens there) and gives longs and shorts both. \`reason\`: one line on what changed. When the last text still holds as it is, send \`same\`: true and nothing else. \`drafts\`: plans of several steps on this asset that follow from this view, for the owner to start or drop (docs/setups.md). Each is {title, coin, side, timeframe (htf: ${VIEW_CHARTS.htf.join(", ")}; ltf: ${VIEW_CHARTS.ltf.join(", ")}), until, on_end?, review?, why, thesis_ref?, narratives?, ends, steps}, as plan_write takes them, with no account and no \`said\`. Left out, the ones there stay; a list replaces this asset's, so send every one that still stands. None is a normal answer. ${PLAN_SHAPE}\nWithout \`coin\`: the shared htf or ltf document, facts about the whole market only, at most ${FRAME_MAX_CHARS} characters, with a \`reason\` and no bias or drafts. Nothing here places an order.`,
+    description: `With \`coin\`: that asset's own HTF or LTF research, the whole text and not a diff, at most ${RESEARCH_MAX_CHARS} characters. \`bias\` is long, short or flat as it stands now, and it is kept there only: no BIAS line in the text. What would change it is said in the text. The text needs a "## Levels" section with a table (level, price, what happens there) and gives longs and shorts both. \`reason\`: one line on what changed. When the last text still holds as it is, send \`same\`: true and nothing else. \`data_as_of\`: only for a text built from something older than today, such as a report; its age counts from there. \`drafts\`: plans of several steps on this asset that follow from this view, for the owner to start or drop (docs/setups.md). Each is {title, coin, side, timeframe (htf: ${VIEW_CHARTS.htf.join(", ")}; ltf: ${VIEW_CHARTS.ltf.join(", ")}), until, on_end?, review?, why, thesis_ref?, narratives?, ends, steps}, as plan_write takes them, with no account and no \`said\`. Left out, the ones there stay; a list replaces this asset's, so send every one that still stands. None is a normal answer. ${PLAN_SHAPE}\nWithout \`coin\`: the shared htf or ltf document, facts about the whole market only, at most ${FRAME_MAX_CHARS} characters, with a \`reason\` and no bias or drafts. Nothing here places an order.`,
     scope: "journal:write",
     readOnly: false,
-    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, coin: str("The asset. Left out: the shared document."), bias: { type: "string", enum: ["long", "short", "flat"], description: "The asset's bias on this view now." }, markdown: str("The whole text."), reason: str("One line: what changed since the last version."), same: { type: "boolean", description: "true: the asset's last text still holds. Send no text with it." }, drafts: { type: "array", items: { type: "object" }, description: "Plans on this asset that this view suggests." } }, ["frame"]),
+    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, coin: str("The asset. Left out: the shared document."), bias: { type: "string", enum: ["long", "short", "flat"], description: "The asset's bias on this view now." }, markdown: str("The whole text."), reason: str("One line: what changed since the last version."), same: { type: "boolean", description: "true: the asset's last text still holds. Send no text with it." }, data_as_of: str("When the data is from, if the text is built from something older, ISO time. Left out: now."), drafts: { type: "array", items: { type: "object" }, description: "Plans on this asset that this view suggests." } }, ["frame"]),
     run: async ({ drafts, ...a }, c) => {
       const now = (c.now ?? Date.now)(), f = c.fetch ?? fetch;
       if (a.coin == null) {
@@ -325,12 +325,12 @@ const BARE_TOOLS: Tool[] = [
         return writeFrame(c.kv, a, "agent", now);
       }
       const { coins, markets } = await researchCoins(c);
-      const x = checkResearch(a, coins);
+      const x = checkResearch(a, coins, now);
       // Read first: a bad draft leaves the research and its drafts as they were.
       const sent = drafts === undefined ? null : await parseDrafts(c.kv, x.frame, drafts, x.coin, now, (slugs, coin) => checkStories(c.env, f, slugs, coin));
       const market = markets[x.coin] ?? x.coin, chart = MOVE[x.frame].chart;
-      const [marks, bars] = await Promise.all([liveMarks([x.coin], f, markets), hlCandles(market, chart, 20 * TF_HOURS[chart], f, now).catch(() => [])]);
-      const { px: _p, atr: _a, early: _e, ...r } = await writeResearch(c.kv, x, "agent", now, { px: marks[x.coin] ?? null, atr: atr(bars) });
+      const [marks, bars] = await Promise.all([x.text?.asOf ? null : liveMarks([x.coin], f, markets), hlCandles(market, chart, 20 * TF_HOURS[chart], f, x.text?.asOf ? Date.parse(x.text.asOf) : now).catch(() => [])]);
+      const { px: _p, atr: _a, early: _e, ...r } = await writeResearch(c.kv, x, "agent", now, { px: marks ? (marks[x.coin] ?? null) : (bars.at(-1)?.c ?? null), atr: atr(bars) });
       return { coin: x.coin, frame: x.frame, ...r, ...(sent ? { drafts: await fileDrafts(c.kv, x.frame, x.coin, sent, now) } : {}) };
     },
   },

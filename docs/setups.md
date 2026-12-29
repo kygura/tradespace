@@ -40,6 +40,10 @@ At most 2,500 characters a text. The code is `src/desk/research.ts`.
 for a bias, and a text with a BIAS line in it is refused. The desk's journal and `THESIS.md` can still state one, on a line that names
 the coin ("BIAS BTC flat"). No research means no bias. So does research nobody has checked for two days (LTF) or two weeks (HTF).
 
+**A text built from older data**, such as a first one written from a weekly report, says so with `data_as_of`. It counts as last checked
+then, so its bias runs out from that date, the price it is measured against is that day's, and the routine comes back to it sooner. It
+can't replace research that was checked later.
+
 **Which assets.** Every one the watch follows (`radar/assets.json`), and any other coin while something is live on it.
 
 **How it is written.** The routine asks `GET /api/v1/frames`. Code answers with the few texts to write in this run, each with the
@@ -67,6 +71,23 @@ make about 25 LTF and 6 HTF texts due a day, about 31, or 35 with every followed
 a day, at up to 8,000 characters each. A coin's text is asked to stay under 1,500, and the shared ones, now up to 7 a day, under
 3,000. So the routine writes fewer words than before and reads somewhat more. The first fill is about 30 texts, so about 8 runs. This is a count of texts, not a
 measured bill.
+
+## Proposed: every run refreshes every asset (not built)
+
+The owner's words, December 29, 2026: "the idea is that with each run the model hydrates its view, its thesis, its data, its research on
+every run, so that it can act with more actionable data." What follows is Claude's proposal.
+
+- **Data, by code.** Before each run the server builds one short block per asset: price and where it sits in its day, week and month,
+  trend by chart, funding, open interest, forced-exit clusters, open narratives. Each number has its source and time, and one that couldn't be read says so.
+  The page shows it above the text. Most of it is measured already by the scan and the watch.
+- **The read, by the model.** Every run gets every asset's block beside a short form of its research: the bias, the first sentence and
+  the levels. It answers all of them in one call, "same" for most, and opens and rewrites only the texts the data changes. A thesis it no longer
+  supports is revised the same way. The price and age rules above become a floor that forces a full look.
+- **The limit of four.** It goes for texts the data changed. It stays for old and never-written ones, which can wait a run.
+- **The weekly report.** The run looks for a newer one than the stored block, files it, and adds it to Bitcoin's HTF text and the shared
+  document. What earlier weeks set and still holds stays. If the page can't be reached from the run, that is reported.
+- **Cost.** For about 17 assets and 35 runs a day: roughly 6,000 more tokens read a run (data 2,500, research 3,500), about 210,000 a
+  day, and about 200 more written a run, 7,000 a day. Rewrites stay near today's estimate. This is worked out from text lengths, not measured.
 
 ## Several at once: one worked example
 

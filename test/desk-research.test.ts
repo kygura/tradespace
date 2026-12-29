@@ -1,7 +1,7 @@
 // Each asset's own research (src/desk/research.ts, docs/setups.md): the bias as a field, what is due and why, the routes the
 // routine writes through, and what the desk's code reads out of it.
 import { describe, expect, test } from "bun:test";
-import { frameCadence, framesVersion, FRAME_HISTORY_KEY, writeFrame } from "../src/desk/frames.ts";
+import { frameCadence, framesVersion, FRAME_HISTORY_KEY, readFrames, writeFrame } from "../src/desk/frames.ts";
 import { parseBias, thesisLevels } from "../src/desk/levels.ts";
 import { readBoard } from "../src/desk/board.ts";
 import { askEarly, biasOf, checkResearch, readResearch, researchDeadline, researchDocs, researchDue, researchRules, researchText, writeResearch, type DueIn } from "../src/desk/research.ts";
@@ -51,6 +51,21 @@ describe("what is stored", () => {
     expect(await framesVersion(kv)).toBeGreaterThan(ver);
     expect(await put(kv, "ETH", "htf", "short", NOW + 3 * H)).toMatchObject({ changed: true });
     expect(await kv.list(FRAME_HISTORY_KEY, 9)).toHaveLength(2);
+  });
+
+  test("a text built from an older report ages from its data, comes due sooner, and never replaces a later check", async () => {
+    const kv = new MemoryKv();
+    const from = (daysAgo: number, over = {}) => ({ frame: "htf", coin: "BTC", bias: "long", markdown: MD, reason: "r", data_as_of: new Date(NOW - daysAgo * DAY).toISOString(), ...over });
+    const seed = (n: number) => writeResearch(kv, checkResearch(from(n), COINS, NOW), "seed", NOW, { px: 100, atr: 1 });
+    expect(await seed(8)).toMatchObject({ at: new Date(NOW).toISOString(), checked: new Date(NOW - 8 * DAY).toISOString(), asOf: new Date(NOW - 8 * DAY).toISOString() });
+    const d = await readResearch(kv);
+    expect([biasOf(d, "BTC", "htf", RULES, NOW), biasOf(d, "BTC", "htf", RULES, NOW + 6 * DAY)]).toEqual(["long", null]);
+    expect(researchDue({ doc: d, coins: ["BTC"], live: new Set(), marks: { BTC: 100 }, narratives: [], rules: RULES, now: NOW }).due.map((x) => x.frame)).toEqual(["ltf", "htf"]);
+    await same(kv, "BTC", "htf", NOW);
+    await expect(seed(1)).rejects.toThrow(/already has HTF research checked after that/);
+    for (const bad of ["last week", new Date(NOW + DAY).toISOString(), 5]) expect(() => checkResearch(from(0, { data_as_of: bad }), COINS, NOW)).toThrow(/data_as_of/);
+    const doc = await writeFrame(kv, { frame: "htf", markdown: "Facts.", reason: "r", data_as_of: from(2).data_as_of }, "seed", NOW);
+    expect([doc.asOf, (await readFrames(kv, frameCadence({}), NOW))[0]!.due]).toEqual([from(2).data_as_of, true]);
   });
 
   test("two writes at once both land", async () => {
@@ -154,6 +169,10 @@ describe("the routes", async () => {
     expect(b.assets.find((x: { coin: string }) => x.coin === coin)[frame]).toMatchObject({ bias: "flat", counts: true });
     expect((await call(`?coin=${coin}`)).body[frame].research.markdown).toBe(MD);
     expect((await call(`/${frame}/${coin}`, { same: true })).body.changed).toBe(false);
+    // A first text written from outside the routine, on a report's data.
+    const seed = await call("/htf/XPL", { bias: "short", markdown: MD, reason: "from a report", data_as_of: new Date(NOW - 3 * DAY).toISOString() });
+    expect([seed.status, seed.body]).toMatchObject([200, { coin: "XPL", asOf: new Date(NOW - 3 * DAY).toISOString() }]);
+    expect((await readResearch(kv)).XPL!.htf).toMatchObject({ px: 100, atr: 2 });
   });
   test("a bad one is a 400 that names the field; the shared documents take no bias, no drafts and need no levels", async () => {
     expect(await call("/htf/BTC", { markdown: MD, reason: "r" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("bias") } });

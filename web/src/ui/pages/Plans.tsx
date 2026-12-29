@@ -201,7 +201,7 @@ function OnView({ x, coin, frame, none = false, children }: { x: AssetInfo | und
           <details>
             <summary>{r.counts ? `Read all of it, checked ${ago(r.checked)}` : `Too old to count, checked ${ago(r.checked)}`}</summary>
             <p className="text-text-secondary">
-              Written {ago(r.at)}. {plainWords(r.reason, lean)}
+              Written {ago(r.at)}{r.asOf ? `, on data from ${dayText(r.asOf)}` : ''}. {plainWords(r.reason, lean)}
             </p>
             <MarkdownLite text={plainWords(r.markdown, lean)} />
           </details>
@@ -265,7 +265,7 @@ function View({ v }: { v: FrameView }) {
         <details>
           <summary>Read all of it</summary>
           <p className="text-text-secondary">
-            Covers {VIEW_CHARTS[v.frame].map((c) => CHART_NAME[c].toLowerCase()).join(', ')}. {plainWords(v.doc!.reason)}
+            Covers {VIEW_CHARTS[v.frame].map((c) => CHART_NAME[c].toLowerCase()).join(', ')}.{v.doc!.asOf ? ` On data from ${dayText(v.doc!.asOf)}.` : ''} {plainWords(v.doc!.reason)}
           </p>
           <MarkdownLite text={plainWords(text)} />
         </details>

@@ -78,6 +78,7 @@ One asset, one view. HTF covers 1w, 1d and 4h, LTF covers 1h and 15m. You are th
 
 - Write the ones in `due` from `GET /api/v1/frames`. Code picks them: never written, asked for early, price has moved far from where it was last checked, a narrative on it opened or ended, a new on-chain report (BTC), or simply old. The rest wait for a later run, so don't work ahead.
 - The last text still holds: send `{"same":true}` and nothing else. It keeps its words and its date, and is marked as checked now.
+- `data_as_of`: only on a text built from something older than today, such as a report. Its age counts from there. Otherwise leave it out.
 - `bias`: long, short or flat as it stands now. It is kept in that field only, and a BIAS line in the text is refused. What would change it goes under `## Flips it`, as a sentence. Flat is a normal answer.
 - The whole text, not a diff, under 1500 characters (2500 is refused). First a sentence or two on what this asset is doing and why. Then `## Levels`, `## Plan` (long and short, or why there is none) and `## Flips it`.
 - `## Levels` is required, a table with at least one level: `| Level | Price | What happens |`, one row per level. A range like `<low>-<high>` is a zone. A level from the on-chain report has its source and week in the last cell.

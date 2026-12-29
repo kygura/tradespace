@@ -48,6 +48,8 @@ export const FRAME_LABEL: Record<Frame, string> = { htf: "HTF (1d / 4h)", ltf: "
 export const FRAME_EVERY_DEFAULT: Record<Frame, string> = { htf: "1d", ltf: "4h" };
 
 export interface FrameDoc {
+  /** When its data is from, on a text built from something older than its writing, such as a report. */
+  asOf?: string;
   frame: Frame;
   markdown: string;
   /** Why it changed, one line. */
@@ -63,7 +65,7 @@ export interface FrameView {
   doc: FrameDoc | null;
   /** The cadence, as a timeframe ("4h"). */
   every: string;
-  /** Minutes since the last write; null when never written. */
+  /** Minutes since the last write, or since the data it was built from; null when never written. */
   ageMin: number | null;
   /** True when it was never written, is older than its cadence, or an early rewrite was asked for since it was written. */
   due: boolean;
@@ -107,15 +109,24 @@ export async function readFrames(kv: Kv, cadence: Record<Frame, number>, now: nu
   return Promise.all(
     FRAMES.map(async (f) => {
       const [doc, req] = await Promise.all([readFrame(kv, f), kv.get(earlyKey(f)).catch(() => null) as Promise<EarlyRequest | null>]);
-      const ageMin = doc ? Math.max(0, Math.round((now - Date.parse(doc.at)) / 60_000)) : null;
-      const early = req && typeof req.at === "string" && typeof req.id === "string" && (!doc || Date.parse(req.at) > Date.parse(doc.at)) ? req : undefined;
+      const ageMin = doc ? Math.max(0, Math.round((now - dataAt(doc)) / 60_000)) : null;
+      const early = req && typeof req.at === "string" && typeof req.id === "string" && (!doc || Date.parse(req.at) > dataAt(doc)) ? req : undefined;
       return { frame: f, label: FRAME_LABEL[f], doc, every: formatTimeframe(cadence[f]), ageMin, due: ageMin == null || ageMin >= cadence[f] || !!early, ...(early ? { early } : {}) };
     }),
   );
 }
 
 /** Overwrite one document. Throws InputError on a bad frame or document. */
-export async function writeFrame(kv: Kv, a: { frame?: unknown; markdown?: unknown; reason?: unknown }, by: string, now: number): Promise<FrameDoc> {
+/** `data_as_of`: a past time, for a text whose data is older than its writing. Its age counts from there. */
+export function readAsOf(v: unknown, now: number): string | undefined {
+  if (v == null) return undefined;
+  const t = typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? Date.parse(v) : NaN;
+  if (!Number.isFinite(t) || t > now) throw new InputError("data_as_of must be a past time, such as <YYYY-MM-DD>T09:00:00Z");
+  return new Date(t).toISOString();
+}
+const dataAt = (d: FrameDoc) => Date.parse(d.asOf ?? d.at);
+
+export async function writeFrame(kv: Kv, a: { data_as_of?: unknown; frame?: unknown; markdown?: unknown; reason?: unknown }, by: string, now: number): Promise<FrameDoc> {
   if (!isFrame(a.frame)) throw new InputError(`frame must be one of ${FRAMES.join(", ")}`);
   if (typeof a.markdown !== "string") throw new InputError("markdown is required: the full document");
   const length = a.markdown.trim().length;
@@ -123,7 +134,8 @@ export async function writeFrame(kv: Kv, a: { frame?: unknown; markdown?: unknow
   if (length > FRAME_MAX_CHARS) throw new InputError(`the document is ${length} characters, over ${FRAME_MAX_CHARS}`);
   const reason = typeof a.reason === "string" ? a.reason.trim().replace(/\s+/g, " ").slice(0, 300) : "";
   if (!reason) throw new InputError("reason is required: one line on what changed");
-  const doc: FrameDoc = { frame: a.frame, markdown: a.markdown.trim() + "\n", reason, at: new Date(now).toISOString(), by: by.slice(0, 60) };
+  const asOf = readAsOf(a.data_as_of, now);
+  const doc: FrameDoc = { ...(asOf ? { asOf } : {}), frame: a.frame, markdown: a.markdown.trim() + "\n", reason, at: new Date(now).toISOString(), by: by.slice(0, 60) };
   await kv.set(frameKey(a.frame), doc);
   await kv.push(FRAME_HISTORY_KEY, { frame: doc.frame, reason: doc.reason, at: doc.at, by: doc.by, chars: doc.markdown.length }, FRAME_HISTORY_MAX);
   await bumpFrames(kv);
@@ -134,7 +146,7 @@ export async function writeFrame(kv: Kv, a: { frame?: unknown; markdown?: unknow
  * block's data passing SOURCE_STALE_MIN (stale). Rounding as readFrames/readSource round ageMin. Null: never by time. */
 export function framesDeadline(frames: readonly FrameView[], cadence: Record<Frame, number>, sources: readonly SourceView[], now: number): number | null {
   const times: number[] = [];
-  for (const f of frames) if (f.doc && !f.due) times.push(Date.parse(f.doc.at) + (cadence[f.frame] - 0.5) * 60_000);
+  for (const f of frames) if (f.doc && !f.due) times.push(dataAt(f.doc) + (cadence[f.frame] - 0.5) * 60_000);
   for (const s of sources) if (s.doc && !s.stale) times.push(Date.parse(s.doc.dataAsOf) + (SOURCE_STALE_MIN + 0.5) * 60_000);
   const next = times.filter((t) => Number.isFinite(t) && t > now);
   return next.length ? Math.min(...next) : null;
@@ -162,7 +174,7 @@ export function dueKeys(v: readonly FrameView[], cadence: Record<Frame, number>,
         : {
             frame: x.frame,
             key: `thesis:${x.frame}:${Math.floor(now / (cadence[x.frame] * 60_000))}`,
-            reason: `${x.label} thesis ${x.doc ? `last written ${x.ageMin}m ago` : "never written"}: rewrite due (every ${x.every})`,
+            reason: `${x.label} thesis ${x.doc ? `${x.doc.asOf ? "data from" : "last written"} ${x.ageMin}m ago` : "never written"}: rewrite due (every ${x.every})`,
           },
     );
 }

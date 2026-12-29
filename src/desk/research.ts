@@ -7,7 +7,7 @@ import { InputError } from "../core/risk.ts";
 import type { Kv } from "../journal/store.ts";
 import { tfEnv } from "../timeframe.ts";
 import type { Narrative } from "../watch/narratives.ts";
-import { bumpFrames, checkMarkdown, FRAME_HISTORY_KEY, FRAME_HISTORY_MAX, FRAMES, isFrame, type EarlyRequest, type Frame } from "./frames.ts";
+import { bumpFrames, checkMarkdown, FRAME_HISTORY_KEY, FRAME_HISTORY_MAX, FRAMES, isFrame, readAsOf, type EarlyRequest, type Frame } from "./frames.ts";
 import type { Bias } from "./levels.ts";
 
 type Env = Record<string, string | undefined>;
@@ -23,6 +23,8 @@ export interface Research {
   /** When its words last changed, and when it was last found to still hold. */
   at: string;
   checked: string;
+  /** When its data is from, on a text built from something older than its writing, such as a weekly report. */
+  asOf?: string;
   by: string;
   /** The price then, and one normal bar of its chart (ATR): what "it has moved" is measured against. Null: not read. */
   px: number | null;
@@ -32,7 +34,7 @@ export interface Research {
 }
 export type ResearchDoc = Record<string, Partial<Record<Frame, Research>>>;
 /** One text as the page and the models read it. `counts`: it is young enough for its bias to be used. */
-export type ResearchView = Pick<Research, "bias" | "markdown" | "reason" | "at" | "checked"> & { counts: boolean };
+export type ResearchView = Pick<Research, "bias" | "markdown" | "reason" | "at" | "checked" | "asOf"> & { counts: boolean };
 
 /** Minutes after which a text is due again though nothing moved, and how many come due in one run. */
 export interface ResearchRules { every: Record<Frame, number>; perRun: number }
@@ -53,7 +55,7 @@ export function researchRules(env: Env): ResearchRules {
 const minutesSince = (iso: string, now: number) => (now - Date.parse(iso)) / 60_000;
 export const counts = (r: Research, f: Frame, rules: ResearchRules, now: number): boolean => minutesSince(r.checked, now) < COUNTS_FOR * rules.every[f];
 export const researchView = (r: Research | undefined, f: Frame, rules: ResearchRules, now: number): ResearchView | null =>
-  r ? { bias: r.bias, markdown: r.markdown, reason: r.reason, at: r.at, checked: r.checked, counts: counts(r, f, rules, now) } : null;
+  r ? { bias: r.bias, markdown: r.markdown, reason: r.reason, at: r.at, checked: r.checked, ...(r.asOf ? { asOf: r.asOf } : {}), counts: counts(r, f, rules, now) } : null;
 export type AssetResearch = Record<Frame, ResearchView | null>;
 export const researchViews = (d: ResearchDoc, rules: ResearchRules, now: number): Record<string, AssetResearch> =>
   Object.fromEntries(Object.keys(d).map((c) => [c, { htf: researchView(d[c]!.htf, "htf", rules, now), ltf: researchView(d[c]!.ltf, "ltf", rules, now) }]));
@@ -86,16 +88,16 @@ export async function askEarly(kv: Kv, coin: string, f: Frame, req: EarlyRequest
   if ((await readResearch(kv))[coin]?.[f]) await change(kv, coin, f, (was) => ({ ...was!, early: req }));
 }
 
-export interface ResearchInput { frame?: unknown; coin?: unknown; bias?: unknown; markdown?: unknown; reason?: unknown; same?: unknown }
+export interface ResearchInput { frame?: unknown; coin?: unknown; bias?: unknown; markdown?: unknown; reason?: unknown; same?: unknown; data_as_of?: unknown }
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Reads what the routine sent, before anything is stored. `coins`: the assets that get research. */
-export function checkResearch(a: ResearchInput, coins: readonly string[]): { frame: Frame; coin: string; text: Pick<Research, "bias" | "markdown" | "reason"> | null } {
+export function checkResearch(a: ResearchInput, coins: readonly string[], now = Date.now()): { frame: Frame; coin: string; text: Pick<Research, "bias" | "markdown" | "reason" | "asOf"> | null } {
   if (!isFrame(a.frame)) throw new InputError(`frame must be one of ${FRAMES.join(", ")}`);
   const coin = String(a.coin ?? "").trim().toUpperCase();
   if (!coins.includes(coin)) throw new InputError(`coin: ${coin || "none"} gets no research. These do: ${coins.join(", ")}`);
   if (a.same === true) {
-    if (a.markdown !== undefined || a.bias !== undefined) throw new InputError("same: true says the text still holds as it is. Leave out bias and markdown, or leave out same");
+    if (a.markdown !== undefined || a.bias !== undefined || a.data_as_of !== undefined) throw new InputError("same: true says the text still holds as it is. Leave out bias, markdown and data_as_of, or leave out same");
     return { frame: a.frame, coin, text: null };
   }
   if (!BIASES.includes(a.bias as Bias)) throw new InputError(`bias is required: ${BIASES.join(", ")} as it stands now. What would change it goes in the text`);
@@ -106,18 +108,22 @@ export function checkResearch(a: ResearchInput, coins: readonly string[]): { fra
   if (/^\W*(?:[A-Z0-9]+\W+)?BIAS\b\W*(?:long|short|flat|neutral)\b/im.test(a.markdown)) throw new InputError("the bias goes in `bias` only: take the BIAS line out of the text");
   const reason = typeof a.reason === "string" ? squash(a.reason).slice(0, 300) : "";
   if (!reason) throw new InputError("reason is required: one line on what changed");
-  return { frame: a.frame, coin, text: { bias: a.bias as Bias, markdown: `${a.markdown.trim()}\n`, reason } };
+  const asOf = readAsOf(a.data_as_of, now);
+  return { frame: a.frame, coin, text: { ...(asOf ? { asOf } : {}), bias: a.bias as Bias, markdown: `${a.markdown.trim()}\n`, reason } };
 }
 
-/** Stores one asset's text. The same text again, or `same`, only moves the date it was last checked. */
+/** Stores one asset's text. The same text again, or `same`, only moves the date it was last checked. One built from older data
+ * was last known to hold when that data was, so it is checked as of then: its bias ages from there and it comes due sooner. */
 export async function writeResearch(kv: Kv, x: ReturnType<typeof checkResearch>, by: string, now: number, at: { px: number | null; atr: number | null }): Promise<Research & { changed: boolean }> {
   const iso = new Date(now).toISOString();
   let changed = false;
   const r = await change(kv, x.coin, x.frame, (was) => {
     const t = x.text;
     if (!t && !was) throw new InputError(`same: ${x.coin} has no ${x.frame.toUpperCase()} research yet, so there is nothing to keep. Write it`);
+    const held = t?.asOf ?? iso;
+    if (t?.asOf && was && Date.parse(was.checked) >= Date.parse(held)) throw new InputError(`data_as_of: ${x.coin} already has ${x.frame.toUpperCase()} research checked after that, on ${was.checked}`);
     changed = !!t && !(was && was.bias === t.bias && squash(was.markdown) === squash(t.markdown));
-    return changed ? { ...t!, at: iso, checked: iso, by: by.slice(0, 60), ...at } : { ...was!, checked: iso, ...(at.px && at.atr ? at : {}) };
+    return changed ? { ...t!, at: iso, checked: held, by: by.slice(0, 60), ...at } : { ...was!, checked: held, ...(at.px && at.atr ? at : {}) };
   });
   if (changed) await kv.push(FRAME_HISTORY_KEY, { frame: x.frame, coin: x.coin, bias: r.bias, reason: r.reason, at: r.at, by: r.by, chars: r.markdown.length }, FRAME_HISTORY_MAX);
   return { ...r, changed };
