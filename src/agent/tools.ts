@@ -13,7 +13,7 @@ import { proprLadder, proprOrder } from "../core/ladder.ts";
 import { isPaperName, onNamedAccount, paperCtx, paperReset } from "../paper/index.ts";
 import { PLAN_SHAPE } from "../goals/plan.ts";
 import { tryNow } from "../goals/carry.ts";
-import { startPlan, trackedCoins } from "../goals/start.ts";
+import { startPlan } from "../goals/start.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
@@ -27,18 +27,21 @@ import { addLine, LINE_DAYS, LINE_DAYS_MAX, LINE_TFS, LINE_WHEN, readLines, remo
 import { readOrder } from "../say/index.ts";
 import { addStanding, listStanding, removeStanding } from "../say/standing.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_STATUSES, OP_NAMES, WRITE_KINDS } from "../goals/contract.ts";
-import { loadAssets } from "../watch/assets.ts";
+import { hlMarkets, loadAssets } from "../watch/assets.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
-import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
+import { liveMarks, REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { wakeConfig } from "../watch/wake.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { chartPacket, readCharts, READ_MAX_CHARS, settingsOf, writeRead } from "../charts/store.ts";
 import { filePlans } from "../desk/plan-store.ts";
-import { FRAMES, FRAME_MAX_CHARS, frameCadence, isFrame, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
+import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource, type Frame } from "../desk/frames.ts";
+import { checkResearch, MOVE, readResearch, RESEARCH_MAX_CHARS, researchDue, researchRules, researchView, writeResearch } from "../desk/research.ts";
+import { hlCandles } from "../sources/hyperliquid.ts";
+import { atr } from "../stats.ts";
 import { fileDrafts, parseDrafts, sentDrafts } from "../desk/drafts.ts";
 import { VIEW_CHARTS } from "../desk/views.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
@@ -47,7 +50,7 @@ import { listAlgos, placeAlgo, setExits, steerAlgo, trailingStop } from "../algo
 import { ALGO_TYPES } from "../algo/plan.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
 import { PRINCIPLE } from "../principle.ts";
-import { TIMEFRAMES } from "../timeframe.ts";
+import { TF_HOURS, TIMEFRAMES } from "../timeframe.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 import { readLevels } from "../desk/chart-levels.ts";
 import { chartOptions, isChart, optionsBoard } from "../options/read.ts";
@@ -82,6 +85,14 @@ const num = (description: string) => ({ type: "number", description });
 const strs = (description: string) => ({ type: "array", items: { type: "string" }, description });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const trade = (c: ToolCtx): TradeCtx => c;
+/** The assets that get research: every one the watch follows, and any other with something live on it. */
+async function researchCoins(c: ToolCtx) {
+  const f = c.fetch ?? fetch;
+  const [assets, narratives] = await Promise.all([loadAssets(c.env, f), stories(c.env, f)]);
+  const board = boardTree(await readBoard(c.kv, frameCadence(c.env), (c.now ?? Date.now)(), narratives, researchRules(c.env)));
+  const live = new Set(board.filter((x) => x.paper_trade || x.htf.setups.length || x.ltf.setups.length || x.no_chart).map((x) => x.coin));
+  return { coins: [...new Set([...assets.map((x) => x.symbol), ...live])], live, markets: hlMarkets(assets), narratives };
+}
 const ACCOUNT = { account: str("The Propr account: a desk account id such as propr-nung1btt (or its full Propr id). Reads without it return every active Propr account; with exactly one active it is that one. A cancel or close without it is refused unless exactly one Propr account is active. `paper` is the paper account: live prices, no real order, never included unless named.") };
 
 const REQUEST_ID = str("Any text of up to 64 characters that names this one request. Sending the same call again with it within 24 hours returns the first result (repeated: true) instead of doing it twice.");
@@ -254,46 +265,73 @@ const BARE_TOOLS: Tool[] = [
   },
   {
     name: "desk_frames_read",
-    title: "Read the desk's HTF and LTF thesis documents",
-    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due. \`sources\` holds the dated outside report the frames are written from (Glassnode's weekly on-chain report, the newer of the stored block and the repo's glassnode-reports/ files), with its provenance and whether it is stale. `drafts` are the plans each view suggests (docs/setups.md): none runs until the owner starts it.",
+    title: "Read the research: the whole market, and each asset's own",
+    description: `Research on two views, HTF (${VIEW_CHARTS.htf.join(", ")}) and LTF (${VIEW_CHARTS.ltf.join(", ")}). \`frames\`: the two shared documents, facts about the whole market that every asset's research reads, each with when and why it was last written and whether it is \`due\`. \`assets\`: every asset that gets research, with each view's bias, when it was written and last checked, and \`counts\` (false: too old, so it has no bias). An asset with none has no bias. \`due\`: the few to write in this run, each with \`why\`, its last text (\`was\`) and the drafts that stand on it; \`waiting\`: how many more come due in later runs. \`sources\`: the dated outside report (Glassnode's weekly on-chain report), with its provenance and whether it is stale. With \`coin\`: only that asset's two texts in full, with their drafts.`,
     scope: "journal:read",
     readOnly: true,
-    inputSchema: obj({}),
-    run: async (_a, c) => {
-      const now = (c.now ?? Date.now)();
+    inputSchema: obj({ coin: str("One asset, its research in full.") }),
+    run: async (a, c) => {
+      const now = (c.now ?? Date.now)(), rules = researchRules(c.env), f = c.fetch ?? fetch;
+      const doc = await readResearch(c.kv);
+      if (typeof a.coin === "string" && a.coin.trim()) {
+        const coin = a.coin.trim().toUpperCase();
+        const one = async (v: Frame) => ({ research: researchView(doc[coin]?.[v], v, rules, now), drafts: await sentDrafts(c.kv, v, coin) });
+        return { coin, htf: await one("htf"), ltf: await one("ltf") };
+      }
       const stored = (await readSources(c.kv, now))[0];
       const file = (await readReportDir(c.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
-      return { frames: await readFrames(c.kv, frameCadence(c.env), now), sources: [newerSource(stored, reportView(file, now))], drafts: { htf: await sentDrafts(c.kv, "htf"), ltf: await sentDrafts(c.kv, "ltf") } };
+      const report = newerSource(stored, reportView(file, now));
+      const { coins, live, markets, narratives } = await researchCoins(c);
+      const d = researchDue({ doc, coins, live, marks: await liveMarks(coins, f, markets), narratives, report: report.doc?.at, rules, now });
+      const slim = (coin: string, v: Frame) => {
+        const r = researchView(doc[coin]?.[v], v, rules, now);
+        return r && { bias: r.bias, at: r.at, checked: r.checked, counts: r.counts };
+      };
+      return {
+        frames: await readFrames(c.kv, frameCadence(c.env), now),
+        assets: coins.map((coin) => ({ coin, live: live.has(coin), htf: slim(coin, "htf"), ltf: slim(coin, "ltf") })),
+        due: await Promise.all(d.due.map(async ({ was, ...x }) => ({ ...x, was: was && { bias: was.bias, markdown: was.markdown, reason: was.reason, at: was.at, checked: was.checked, px: was.px }, drafts: await sentDrafts(c.kv, x.frame, x.coin) }))),
+        waiting: d.waiting,
+        sources: [report],
+      };
     },
   },
   {
     name: "setups_board",
     title: "Everything that stands, coin by coin",
-    description: "The desk's setups as one tree (docs/setups.md): each coin, then its HTF view (1w, 1d, 4h) and LTF view (1h, 15m) with that view's bias on the coin, and under each view every live setup, plan and suggestion on its charts, longs and shorts, with where it stands and what comes next. Beside them the coin's open narratives, the stance of its open thesis and the trade the paper account holds on it. Many can stand on one coin at the same time. The two views are separate: a trade on one is never against the other. `from` names the narratives a setup says it comes from. Use it before writing a new setup or plan, so the same one isn't written twice.",
+    description: "The desk's setups as one tree (docs/setups.md): each coin, then its HTF view (1w, 1d, 4h) and LTF view (1h, 15m) with the bias of the coin's own research on it (null: it has none), and under each view every live setup, plan and suggestion on its charts, longs and shorts, with where it stands and what comes next. Beside them the coin's open narratives, the stance of its open thesis and the trade the paper account holds on it. Many can stand on one coin at the same time. The two views are separate: a trade on one is never against the other. `from` names the narratives a setup says it comes from. Use it before writing a new setup or plan, so the same one isn't written twice.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ coin: str("Only this coin.") }),
     run: async (a, c) => {
       const now = (c.now ?? Date.now)();
-      const b = await readBoard(c.kv, frameCadence(c.env), now, await stories(c.env, c.fetch ?? fetch));
+      const b = await readBoard(c.kv, frameCadence(c.env), now, await stories(c.env, c.fetch ?? fetch), researchRules(c.env));
       const coin = typeof a.coin === "string" ? a.coin.trim().toUpperCase() : "";
       return { at: b.at, assets: boardTree(b).filter((x) => !coin || x.coin === coin) };
     },
   },
   {
     name: "desk_frame_write",
-    title: "Rewrite one of the desk's thesis documents",
-    description: `Overwrites the htf or ltf thesis document with the full markdown (not a diff), at most ${FRAME_MAX_CHARS} characters. It must hold a "## Levels" section with a table (level, kind, what happens there) and should give the bias, longs and shorts both, and what would flip it. \`reason\`: one line on what changed. \`drafts\`: plans of several steps that follow from this view, for the owner to start or drop (docs/setups.md). Each is {title, coin, side, timeframe (htf: ${VIEW_CHARTS.htf.join(", ")}; ltf: ${VIEW_CHARTS.ltf.join(", ")}), until, on_end?, review?, why, thesis_ref?, narratives?, ends, steps}, as plan_write takes them, with no account and no \`said\`. Left out, the ones there stay; a list replaces them, so send every one that still stands. None is a normal answer. ${PLAN_SHAPE} Nothing here places an order.`,
+    title: "Write one asset's research, or a shared document",
+    description: `With \`coin\`: that asset's own HTF or LTF research, the whole text and not a diff, at most ${RESEARCH_MAX_CHARS} characters. \`bias\` is long, short or flat as it stands now, and it is kept there only: no BIAS line in the text. What would change it is said in the text. The text needs a "## Levels" section with a table (level, price, what happens there) and gives longs and shorts both. \`reason\`: one line on what changed. When the last text still holds as it is, send \`same\`: true and nothing else. \`drafts\`: plans of several steps on this asset that follow from this view, for the owner to start or drop (docs/setups.md). Each is {title, coin, side, timeframe (htf: ${VIEW_CHARTS.htf.join(", ")}; ltf: ${VIEW_CHARTS.ltf.join(", ")}), until, on_end?, review?, why, thesis_ref?, narratives?, ends, steps}, as plan_write takes them, with no account and no \`said\`. Left out, the ones there stay; a list replaces this asset's, so send every one that still stands. None is a normal answer. ${PLAN_SHAPE}\nWithout \`coin\`: the shared htf or ltf document, facts about the whole market only, at most ${FRAME_MAX_CHARS} characters, with a \`reason\` and no bias or drafts. Nothing here places an order.`,
     scope: "journal:write",
     readOnly: false,
-    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, markdown: str("The whole document."), reason: str("One line: what changed since the last version."), drafts: { type: "array", items: { type: "object" }, description: "Plans this view suggests." } }, ["frame", "markdown", "reason"]),
+    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, coin: str("The asset. Left out: the shared document."), bias: { type: "string", enum: ["long", "short", "flat"], description: "The asset's bias on this view now." }, markdown: str("The whole text."), reason: str("One line: what changed since the last version."), same: { type: "boolean", description: "true: the asset's last text still holds. Send no text with it." }, drafts: { type: "array", items: { type: "object" }, description: "Plans on this asset that this view suggests." } }, ["frame"]),
     run: async ({ drafts, ...a }, c) => {
-      const now = (c.now ?? Date.now)();
-      if (drafts === undefined || !isFrame(a.frame)) return writeFrame(c.kv, a, "agent", now);
-      // Read first: a bad draft leaves the view and its drafts as they were.
-      const sent = await parseDrafts(c.kv, a.frame, drafts, await trackedCoins(trade(c)), now, (slugs, coin) => checkStories(c.env, c.fetch ?? fetch, slugs, coin));
-      const doc = await writeFrame(c.kv, a, "agent", now);
-      return { ...doc, drafts: await fileDrafts(c.kv, a.frame, sent, now) };
+      const now = (c.now ?? Date.now)(), f = c.fetch ?? fetch;
+      if (a.coin == null) {
+        for (const k of ["bias", "same"]) if (a[k] !== undefined) throw new InputError(`${k}: only an asset's own research has one. Name the coin, or leave it out`);
+        if (drafts !== undefined) throw new InputError("drafts: send them with the coin's own research");
+        return writeFrame(c.kv, a, "agent", now);
+      }
+      const { coins, markets } = await researchCoins(c);
+      const x = checkResearch(a, coins);
+      // Read first: a bad draft leaves the research and its drafts as they were.
+      const sent = drafts === undefined ? null : await parseDrafts(c.kv, x.frame, drafts, x.coin, now, (slugs, coin) => checkStories(c.env, f, slugs, coin));
+      const market = markets[x.coin] ?? x.coin, chart = MOVE[x.frame].chart;
+      const [marks, bars] = await Promise.all([liveMarks([x.coin], f, markets), hlCandles(market, chart, 20 * TF_HOURS[chart], f, now).catch(() => [])]);
+      const { px: _p, atr: _a, early: _e, ...r } = await writeResearch(c.kv, x, "agent", now, { px: marks[x.coin] ?? null, atr: atr(bars) });
+      return { coin: x.coin, frame: x.frame, ...r, ...(sent ? { drafts: await fileDrafts(c.kv, x.frame, x.coin, sent, now) } : {}) };
     },
   },
   {

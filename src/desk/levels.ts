@@ -1,12 +1,12 @@
 // The thesis Levels the code reads, ported from propr-desk (agent/src/levels.ts, backend/src/guards.ts, agent/src/chase.ts).
-// propr-desk had one THESIS.md split by asset with a Levels table whose header names the markets. Tradespace keeps its
-// thesis in the HTF and LTF documents (frames.ts) plus the desk's own THESIS.md; every one of them is read the same way:
+// propr-desk had one THESIS.md split by asset with a Levels table whose header names the markets. Tradespace keeps each
+// asset's research on its own (research.ts) plus the desk's own THESIS.md; both are read the same way:
 //
 // - A Levels table names its coins either in the header (`| Level | BTC | ETH |`, propr-desk's shape) or per row (a
 //   column headed coin/asset/market, or a first cell that is a coin). Every number in such a cell within ±25% of the
 //   coin's mid is a level; "88,000-89,500" gives both edges and is also a zone.
-// - BIAS: the newest "BIAS long|short|flat" line for a coin ("BTC: BIAS short", "BIAS ETH long"); a line naming no
-//   coin applies to every coin that has none of its own.
+// - BIAS: the newest line that states one coin's bias ("BTC: BIAS short", "BIAS ETH long"). A line that names no coin is
+//   nobody's, and a sentence about what would make the bias long or short states none.
 // - Swings, touches and the EMA read candles, so a level can also be a real 4h or daily swing.
 //
 // Pure.
@@ -95,24 +95,18 @@ export function namesACoin(text: string, coins: readonly string[]): boolean {
 
 export type Bias = "long" | "short" | "flat";
 
-/** The newest BIAS for `coin` across `texts` (newest first: the journal, then LTF, then HTF). A coin-specific line wins
- * over a coinless one in the same text; null when no text says. */
+/** A line that states a coin's bias: after a bullet or a time at most, the coin and BIAS side by side, then the side. */
+const BIAS_LINE = /^\W*(?:[\d:.TZ-]+\s+)?(?:([A-Z][A-Z0-9]{1,19})\W{1,4}BIAS|BIAS\W{1,4}([A-Z][A-Z0-9]{1,19}))\W{1,4}(long|short|flat|neutral)\b(?!\s+(?:if|when|once|only)\b)/i;
+
+/** The newest BIAS for `coin` across `texts` (newest first: the journal, then the coin's LTF research, then its HTF); null
+ * when none states one. */
 export function parseBias(texts: readonly string[], coin: string): Bias | null {
   const c = coin.toUpperCase();
-  for (const text of texts) {
-    let general: Bias | null = null;
-    const lines = text.split("\n");
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const l = lines[i]!;
-      const m = l.match(/\bBIAS\b\s*:?\s*(?:([A-Z][A-Z0-9]{1,9})\s*:?\s*)?(long|short|flat|neutral)\b/i);
-      if (!m) continue;
-      const named = m[1]?.toUpperCase() ?? l.match(/^\W*([A-Z][A-Z0-9]{1,9})\b\s*[:\-]/)?.[1]?.toUpperCase() ?? null;
-      const b = (m[2]!.toLowerCase() === "neutral" ? "flat" : m[2]!.toLowerCase()) as Bias;
-      if (named === c) return b;
-      if (!named && !general) general = b;
+  for (const text of texts)
+    for (const l of text.split("\n").reverse()) {
+      const m = BIAS_LINE.exec(l);
+      if (m && (m[1] ?? m[2])!.toUpperCase() === c) return m[3]!.toLowerCase() === "neutral" ? "flat" : (m[3]!.toLowerCase() as Bias);
     }
-    if (general) return general;
-  }
   return null;
 }
 

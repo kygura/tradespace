@@ -14,6 +14,7 @@
 // no loop keeps an older copy in memory.
 import { JOURNAL_VER_KEY, kvFromEnv, type Kv } from "../journal/store.ts";
 import { FRAMES_VER_KEY } from "../desk/frames.ts";
+import { RESEARCH_KEY } from "../desk/research.ts";
 import { SETUPS_MAX } from "../desk/setups.ts";
 import { docKind, type DocKind } from "./docs.ts";
 import { historyFromEnv, type DocOut, type History } from "./turso.ts";
@@ -35,7 +36,10 @@ export async function planRestore(h: History, kv: Kv, key: string, atMs?: number
 /** Writes a plan into the store the way the key's writers do. */
 export async function applyRestore(kv: Kv, p: RestorePlan): Promise<void> {
   if (p.kind === "versioned") {
-    for (let i = 0; i < 6; i++) if (await kv.setIfVersion(p.key, await kv.version(p.key), p.value)) return;
+    for (let i = 0; i < 6; i++) if (await kv.setIfVersion(p.key, await kv.version(p.key), p.value)) {
+      if (p.key === RESEARCH_KEY) await kv.incr(FRAMES_VER_KEY);
+      return;
+    }
     throw new Error(`${p.key} kept changing; retry`);
   }
   if (p.kind === "list") {

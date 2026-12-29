@@ -5,7 +5,8 @@ import { AgentJournal } from "../src/core/journal.ts";
 import { readBoard } from "../src/desk/board.ts";
 import { draftToStart, readDrafts, takeOff } from "../src/desk/drafts.ts";
 import { VIEW_CHARTS, viewOfChart } from "../src/desk/views.ts";
-import { frameCadence, FRAMES, readFrame } from "../src/desk/frames.ts";
+import { frameCadence, FRAMES } from "../src/desk/frames.ts";
+import { readResearch } from "../src/desk/research.ts";
 import { goalService } from "../src/goals/service.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { PAPER_ID, paperKv } from "../src/paper/kv.ts";
@@ -19,7 +20,7 @@ type Row = Record<string, any>;
 const DAY = 86_400_000;
 const NOW = Date.now();
 const day = (n: number) => new Date(NOW + n * DAY).toISOString().slice(0, 10);
-const MD = "## Bias\nNo side.\n\n## Levels\n| Level | BTC | What happens |\n| --- | --- | --- |\n| range low | 1 | bounce |\n";
+const MD = "No side.\n\n## Levels\n| Level | BTC | What happens |\n| --- | --- | --- |\n| range low | 1 | bounce |\n";
 const draft = (o: Row = {}): Row => ({
   title: "Short the break", coin: "BTC", side: "short", timeframe: "1d", until: day(40), why: "Sellers defend the top of the range.",
   ends: [{ text: "Back over the 20-day high", check: { kind: "price_vs_live", asset: "BTC", op: ">", ref: "20d_high", close: "1d" } }],
@@ -34,7 +35,7 @@ function desk() {
   const st = { now: NOW };
   const kv = new MemoryKv();
   const ctx = { env: {}, kv, journal: new AgentJournal(kv, null), caller: { keyId: "routine", name: "routine" }, now: () => st.now, fetch: (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch } as unknown as ToolCtx;
-  const write = (drafts?: unknown, frame = "htf", markdown = MD) => TOOLS.find((t) => t.name === "desk_frame_write")!.run({ frame, markdown, reason: "r", ...(drafts === undefined ? {} : { drafts }) }, ctx) as Promise<Row>;
+  const write = (drafts?: unknown, frame = "htf", over: Row = {}) => TOOLS.find((t) => t.name === "desk_frame_write")!.run({ frame, coin: "BTC", bias: "flat", markdown: MD, reason: "r", ...over, ...(drafts === undefined ? {} : { drafts }) }, ctx) as Promise<Row>;
   return { st, kv, ctx, write, stands: () => readDrafts(kv, st.now), board: () => readBoard(kv, frameCadence({}), st.now) };
 }
 
@@ -91,7 +92,7 @@ describe("plans a view suggests", () => {
     await d.write([draft()]);
     const bad: Array<[Row, RegExp]> = [
       [draft({ timeframe: "1h" }), /drafts\[1\].*(target_r|covers)/],
-      [draft({ coin: "NOPE" }), /doesn't follow NOPE/],
+      [draft({ coin: "ETH" }), /this is BTC's research/],
       [draft({ why: "It breaks at 91,500." }), /no price/],
       [draft({ why: "70% chance it works." }), /no probability/],
       [draft({ said: "I want it" }), /said: leave it out/],
@@ -99,8 +100,8 @@ describe("plans a view suggests", () => {
       [draft({ thesis_ref: "asset:BTC" }), /no open thesis/],
       [draft({ until: day(-2) }), /until/],
     ];
-    for (const [x, why] of bad) await expect(d.write([draft(), x], "htf", MD + "\nnew")).rejects.toThrow(why);
-    expect((await readFrame(d.kv, "htf"))!.markdown).not.toContain("new");
+    for (const [x, why] of bad) await expect(d.write([draft(), x], "htf", { markdown: MD + "\nnew" })).rejects.toThrow(why);
+    expect((await readResearch(d.kv)).BTC!.htf!.markdown).not.toContain("new");
     expect(await d.stands()).toHaveLength(1);
     const fast = draft({ timeframe: "1h", steps: [{ title: "Start", do: { act: "open", risk_pct: 0.5, stop: { atr: 1.5 }, target_r: 2 } }] });
     await expect(d.write([fast], "htf")).rejects.toThrow(/HTF view covers 1w, 1d, 4h/);
@@ -117,12 +118,24 @@ describe("plans a view suggests", () => {
     expect(await d.stands()).toHaveLength(1);
   });
 
+  test("each coin's stand by themselves: another coin's list, or its dropped one, leaves them", async () => {
+    const d = desk();
+    const eth = draft({ coin: "ETH", ends: [{ text: "x", check: { kind: "price_vs_live", asset: "ETH", op: ">", ref: "20d_high" } }], steps: [draft().steps[0], draft().steps[1]].map((x: Row) => JSON.parse(JSON.stringify(x).replaceAll('"BTC"', '"ETH"'))) });
+    await d.write([draft()]);
+    await d.write([eth], "htf", { coin: "ETH" });
+    expect((await d.stands()).map((x) => x.goal.plan!.coin)).toEqual(["BTC", "ETH"]);
+    await takeOff(d.kv, (await d.stands())[0]!.id);
+    await d.write([], "htf", { coin: "ETH" });
+    expect(await d.stands()).toEqual([]);
+    expect((await d.write([draft()])).drafts.dropped).toHaveLength(1);
+  });
+
   test("the routine reads back what it sent", async () => {
     const d = desk();
     await d.write([draft()]);
-    const r = (await TOOLS.find((t) => t.name === "desk_frames_read")!.run({}, d.ctx)) as Row;
-    expect(r.drafts.htf[0].plan).toEqual(draft());
-    expect((await d.write([r.drafts.htf[0].plan])).drafts.same).toHaveLength(1);
+    const r = (await TOOLS.find((t) => t.name === "desk_frames_read")!.run({ coin: "BTC" }, d.ctx)) as Row;
+    expect(r.htf.drafts[0].plan).toEqual(draft());
+    expect((await d.write([r.htf.drafts[0].plan])).drafts.same).toHaveLength(1);
   });
 
 });
@@ -163,7 +176,7 @@ describe("the tree: coin, view, narratives, setups (docs/setups.md)", () => {
 
   test("one coin holds setups and plans of both sides, on both views, each with the narratives it comes from", async () => {
     const d = with_([story("a-hike"), story("b-flow"), story("c-other", { assets: [{ symbol: "SOL", ifYes: "up" }] })]);
-    await d.write([draft({ narratives: ["a-hike"] })], "htf", MD.replace("No side.", "BTC: BIAS short under the range."));
+    await d.write([draft({ narratives: ["a-hike"] })], "htf", { bias: "short" });
     await d.run("setup_submit", { ...SETUP, timeframe: "1h", narratives: ["b-flow"] });
     await d.run("setup_submit", { ...SETUP, timeframe: "4h" });
     const btc = (await d.coin("BTC"))!;

@@ -5,6 +5,7 @@ import { framesApi, type ChartLevelsView } from '../../lib/api'
 import { recentCoins, useCoins } from '../../lib/coins'
 import { useDesk } from '../../lib/desk'
 import { bigLevels, findGroups, orderWords, typedOrder, type FindItem } from '../../lib/find'
+import { VIEW_NAME } from '../../lib/board'
 import { frameGlance } from '../../lib/frames'
 import type { Market } from '../../lib/hl'
 import { useVisiblePoll } from '../../lib/hooks'
@@ -27,7 +28,7 @@ import { SideTag, openRows } from './plan/TradeTables'
 
 /** Rest on a coin this long and its levels are read. */
 const REST_MS = 300
-/** The two notes read the market from Bitcoin, so they stand beside Bitcoin or a page, never under another coin. */
+/** The two shared notes, shown while no coin is picked. A coin shows its own research. */
 const FRAME = { htf: 'The market, higher time frame', ltf: 'The market, lower time frame' } as const
 
 export function Find({ onClose, onPlan, onKeys, onSay }: { onClose: () => void; onPlan: () => void; onKeys: () => void; onSay: (text: string) => void }) {
@@ -165,9 +166,9 @@ function Price({ market, note }: { market: Market | undefined; note?: string }) 
   )
 }
 
-/** Beside the list: the coin the keyboard is on, with its big levels and a live setup, and the two time frames. */
+/** Beside the list: the coin the keyboard is on, with its big levels and a live setup, and its own research. */
 function Preview({ coin, market }: { coin: string | null; market: Market | undefined }) {
-  const frames = useVisiblePoll(() => framesApi.read().then((r) => r.frames), null)
+  const frames = useVisiblePoll(() => framesApi.read(), null)
   const [views, setViews] = useState<Record<string, ChartLevelsView | 'failed'>>({})
   const known = coin ? views[coin] : undefined
   useEffect(() => {
@@ -216,12 +217,24 @@ function Preview({ coin, market }: { coin: string | null; market: Market | undef
           </dl>
         </section>
       )}
-      {(coin == null || coin === 'BTC' ? (frames.data ?? []) : []).map((f) => (
-        <section key={f.frame}>
-          <h4>{FRAME[f.frame]}</h4>
-          <p className="find-read">{(f.doc && plainWords(frameGlance(f.doc.markdown).read ?? '', leanOf(f.doc.markdown))) || 'Not written yet.'}</p>
-        </section>
-      ))}
+      {coin == null
+        ? (frames.data?.frames ?? []).map((f) => (
+            <section key={f.frame}>
+              <h4>{FRAME[f.frame]}</h4>
+              <p className="find-read">{(f.doc && plainWords(frameGlance(f.doc.markdown).read, leanOf(f.doc.markdown))) || 'Not written yet.'}</p>
+            </section>
+          ))
+        : (['htf', 'ltf'] as const).map((f) => {
+            const r = frames.data?.assets?.[coin]?.[f]
+            return (
+              r?.counts && (
+                <section key={f}>
+                  <h4>{VIEW_NAME[f]}</h4>
+                  <p className="find-read">{plainWords(frameGlance(r.markdown).read, r.bias === 'flat' ? null : r.bias)}</p>
+                </section>
+              )
+            )
+          })}
     </aside>
   )
 }

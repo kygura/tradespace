@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, FoldPanel, HowToRead, MarkdownLite, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows, Tag, type Term } from '../components'
 import { CheckerPanel, OneStep } from '../components/setups/OneStep'
@@ -14,14 +15,15 @@ import { PLANS, THESES } from '../../lib/places'
 import { hasWarning, orderItems, STANCE_TEXT, subjectLabel, subjectPath } from '../../lib/thesis'
 import { leanOf, plainWords } from '../../lib/words'
 import { VIEW_CHARTS, viewOfChart } from '../../../../src/desk/views.ts'
-import type { FrameView } from '../../../../src/desk/frames.ts'
+import { FRAMES, type Frame, type FrameView } from '../../../../src/desk/frames.ts'
 
-// Plans (docs/setups.md): coin by coin, what each of the two views leads to on it, whatever store runs it, and the
-// narratives it comes from. The code calls a plan of one step a setup; the page calls both plans. The list says where each one stands and what it waits for;
+// Plans (docs/setups.md): coin by coin, its own research on each of the two views, what follows from it, whatever store
+// runs it, and the narratives behind it. The code calls a plan of one step a setup; the page calls both plans. The list says where each one stands and what it waits for;
 // its own page has the rest.
 
 const TERMS: readonly Term[] = [
-  ['HTF and LTF', 'two views of the market, each on its own charts. A plan follows the view of its chart, and one view never overrules the other.'],
+  ['HTF and LTF', 'two views of a coin, each on its own charts and each with its own research. A plan follows the view of its chart, and one view never overrules the other.'],
+  ['Checked', 'the last time the research was found to still hold. Its words change only when something about the coin did.'],
   ['One trade a coin', 'an account holds one trade on a coin. While one plan is in its trade, the others on that coin wait, whichever way they go.'],
   ['From', 'the open narratives a plan comes from. They say why it exists. They never open, change or end it.'],
   ['Waits for you', 'something only you can answer: a change to approve, or a plan the checker says to drop.'],
@@ -70,7 +72,7 @@ function One({ id, board }: { id: string; board: BoardPoll }) {
             <OneStep s={one} items={board.data!.setups} reload={board.refetch} />
           ) : (
             <Panel>
-              <PanelBody>{board.data ? <EmptyBlock label={id.startsWith('draft-') ? 'This suggestion is gone: the view was rewritten, or it was started or dropped.' : 'This plan is no longer kept here. What came of it is in the Journal.'} /> : board.error ? <ErrorBlock message={`Couldn’t read the plan. ${board.error}`} onRetry={board.refetch} /> : <SkeletonRows />}</PanelBody>
+              <PanelBody>{board.data ? <EmptyBlock label={id.startsWith('draft-') ? 'This suggestion is gone: its research was rewritten, or it was started or dropped.' : 'This plan is no longer kept here. What came of it is in the Journal.'} /> : board.error ? <ErrorBlock message={`Couldn’t read the plan. ${board.error}`} onRetry={board.refetch} /> : <SkeletonRows />}</PanelBody>
             </Panel>
           )}
         </>
@@ -110,7 +112,7 @@ function All({ board }: { board: BoardPoll }) {
         </Panel>
       )}
       <Panel>
-        <PanelHeader title="The two views" />
+        <PanelHeader title="The whole market" />
         <PanelBody>
           <div className="views">
             {board.data.views.map((v) => (
@@ -125,6 +127,7 @@ function All({ board }: { board: BoardPoll }) {
             <div key={x.coin} className="asset-quiet">
               <b>{nameOf(x.coin)}</b>
               <Behind x={x} warned={warned.has(x.coin)} used={[]} open />
+              {(x.research?.htf || x.research?.ltf) && FRAMES.map((f) => <OnView key={f} x={x} coin={x.coin} frame={f} />)}
             </div>
           ))}
         </FoldPanel>
@@ -153,13 +156,9 @@ function OnCoin({ a, warned, account, onRemoved }: { a: Asset; warned: boolean; 
       <PanelBody>
         {a.info && <Behind x={a.info} warned={warned} used={rows.flatMap((r) => r.from)} />}
         {a.views.map(({ frame, rows }) => (
-          <section key={frame} className="asset-view" aria-label={`${nameOf(a.coin)}, ${VIEW_NAME[frame]}`}>
-            <h3>
-              {VIEW_NAME[frame]}
-              <span>{[a.info?.views[frame] && `${LEAN[a.info.views[frame]]} on ${nameOf(a.coin)}`, !rows.length && 'No plans'].filter(Boolean).join('. ')}</span>
-            </h3>
+          <OnView key={frame} x={a.info} coin={a.coin} frame={frame} none={!rows.length}>
             {rows.length > 0 && <Rows rows={rows} account={account} onRemoved={onRemoved} />}
-          </section>
+          </OnView>
         ))}
         {(a.loose.length > 0 || a.alone.length > 0) && (
           <section className="asset-view" aria-label={`${nameOf(a.coin)}, no chart`}>
@@ -185,6 +184,34 @@ function OnCoin({ a, warned, account, onRemoved }: { a: Asset; warned: boolean; 
 }
 const LEAN = { long: 'Long', short: 'Short', flat: 'No side' } as const
 
+/** One view of one coin: the bias, the read behind it, and what follows from it. `none`: nothing does. */
+function OnView({ x, coin, frame, none = false, children }: { x: AssetInfo | undefined; coin: string; frame: Frame; none?: boolean; children?: ReactNode }) {
+  const r = x?.research?.[frame]
+  const bias = x?.views[frame]
+  const lean = bias === 'flat' ? null : bias
+  return (
+    <section className="asset-view" aria-label={`${nameOf(coin)}, ${VIEW_NAME[frame]}`}>
+      <h3>
+        {VIEW_NAME[frame]}
+        <span>{[bias ? `${LEAN[bias]} on ${nameOf(coin)}` : !r && 'No research yet', none && 'No plans'].filter(Boolean).join('. ')}</span>
+      </h3>
+      {r && (
+        <div className="view">
+          <p>{plainWords(frameGlance(r.markdown).read, lean)}</p>
+          <details>
+            <summary>{r.counts ? `Read all of it, checked ${ago(r.checked)}` : `Too old to count, checked ${ago(r.checked)}`}</summary>
+            <p className="text-text-secondary">
+              Written {ago(r.at)}. {plainWords(r.reason, lean)}
+            </p>
+            <MarkdownLite text={plainWords(r.markdown, lean)} />
+          </details>
+        </div>
+      )}
+      {children}
+    </section>
+  )
+}
+
 /** The coin's thesis and its narratives. The ones a setup comes from always show; the rest are one press away. */
 function Behind({ x, warned, used, open = false }: { x: AssetInfo; warned: boolean; used: readonly string[]; open?: boolean }) {
   const shown = open ? x.narratives : x.narratives.filter((n) => used.includes(n.title))
@@ -195,6 +222,7 @@ function Behind({ x, warned, used, open = false }: { x: AssetInfo; warned: boole
         <li key={n.slug}>
           {n.title}
           <small>{n.open ? `${nameOf(x.coin)} ${n.ifYes} if it happens.${n.by ? ` ${/^\d{4}-/.test(n.by) ? `By ${dayText(n.by)}` : n.by}.` : ''}` : 'Over. What came from it goes on by its own steps.'}</small>
+          {n.open && n.note && <small>{n.note}</small>}
         </li>
       ))}
     </ul>
@@ -222,7 +250,7 @@ function Behind({ x, warned, used, open = false }: { x: AssetInfo; warned: boole
   )
 }
 
-/** A view: its read in a sentence or two, and the whole of it one press away. */
+/** What a view says about the whole market: its read in a sentence or two, and the whole of it one press away. */
 function View({ v }: { v: FrameView }) {
   const text = v.doc?.markdown
   const read = text ? frameGlance(text).read : null

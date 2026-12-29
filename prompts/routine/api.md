@@ -68,23 +68,34 @@ Answers:
 - 409: the plan changed since the packet, ended, or has its answer. Leave it.
 - `GET /api/v1/inbox/checker`: the checker's calls against what happened.
 
-## Frames: `PUT /api/v1/frames/htf` and `PUT /api/v1/frames/ltf`
+## Research: `PUT /api/v1/frames/<htf|ltf>/<COIN>`
 
 ```json
-{"markdown":"<the whole document>","reason":"<one line: what changed>"}
+{"bias":"flat","markdown":"<the whole text>","reason":"<one line: what changed>"}
 ```
 
-HTF covers 1d and 4h: the week's bias, key levels, what flips it. LTF covers 1h and 15m: today's plan and the setups being worked. You are their only writer.
+One asset, one view. HTF covers 1w, 1d and 4h, LTF covers 1h and 15m. You are the only writer.
 
-- The whole document, not a diff, at most 8000 characters, both sides. Sections: `## Bias`, `## Levels`, `## Plan` (long and short, each with zone, trigger, stop and target, or why there is none), `## Flips it`.
-- `## Levels` is required and must be a table with at least one level, or the write is refused. Name coins as columns (`| Level | BTC | ETH | What happens |`) or in a `coin` column, one row per level. A range like `88,000-89,000` is a zone.
-- One bias line per coin you trade: `BTC: BIAS short below <price>` (long, short or flat). A line with no coin applies to every coin without its own.
-- Code reads both: entries must sit at one of these levels or a real 4h or daily swing, a chase only goes with the coin's BIAS, and the desk wakes when price nears a level.
-- HTF: read the newest Glassnode report first, from `sources` or the newest file in `glassnode-reports/` (the Glassnode watch writes both, the first through `PUT /api/v1/frames/glassnode`; you only read). Put its 1d and 4h levels in the table with source and week in the last cell, and use only numbers it holds. If it is stale (data over 8 days old) or a teaser, say so in the Bias and weigh it less than price.
+- Write the ones in `due` from `GET /api/v1/frames`. Code picks them: never written, asked for early, price has moved far from where it was last checked, a narrative on it opened or ended, a new on-chain report (BTC), or simply old. The rest wait for a later run, so don't work ahead.
+- The last text still holds: send `{"same":true}` and nothing else. It keeps its words and its date, and is marked as checked now.
+- `bias`: long, short or flat as it stands now. It is kept in that field only, and a BIAS line in the text is refused. What would change it goes under `## Flips it`, as a sentence. Flat is a normal answer.
+- The whole text, not a diff, under 1500 characters (2500 is refused). First a sentence or two on what this asset is doing and why. Then `## Levels`, `## Plan` (long and short, or why there is none) and `## Flips it`.
+- `## Levels` is required, a table with at least one level: `| Level | Price | What happens |`, one row per level. A range like `<low>-<high>` is a zone. A level from the on-chain report has its source and week in the last cell.
+- Code reads the levels and the bias: an entry at a level must sit at one of these or at a real 4h or daily swing, and a market entry or a chase only goes with the asset's bias. An asset with no research, or whose text is too old to count, has no bias.
+- 400 names the field and nothing was written: fix it once. A 404: the server is older than this step, so skip it.
+
+### Shared documents: `PUT /api/v1/frames/htf` and `PUT /api/v1/frames/ltf`
+
+`{"markdown":"<the whole text>","reason":"<one line: what changed>"}`
+
+- Facts about the whole market that every asset's research reads: macro prints and the calendar, flows, funding and positioning across coins, correlation, what the on-chain report says. HTF holds what matters over days and weeks, LTF what matters today. Each with its source and date.
+- No bias, no plan and no coin's levels: those go in that coin's research. Under 3000 characters.
+- Say a fact here once. An asset's text says what it means for that asset, not the fact again.
+- HTF: read the newest Glassnode report first, from `sources` or the newest file in `glassnode-reports/` (the Glassnode watch writes both, the first through `PUT /api/v1/frames/glassnode`; you only read). Use only numbers it holds. If it is stale (data over 8 days old) or a teaser, say so and weigh it less than price.
 
 ### Drafts
 
-`drafts` beside `markdown` holds the plans of several steps that follow from this view. One entry and one exit is not a draft: that is a setup, and the chart readers file those. A draft does nothing until the owner starts it, on paper.
+`drafts` beside an asset's `markdown`, or beside `same`, holds the plans of several steps on that asset that follow from this view. One entry and one exit is not a draft: that is a setup, and the chart readers file those. A draft does nothing until the owner starts it, on paper.
 
 ```json
 {"drafts":[{"title":"<short name>","coin":"BTC","side":"short","timeframe":"1d","until":"<YYYY-MM-DD>","why":"<what in this view leads to it>","narratives":["<slug>"],"ends":[{"text":"<what proves it wrong>","check":{"kind":"price_vs_live","asset":"BTC","op":">","ref":"20d_high","close":"1d"}}],"steps":[{"title":"Start","do":{"act":"open","risk_pct":0.5,"stop":{"atr":1.5}},"waits":[{"text":"<what it waits for>","check":{"kind":"price_vs_live","asset":"BTC","op":"<","ref":"week_low","close":"1d"}}]},{"title":"Protect","do":{"act":"stop","stop":{"at":"entry"}},"waits":[{"text":"<what it waits for>","check":{"kind":"since_entry","op":">=","pct":5}}]}]}]}
@@ -93,11 +104,11 @@ HTF covers 1d and 4h: the week's bias, key levels, what flips it. LTF covers 1h 
 - The shape and every kind of step and check are in the description of `desk_frame_write` and in `docs/plans.md`. The example shows the form only: coin, side, risk and percentages are yours to work out.
 - `timeframe`: 1w, 1d or 4h with the HTF view, 1h or 15m with the LTF view. Under 1d an `open` step needs `target_r`; on 1d and 1w it is refused.
 - No price, probability, odds or conviction in any text, and no `account` or `said`.
-- Leave `drafts` out when nothing about them changed. A list replaces the last one, so send every draft that still stands (`drafts` in `GET /api/v1/frames`), word for word when it hasn't changed. `[]` withdraws them all.
+- Leave `drafts` out when nothing about them changed. A list replaces that asset's last one, so send every draft that still stands (`drafts` beside it in `due`), word for word when it hasn't changed. `[]` withdraws them all. Other assets' stay.
 - A coin can have any number of drafts and plans at once, on any charts and both sides. Read `GET /api/v1/board` first: change a plan that already carries the idea in its review, and draft only a different idea. An account holds one trade a coin, so a plan waits while another has it. That is no reason to leave one out.
 - `narratives`: the slugs of the open narratives on that coin the plan comes from, or left out. One that isn't open on the coin is refused. A narrative gives a reason, never a side.
 - `drafts` in the answer says which are new, the same, withdrawn, or dropped by the owner. A dropped one stays off: don't reword it to bring it back.
-- 400 names the draft and the field, and nothing was written. Fix it once. If `drafts` itself is unknown or ignored, the server is older: leave it out.
+- 400 names the draft and the field, and nothing was written. Fix it once.
 
 ## Goals: `POST /api/v1/goals/<goalId>/revise`
 
@@ -115,6 +126,6 @@ A goal with `plan` (docs/plans.md) also has steps, on paper only. The shapes are
 
 ## Narrative files: `narratives/<slug>.json`
 
-- Required: `odds` (0 to 1, the chance `outcome` happens) and `assets` (`{symbol, ifYes: "up"|"down", note?}`, symbols from `radar/assets.json`).
+- Required: `odds` (0 to 1, the chance `outcome` happens) and `assets` (`{symbol, ifYes: "up"|"down", note}`, symbols from `radar/assets.json`; `note` says what it means for that asset, one or two plain sentences, and shows with the asset on the page).
 - Also: `slug`, `title`, `status` (open, resolved, dropped), `horizon` (`long`: weeks to months; `short`: a dated catalyst within about two weeks), `outcome`, `expectedBy` (ISO date) or `window` (text), `tells` (list), `nearing`, `history`, and `resolvedAt` and `resolution` once resolved.
 - Every change appends `{at, note, odds}` to `history`. Never rewrite earlier lines.

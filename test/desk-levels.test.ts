@@ -61,13 +61,21 @@ describe("thesis levels", () => {
 });
 
 describe("BIAS", () => {
-  test("per coin, newest first across texts; a coinless line covers the rest", () => {
+  test("per coin, newest first across texts; a line that names no coin is nobody's", () => {
     expect(parseBias([HTF], "BTC")).toBe("short");
     expect(parseBias([HTF], "ETH")).toBe("long");
     expect(parseBias(["- 10:00Z BIAS BTC flat after the CPI print", HTF], "BTC")).toBe("flat");
-    expect(parseBias(["BIAS long overall"], "SOL")).toBe("long");
-    expect(parseBias([HTF], "SOL")).toBeNull();
-    expect(parseBias(["BIAS neutral"], "SOL")).toBe("flat");
+    expect(parseBias(["BIAS BTC long\nBTC: BIAS neutral"], "BTC")).toBe("flat");
+    for (const t of [HTF, "BIAS long overall", "BIAS neutral", "Bias: short"]) expect(parseBias([t], "SOL")).toBeNull();
+  });
+  test("a sentence about what would change the bias is no bias for any market, on the page or at a market entry", async () => {
+    const said = ["A daily close under 47,668 makes the bias short.", "- BTC: a daily close under 47,668 makes the bias short", "BTC BIAS short if it closes under 47,668", "| BTC | under 47,668 the bias is short |"];
+    for (const coin of ["BNB", "NVDA", "SP500", "XYZ100", "BTC"]) {
+      for (const t of said) expect(parseBias([t], coin)).toBeNull();
+      const entry = { cfg: DEFAULT_QUALITY, source: "agent" as const, coin, side: "short" as const, orderType: "market" as const, entry: 100, stop: 105, target: 80, mids: { [coin]: 100 }, now: NOW, candles: async () => [], journal: "", events: [], narratives: [] };
+      expect(await assessEntry({ ...entry, docs: said })).toMatchObject({ ok: false, why: expect.stringContaining("which is missing") });
+      expect(await assessEntry({ ...entry, docs: [...said, `${coin}: BIAS short`] })).toMatchObject({ ok: true });
+    }
   });
 });
 

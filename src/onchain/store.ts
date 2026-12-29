@@ -8,8 +8,8 @@
 //     policy takes it from there), and a high one against the coin's BIAS in the LTF document asks for an early LTF
 //     rewrite (desk:frame:ltf:early, src/desk/frames.ts).
 import type { Kv } from "../journal/store.ts";
-import { readFrame, writeEarly, type EarlyRequest } from "../desk/frames.ts";
-import { parseBias } from "../desk/levels.ts";
+import type { EarlyRequest } from "../desk/frames.ts";
+import { askEarly, biasOf, readResearch, researchRules } from "../desk/research.ts";
 import { appendItems, deskItem, type QueuedSignal } from "../watch/queue.ts";
 import type { OnchainConfig, OnchainMode } from "./config.ts";
 import { baseCoin, type Alert, type Stats } from "./outcome.ts";
@@ -42,15 +42,15 @@ export function alertItem(a: Alert, mode: OnchainMode, cfg: OnchainConfig): Queu
 /** The alerts that go on the queue: medium and high. */
 export const queued = (alerts: readonly Alert[], mode: OnchainMode, cfg: OnchainConfig) => alerts.filter((a) => a.severity !== "low").map((a) => alertItem(a, mode, cfg));
 
-/** Asks for an early LTF rewrite when a high alert that may wake stands against the coin's BIAS in the LTF document.
+/** Asks for an early rewrite of the coin's LTF research when a high alert that may wake stands against its bias.
  * Returns the request written, or null. */
 export async function earlyLtf(kv: Kv, a: Alert, mode: OnchainMode, cfg: OnchainConfig, now: number): Promise<EarlyRequest | null> {
   if (a.severity !== "high" || !mayWake(a, mode, cfg)) return null;
-  const doc = await readFrame(kv, "ltf");
-  const bias = doc ? parseBias([doc.markdown], baseCoin(a.coin)) : null;
+  const coin = baseCoin(a.coin);
+  const bias = biasOf(await readResearch(kv), coin, "ltf", researchRules(process.env), now);
   if (!bias || bias === "flat" || bias === a.side) return null;
   const req: EarlyRequest = { at: new Date(now).toISOString(), id: a.id, reason: `on-chain ${a.side} against the ${bias} bias: ${alertText(a)}` };
-  await writeEarly(kv, "ltf", req);
+  await askEarly(kv, coin, "ltf", req);
   return req;
 }
 

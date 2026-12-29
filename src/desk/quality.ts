@@ -5,7 +5,7 @@
 // - The setup decides where the entry goes; nothing here moves it. A setup that waits for a level names it (`level`): the
 //   decider's must be a thesis Levels price or a recent 4h / daily swing, a rules idea's is its own (src/setups.ts
 //   ENTRY_AT). An entry that names none may sit anywhere, and it is not refused for it.
-// - Market entries chase: they must go with the coin's BIAS (newest journal line, then LTF, then HTF).
+// - Market entries chase: they must go with the coin's BIAS (newest journal line, then its LTF research, then its HTF).
 // - Confidence 0..5 (confidence.ts); shown, never a reason to refuse. The rung sets each account's risk share.
 import type { Narrative } from "../watch/narratives.ts";
 import type { Bar } from "../types.ts";
@@ -52,7 +52,7 @@ export interface QualityIn {
   level?: number;
   mids: Record<string, number>; now: number;
   candles: (iv: "4h" | "1d", bars: number) => Promise<Bar[]>;
-  /** The thesis documents, raw markdown (LTF first, then HTF, then the desk's THESIS.md). */
+  /** Each asset's research (research.ts researchDocs: LTF first, then HTF), then the desk's THESIS.md. */
   docs: string[];
   /** The desk journal's recent lines (for BIAS). */
   journal: string;
@@ -84,7 +84,7 @@ export async function assessEntry(i: QualityIn): Promise<QualityOut> {
     }
   } else {
     const bias = parseBias([i.journal, ...i.docs], i.coin);
-    if (bias !== i.side) return { ok: false, why: `a market entry chases: it must go with the ${i.coin} BIAS, which is ${bias ?? "missing"} (write "BIAS ${i.coin} long|short|flat" in the journal or the LTF thesis)` };
+    if (bias !== i.side) return { ok: false, why: `a market entry chases: it must go with the ${i.coin} BIAS, which is ${bias ?? "missing"} (write "BIAS ${i.coin} long|short|flat" in the journal, or give ${i.coin} research of its own)` };
   }
   const confidence = scoreEntry({ coin: i.coin, side: i.side, now: i.now, entry, stop: i.stop, target: i.target, level, tolerancePct: tol, horizonH: i.cfg.catalystHorizonH, closed4h, closed1d, events: i.events, narratives: i.narratives });
   return { ok: true, level, confidence, notes: [scoreTag(confidence)] };

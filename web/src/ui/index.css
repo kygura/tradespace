@@ -4123,7 +4123,11 @@ button.book-row:focus-visible {
   margin: 0;
   text-wrap: pretty;
 }
-.view > p {
+.asset-view > .view > p {
+  font-size: inherit;
+  line-height: inherit;
+}
+.views > .view > p {
   font-size: var(--text-lg);
   line-height: var(--text-lg--line-height);
 }

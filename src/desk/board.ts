@@ -1,4 +1,4 @@
-// The Plans page's one read (docs/setups.md): the two views and everything that follows from them. Each kind stays in the
+// The Plans page's one read (docs/setups.md): the market-wide facts, and each coin with its own research and everything that follows from it. Each kind stays in the
 // store that runs it; nothing here is stored, and nothing here acts.
 import type { Narrative } from "../watch/narratives.ts";
 import type { PaperBook } from "../paper/book.ts";
@@ -13,7 +13,8 @@ import { PAPER_ID, paperKv } from "../paper/kv.ts";
 import { standing, type Standing } from "../say/waiting.ts";
 import { readDrafts, type DraftView } from "./drafts.ts";
 import { FRAMES, readFrames, type Frame, type FrameView } from "./frames.ts";
-import { parseBias, type Bias } from "./levels.ts";
+import type { Bias } from "./levels.ts";
+import { biasOf, readResearch, researchRules, researchView, type ResearchView } from "./research.ts";
 import { storyOn, type Story } from "./stories.ts";
 import { viewOfChart } from "./views.ts";
 import { listInbox, LIVE_STATES, readInbox, type ManualSetup } from "./inbox.ts";
@@ -25,8 +26,9 @@ export type WaitingRow = Pick<Standing, "id" | "created" | "expires" | "account"
 /** One coin of the tree: what the two views, the narratives and the ledger say of it, and the trade that has it. */
 export interface AssetInfo {
   coin: string;
-  /** Each view's bias on the coin, read from its document; null when it says nothing. */
+  /** The bias of the coin's own research on each view; null when it has none, or none young enough to count. */
   views: Record<Frame, Bias | null>;
+  research: Record<Frame, ResearchView | null>;
   /** The open ones on it, and any over since that a live setup says it comes from. */
   narratives: Story[];
   thesis: ThesisStance | null;
@@ -35,6 +37,7 @@ export interface AssetInfo {
 }
 export interface Board {
   at: string;
+  /** The facts every coin's research reads. */
   views: FrameView[];
   assets: AssetInfo[];
   setups: ManualSetup[];
@@ -43,9 +46,9 @@ export interface Board {
   waiting: WaitingRow[];
 }
 
-export async function readBoard(kv: Kv, cadence: Record<Frame, number>, now: number, narratives: readonly Narrative[] = []): Promise<Board> {
+export async function readBoard(kv: Kv, cadence: Record<Frame, number>, now: number, narratives: readonly Narrative[] = [], rules = researchRules({})): Promise<Board> {
   const goals = goalService(kv, () => now);
-  const [views, inbox, rows, drafts, real, paper, book, theses] = await Promise.all([readFrames(kv, cadence, now), readInbox(kv), goals.list(), readDrafts(kv, now), standing(kv), standing(paperKv(kv, PAPER_ID)), paperKv(kv, PAPER_ID).get(BOOK_KEY) as Promise<PaperBook | null>, listTheses(new ThesisStore(kv), { status: "open", limit: 500 }).then((r) => r.items)]);
+  const [views, own, inbox, rows, drafts, real, paper, book, theses] = await Promise.all([readFrames(kv, cadence, now), readResearch(kv), readInbox(kv), goals.list(), readDrafts(kv, now), standing(kv), standing(paperKv(kv, PAPER_ID)), paperKv(kv, PAPER_ID).get(BOOK_KEY) as Promise<PaperBook | null>, listTheses(new ThesisStore(kv), { status: "open", limit: 500 }).then((r) => r.items)]);
   const docs = await Promise.all(rows.filter((r) => r.plan).map((r) => goals.store.read(r.id)));
   const setups = listInbox(inbox, { state: "all", limit: 300 }).items;
   const waiting = [...paper, ...real];
@@ -55,6 +58,7 @@ export async function readBoard(kv: Kv, cadence: Record<Frame, number>, now: num
   // What each live setup says it comes from, so one that is over since still has its name.
   const named = new Set([...setups.filter((s) => LIVE_STATES.includes(s.state) || s.state === "open"), ...live.map((p) => p.plan), ...drafts.map((d) => d.goal.plan!)].flatMap((x) => (x.narratives ?? []).map((n) => `${x.coin} ${n}`)));
   const coins = new Set([
+    ...Object.keys(own),
     ...setups.filter((s) => LIVE_STATES.includes(s.state) || s.state === "open").map((s) => s.coin), ...live.map((p) => p.plan.coin), ...drafts.map((d) => d.goal.plan!.coin), ...waiting.map((w) => w.coin),
     ...on.map((t) => t.thesis.subject.key), ...narratives.filter((n) => n.status === "open").flatMap((n) => n.assets.map((a) => a.symbol)), ...(book?.positions ?? []).map((p) => p.coin),
   ]);
@@ -63,7 +67,8 @@ export async function readBoard(kv: Kv, cadence: Record<Frame, number>, now: num
     const plan = pos && live.find((p) => p.plan.positionId === pos.positionId);
     return {
       coin,
-      views: Object.fromEntries(FRAMES.map((f) => [f, parseBias([views.find((v) => v.frame === f)?.doc?.markdown ?? ""], coin)])) as Record<Frame, Bias | null>,
+      views: Object.fromEntries(FRAMES.map((f) => [f, biasOf(own, coin, f, rules, now)])) as AssetInfo["views"],
+      research: Object.fromEntries(FRAMES.map((f) => [f, researchView(own[coin]?.[f], f, rules, now)])) as AssetInfo["research"],
       narratives: narratives.flatMap((n) => {
         const s = storyOn(n, coin);
         return s && (s.open || named.has(`${coin} ${s.slug}`)) ? [s] : [];

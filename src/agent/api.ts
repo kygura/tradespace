@@ -78,7 +78,7 @@ function isAgentEnvKey(env: Record<string, string | undefined>, header: string |
  * The live setups feed for a reader that cannot send headers: the hourly trading brief reaches the app only through
  * the Vercel connector's fetch, which takes a URL and nothing else, because its sandbox's proxy refuses this host.
  * GET /api/v1/inbox?feed=<token> lists the inbox (the setups_inbox tool) and GET /api/v1/frames?feed=<token> reads the
- * desk's HTF and LTF thesis documents (the desk_frames_read tool), both read only, and nothing more: no other route,
+ * research, shared and each asset's (the desk_frames_read tool), both read only, and nothing more: no other route,
  * no other method, no write. The token is an HMAC of AGENT_KEY over the UTC hour, so a URL that lands in a log
  * opens those two reads for at most two hours and never reveals the key. Off when AGENT_KEY is off.
  */
@@ -220,12 +220,12 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   if (/^\/api\/v1\/signals\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "signals_list", args: q() });
   if (/^\/api\/v1\/setups\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "setups_list", args: q() });
   if (/^\/api\/v1\/board\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "setups_board", args: q() });
-  if (/^\/api\/v1\/frames\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "desk_frames_read", args: {} });
+  if (/^\/api\/v1\/frames\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "desk_frames_read", args: q() });
   {
-    const fr = /^\/api\/v1\/frames\/([a-z]+)\/?$/.exec(path);
+    const fr = /^\/api\/v1\/frames\/([a-z]+)(?:\/([A-Za-z0-9]{1,20}))?\/?$/.exec(path);
     if (fr && (method === "PUT" || method === "POST")) {
-      if (fr[1] === "glassnode") return body().then((b) => ({ tool: "desk_source_write", args: { ...b, source: fr[1] } }));
-      return body().then((b) => ({ tool: "desk_frame_write", args: { ...b, frame: fr[1] } }));
+      if (fr[1] === "glassnode" && !fr[2]) return body().then((b) => ({ tool: "desk_source_write", args: { ...b, source: fr[1] } }));
+      return body().then((b) => ({ tool: "desk_frame_write", args: { ...b, frame: fr[1], coin: fr[2] } }));
     }
   }
   if (/^\/api\/v1\/timeframes\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "timeframes_read", args: {} });
@@ -374,7 +374,7 @@ export function createAgentApi(deps: AgentDeps): AgentApi {
     const envKey = isAgentEnvKey(env, auth);
     const key = envKey ? AGENT_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
-    const envRefused = () => json({ error: "AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads and rewrites the desk's HTF and LTF thesis documents and stores the Glassnode source block (GET /api/v1/frames, PUT /api/v1/frames/:frame, PUT /api/v1/frames/glassnode), reads which charts are due and one chart's packet and stores its read (GET /api/v1/timeframes, GET and PUT /api/v1/timeframes/:timeframe), reads the macro block (GET /api/v1/macro) and the volatility windows (GET /api/v1/windows), lists and reads the setups inbox, submits setups (logged, not armed), annotates them, writes the structured read and holds them (GET /api/v1/inbox, GET /api/v1/inbox/:id, POST /api/v1/inbox, POST /api/v1/inbox/:id/annotate|read|hold), reads the plans the checker has not answered, stores its answers and reads its score (GET /api/v1/inbox/checks, POST /api/v1/inbox/:id/check, GET /api/v1/inbox/checker) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise), answers the guard's reviews (POST /api/v1/guard/upkeep/:id), reads what a conjecture may cite, submits one, says what is different this time and asks for less risk on it (GET /api/v1/conjectures/:coin, POST /api/v1/conjectures, POST /api/v1/conjectures/:id/different|request), and reads the trade record and writes why a trade worked or failed (GET /api/v1/cases, POST /api/v1/cases/:id/review), and saves a run's final summary for the public relay (POST /api/v1/relay), and reads and answers what the desk asked it (GET /api/v1/asks/:id, GET /api/v1/asks/:id/image, POST /api/v1/asks/:id/tool|answer).", code: "agent_key_scope" }, 403);
+    const envRefused = () => json({ error: "AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads and writes the shared HTF and LTF documents and each asset's research, and stores the Glassnode source block (GET /api/v1/frames, PUT /api/v1/frames/:frame, PUT /api/v1/frames/:frame/:coin, PUT /api/v1/frames/glassnode), reads which charts are due and one chart's packet and stores its read (GET /api/v1/timeframes, GET and PUT /api/v1/timeframes/:timeframe), reads the macro block (GET /api/v1/macro) and the volatility windows (GET /api/v1/windows), lists and reads the setups inbox, submits setups (logged, not armed), annotates them, writes the structured read and holds them (GET /api/v1/inbox, GET /api/v1/inbox/:id, POST /api/v1/inbox, POST /api/v1/inbox/:id/annotate|read|hold), reads the plans the checker has not answered, stores its answers and reads its score (GET /api/v1/inbox/checks, POST /api/v1/inbox/:id/check, GET /api/v1/inbox/checker) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise), answers the guard's reviews (POST /api/v1/guard/upkeep/:id), reads what a conjecture may cite, submits one, says what is different this time and asks for less risk on it (GET /api/v1/conjectures/:coin, POST /api/v1/conjectures, POST /api/v1/conjectures/:id/different|request), and reads the trade record and writes why a trade worked or failed (GET /api/v1/cases, POST /api/v1/cases/:id/review), and saves a run's final summary for the public relay (POST /api/v1/relay), and reads and answers what the desk asked it (GET /api/v1/asks/:id, GET /api/v1/asks/:id/image, POST /api/v1/asks/:id/tool|answer).", code: "agent_key_scope" }, 403);
     if (envKey && !AGENT_KEY_PATHS.test(path)) return envRefused();
 
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));

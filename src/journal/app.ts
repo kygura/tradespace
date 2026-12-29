@@ -85,6 +85,7 @@ import { forcedRead } from "../watch/forced-store.ts";
 import { listSignals, QUEUE_KEY } from "../watch/queue.ts";
 import { wakeConfig } from "../watch/wake.ts";
 import { frameCadence, framesDeadline, framesVersion, readFrames, readSources } from "../desk/frames.ts";
+import { readResearch, researchDeadline, researchRules, researchViews } from "../desk/research.ts";
 import { buildId, nextAfter, notModified, queryPart, withEtag } from "./etag.ts";
 import { readBoard } from "../desk/board.ts";
 import { stories } from "../desk/stories.ts";
@@ -1518,24 +1519,27 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const age = hb?.at ? Date.now() - Date.parse(hb.at) : null;
       return json({ heartbeat: hb ?? null, ageMin: age == null ? null : Math.round(age / 60_000), stale: age == null || age > 10 * 60_000 });
     }
-    // The desk's HTF and LTF thesis documents (src/desk/frames.ts); the routine writes them through PUT /api/v1/frames/:frame.
+    // The shared documents (src/desk/frames.ts) and each asset's research (src/desk/research.ts); the routine writes both
+    // through PUT /api/v1/frames/:frame, with /:coin for an asset's.
     // Conditional (src/journal/etag.ts): desk:frames:ver (one GET, bumped after every write), the cadence and the report
-    // files; valid until a document comes due or the source goes stale by time alone.
+    // files; valid until a document comes due, a text stops counting or the source goes stale by time alone.
     if (path === "/api/frames" && method === "GET") {
       const now = Date.now();
       const cadence = frameCadence(env);
       const dir = env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR;
       const [ver, names] = await Promise.all([framesVersion(journal.kv), readdir(dir).catch(() => [] as string[])]);
-      const tag = ["frames", ver, cadence, [...names].sort(), buildId(env)];
+      const rules = researchRules(env);
+      const tag = ["frames", ver, cadence, rules, [...names].sort(), buildId(env)];
       const hit = notModified(req, tag, now);
       if (hit) return hit;
       const file = (await readReportDir(dir, now))[0] ?? null;
-      const frames = await readFrames(journal.kv, cadence, now);
+      const [frames, own] = await Promise.all([readFrames(journal.kv, cadence, now), readResearch(journal.kv)]);
       const sources = [newerSource((await readSources(journal.kv, now))[0], reportView(file, now))];
-      return withEtag(json({ frames, sources }), tag, framesDeadline(frames, cadence, sources, now));
+      const until = [framesDeadline(frames, cadence, sources, now), researchDeadline(own, rules, now)].filter((t) => t != null);
+      return withEtag(json({ frames, assets: researchViews(own, rules, now), sources }), tag, until.length ? Math.min(...until) : null);
     }
-    // The Plans page (docs/setups.md): both views and what follows from each, and the two presses on a suggestion.
-    if (path === "/api/board" && method === "GET") return json(await readBoard(journal.kv, frameCadence(env), deps.agent?.now?.() ?? Date.now(), await stories(env, deps.agent?.fetch ?? fetch)));
+    // The Plans page (docs/setups.md): each coin's research and what follows from it, and the two presses on a suggestion.
+    if (path === "/api/board" && method === "GET") return json(await readBoard(journal.kv, frameCadence(env), deps.agent?.now?.() ?? Date.now(), await stories(env, deps.agent?.fetch ?? fetch), researchRules(env)));
     const dm = /^\/api\/board\/drafts\/([a-z0-9-]+)\/(start|drop)$/.exec(path);
     if (dm && method === "POST") {
       const [, id, act] = dm as unknown as [string, string, "start" | "drop"];
