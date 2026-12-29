@@ -19,7 +19,8 @@ import { readForcedMap, type ForcedMap } from "./watch/forced-store.ts";
 import type { Cluster, MeasuredLiq } from "./watch/types.ts";
 
 type Side = "long" | "short";
-export type Zone = { lo: number; hi: number; name: string };
+/** `liq` only on a liquidation cluster: its size, and whether the crawl measured it or the watch estimated it. */
+export type Zone = { lo: number; hi: number; name: string; liq?: { usd: number | null; measured: boolean; at: string } };
 export type MarketRead = {
   coin: string;
   mark: number | null;
@@ -67,11 +68,11 @@ function readOf(maps: Maps, coin: string, mark: number | null, now: number, maxA
   const same = (x: string) => x.toUpperCase() === coin.toUpperCase();
   const gaps = [...maps.failed];
   const zones: MarketRead["zones"] = { long: [], short: [] };
-  const add = (side: Side, lo: number, hi: number, name: string) => {
+  const add = (side: Side, lo: number, hi: number, name: string, liq?: Zone["liq"]) => {
     if (!(lo > 0) || !(hi >= lo) || zones[side].some((z) => z.lo === lo && z.hi === hi)) return;
     // Price has gone right through it: whatever rested there is done.
     if (mark != null && (side === "long" ? lo >= mark : hi <= mark)) return;
-    zones[side].push({ lo, hi, name });
+    zones[side].push({ lo, hi, name, ...(liq ? { liq } : {}) });
   };
 
   // The watch's map, when it is young enough.
@@ -88,16 +89,16 @@ function readOf(maps: Maps, coin: string, mark: number | null, now: number, maxA
   const liq = maps.stops?.liq?.find((x) => same(x.coin)) ?? null;
   const crawlMax = parseTimeframe(DEFAULT_FORCED.liqMeasuredMaxAge)!;
   const noMeasured = !liq ? "no measured liquidation map" : old(liq.at, now, crawlMax) ? `the measured liquidation map ${old(liq.at, now, crawlMax)}` : (liq.coverage ?? 0) < DEFAULT_FORCED.liqMeasuredMinCoverage ? "the measured liquidation map covers too little" : null;
-  const cells = (c: Array<[Cluster | null, Side]>, what: string) => {
-    for (const [x, side] of c) if (x) add(side, x.priceLo, x.priceHi, `${side} ${what} ${span(x.priceLo, x.priceHi)} (${usd(x.notionalUsd)})`);
+  const cells = (c: Array<[Cluster | null, Side]>, what: string, crawledAt?: string) => {
+    for (const [x, side] of c) if (x) add(side, x.priceLo, x.priceHi, `${side} ${what} ${span(x.priceLo, x.priceHi)} (${usd(x.notionalUsd)})`, crawledAt ? { usd: x.notionalUsd, measured: true, at: crawledAt } : undefined);
   };
-  if (liq && !noMeasured) cells([[liq.long, "long"], [liq.biggestLong, "long"], [liq.short, "short"], [liq.biggestShort, "short"]], "liquidations");
+  if (liq && !noMeasured) cells([[liq.long, "long"], [liq.biggestLong, "long"], [liq.short, "short"], [liq.biggestShort, "short"]], "liquidations", liq.at);
   else if (f) {
     for (const p of f.pressure) {
       if (p.kind !== "liq_cluster" || p.level == null) continue;
       // The map keeps a cluster's middle; its edges are those of its cell.
       const b = bucketBounds(bucketIndex(p.level));
-      add(p.side, b.priceLo, b.priceHi, `${p.side} liquidations ${span(b.priceLo, b.priceHi)}${p.sizeUsd ? ` (${usd(p.sizeUsd)}${/measured/.test(p.note) ? "" : ", estimated"})` : ""}`);
+      add(p.side, b.priceLo, b.priceHi, `${p.side} liquidations ${span(b.priceLo, b.priceHi)}${p.sizeUsd ? ` (${usd(p.sizeUsd)}${/measured/.test(p.note) ? "" : ", estimated"})` : ""}`, { usd: p.sizeUsd ?? null, measured: /\bmeasured\b/.test(p.note), at: f.at });
     }
   }
   if (noWatch) gaps.push(noWatch);

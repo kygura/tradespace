@@ -2,6 +2,9 @@
 // runs it alone (Ample, Fly, the Actions fallback); src/server/main.ts runs it as one loop of the monolith. Measures
 // only: it never sizes or places a trade. Sources, shadow mode and the CEX feed: see src/watch-cli.ts and
 // docs/radar-watch.md.
+import { PAPER_ID, paperKv } from "../paper/kv.ts";
+import { lookAtPlans } from "../goals/steps.ts";
+import { lookAtStanding } from "../say/waiting.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatTimeframe } from "../timeframe.ts";
@@ -611,6 +614,17 @@ async function runTick() {
     } catch (err) {
       woke = `desk failed: ${err instanceof Error ? err.message : err}`;
     }
+    // The instructions that wait for something the tape shows: the real accounts' and the paper one's (src/say/waiting.ts).
+    for (const [store, paper] of [[deskKv!, false], [paperKv(deskKv!, PAPER_ID), true]] as const)
+      await lookAtStanding(store, tape(), { paper }).then(
+        (r) => r.met && log(`standing: ${r.met} of ${r.looked} ${paper ? "on paper " : ""}met`),
+        (err) => log(`standing: not looked at (${err instanceof Error ? err.message : err})`),
+      );
+    // The next step of each long plan, and whether the plan is over (docs/plans.md).
+    await lookAtPlans(deskKv!, tape()).then(
+      (r) => (r.met || r.ended) && log(`plans: ${r.met} step(s) ready, ${r.ended} over, of ${r.looked}`),
+      (err) => log(`plans: not looked at (${err instanceof Error ? err.message : err})`),
+    );
     forcedNote = await forcedWriter.write(deskKv!, t.coins, now).catch((err: unknown) => `failed: ${err instanceof Error ? err.message : err}`);
   }
   mkdirSync(STATE_DIR, { recursive: true });

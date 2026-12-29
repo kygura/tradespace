@@ -2,9 +2,13 @@
 // reaches the desk's queues, logs, locks, modes or guard memo. A few documents are read from the real store as they are
 // (the desk's pause and settings, the journal's limits, the market maps): paper trades under the same limits. They cannot
 // be written from here.
-import { MODES_KEY, type ModesDoc } from "../engine/modes.ts";
+import { MODES_KEY, proprDeskId, type ModesDoc } from "../engine/modes.ts";
 import type { Kv } from "../journal/store.ts";
 import { FORCED_KEY } from "../watch/forced-store.ts";
+
+export const PAPER_ACCOUNT = "urn:prp-account:paper";
+/** Its desk id. Both are here, because the watch reads this file and may load no package. */
+export const PAPER_ID = proprDeskId(PAPER_ACCOUNT);
 
 const SHARED = new Set(["journal", "desk:settings", "stops:latest", FORCED_KEY]);
 

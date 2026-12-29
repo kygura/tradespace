@@ -127,3 +127,6 @@ export const spaced = (text: string) => text.replace(/(?<![\d.,])\d{5,}(?!,?\d)/
 
 /** A typed price with its thousands apart: "63981" is "63,981". Anything that isn't a plain number stays as it was typed. */
 export const grouped = (typed: string) => (/^\d{4,}(\.\d*)?$/.test(typed) ? typed.replace(/^\d+/, (n) => Number(n).toLocaleString('en-US')) : typed)
+
+/** Server sentences with their days written as everywhere else: "until 2027-02-27" is "until Feb 27, 2027". */
+export const datesIn = (text: string, now = Date.now()) => text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => dayText(d, now))

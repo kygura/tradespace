@@ -6,6 +6,7 @@
 //   goal:chat:<id>  the goal's conversation, newest last, at most CHAT_MAX turns
 import type { Kv } from "../journal/store.ts";
 import type { GoalDoc, GoalStatus } from "./contract.ts";
+import type { PlanHead } from "./plan.ts";
 
 export const GOAL_INDEX_KEY = "goal:index";
 export const goalKey = (id: string) => `goal:d:${id}`;
@@ -13,7 +14,7 @@ export const chatKey = (id: string) => `goal:chat:${id}`;
 export const CHAT_MAX = 80;
 const RETRIES = 6;
 
-export type GoalIndexRow = { id: string; title: string; status: GoalStatus; updatedAt: string };
+export type GoalIndexRow = { id: string; title: string; status: GoalStatus; updatedAt: string; /** On a goal that is a plan. */ plan?: PlanHead["state"] };
 export type ChatTurn = { role: "user" | "assistant"; text: string; at: string; changes?: string[] };
 
 export class GoalConflictError extends Error {
@@ -65,7 +66,7 @@ export class GoalStore {
       if (await this.kv.setIfVersion(key, version, m.doc)) {
         const g = m.doc.goal;
         if (!doc || doc.goal.title !== g.title || doc.goal.status !== g.status || doc.goal.headRev !== g.headRev)
-          await this.#index({ id: g.id, title: g.title, status: g.status, updatedAt: g.updatedAt }).catch(() => {});
+          await this.#index({ id: g.id, title: g.title, status: g.status, updatedAt: g.updatedAt, ...(m.doc.plan ? { plan: m.doc.plan.state } : {}) }).catch(() => {});
         return m.value;
       }
       await backoff(i);

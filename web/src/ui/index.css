@@ -837,6 +837,72 @@ input[aria-invalid='true'] {
   color: var(--color-text-primary);
 }
 
+.say-in {
+  display: grid;
+  gap: 6px;
+}
+.say-in > span {
+  color: var(--color-text-secondary);
+}
+.say-in textarea {
+  width: 100%;
+  resize: vertical;
+}
+@media (max-width: 640px) {
+  .dialog:has(.say-in) {
+    inset-block-start: 16px;
+    max-height: calc(100dvh - 32px);
+  }
+}
+/* The box opens with the cursor in it, so its focus is a plain line: a red one would read as a mistake. */
+.say-in textarea:focus-visible {
+  outline: 1px solid var(--color-text-secondary);
+  outline-offset: 0;
+}
+.say-you {
+  justify-self: end;
+  max-width: 85%;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-btn);
+  white-space: pre-wrap;
+}
+.say-plan {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+}
+.say-plan header {
+  display: grid;
+  gap: 2px;
+}
+.say-plan header b {
+  font-size: var(--text-base);
+}
+.say-plan ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.say-plan li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 6px;
+}
+.say-plan small {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.say-words {
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
 .dialog--full {
   overflow: hidden;
 }
@@ -3851,6 +3917,189 @@ button.book-row:focus-visible {
 .goal-node + .goal-node,
 .goal-part + .goal-part {
   border-top: 1px solid var(--color-border-subtle);
+}
+/* A goal that is a plan: the top across the page, then steps, log and talk side by side. */
+.goal-pick {
+  max-width: 100%;
+  min-width: 0;
+  margin-left: -10px;
+  background-color: transparent;
+  font-size: var(--text-base);
+  text-overflow: ellipsis;
+}
+.plan-page,
+.plan-cols,
+.plan-cols > div:not(.panel) {
+  display: grid;
+  gap: var(--gutter);
+  grid-template-columns: minmax(0, 1fr);
+}
+.plan-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.plan-now {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  padding: 16px var(--panel-pad);
+}
+.plan-now p,
+.plan-ends p {
+  text-wrap: pretty;
+}
+/* A word in a sentence: a finger's height, without the room at its sides. */
+.plan-now .link-btn {
+  min-width: 0;
+  padding-inline: 0;
+}
+.plan-big {
+  font-size: var(--text-2xl);
+  line-height: var(--text-2xl--line-height);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.plan-now h3,
+.plan-ends h3 {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+.plan-ask,
+.plan-next {
+  display: grid;
+  gap: 6px;
+}
+.plan-ask {
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-elevated);
+}
+.plan-ask > p {
+  margin: 0;
+}
+.plan-next > p:first-of-type {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.plan-pic {
+  display: grid;
+  min-width: 0;
+  padding: 12px var(--panel-pad);
+  border-top: 1px solid var(--color-border-subtle);
+}
+.plan-chart {
+  position: relative;
+  min-height: 280px;
+}
+.plan-chart svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.plan-chart text {
+  font-size: var(--text-xs);
+  fill: var(--color-text-secondary);
+}
+.plan-chart text.plan-chart-tag {
+  fill: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.plan-chart text.plan-chart-n {
+  font-weight: 600;
+  fill: var(--color-panel);
+}
+.plan-conds {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.plan-conds > li {
+  display: grid;
+  gap: 6px;
+}
+.plan-cond {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.plan-cond > span:last-child {
+  color: var(--color-text-secondary);
+}
+.plan-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.plan-steps > li + li {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.plan-step {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 10px var(--panel-pad);
+}
+.plan-step > i,
+.say-plan ol i {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.plan-step b {
+  font-weight: 600;
+}
+.plan-step[data-done] b {
+  font-weight: 500;
+}
+.plan-when {
+  display: grid;
+  align-content: start;
+  justify-items: end;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.plan-ends {
+  display: grid;
+  gap: 8px;
+  padding: 14px var(--panel-pad);
+}
+.plan-ends + .plan-ends {
+  border-top: 1px solid var(--color-border-subtle);
+}
+@media (min-width: 900px) {
+  .plan-top {
+    grid-template-columns: minmax(300px, 1fr) minmax(0, 2.2fr);
+  }
+  .plan-pic {
+    border-top: 0;
+    border-left: 1px solid var(--color-border-subtle);
+  }
+  .plan-chart {
+    min-height: 340px;
+  }
+  .plan-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    align-items: start;
+  }
+  /* In two columns the log goes under the steps. */
+  .plan-cols > div:not(.panel) {
+    grid-row: span 2;
+  }
+}
+@media (min-width: 1200px) {
+  .plan-cols {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .sim-ask {
   display: grid;

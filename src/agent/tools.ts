@@ -8,7 +8,10 @@ import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
 import { proprLadder, proprOrder } from "../core/ladder.ts";
-import { onNamedAccount, paperReset } from "../paper/index.ts";
+import { isPaperName, onNamedAccount, PAPER_ID, paperCtx, paperReset } from "../paper/index.ts";
+import { runnerAlive } from "../algo/store.ts";
+import { PLAN_SHAPE } from "../goals/plan.ts";
+import { tryNow } from "../goals/carry.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
@@ -17,9 +20,11 @@ import { getMacro } from "../macro.ts";
 import { loadEvents } from "../intel/events.ts";
 import { isOutlierKind, windowsNow } from "../intel/windows.ts";
 import { readQueue } from "../watch/queue.ts";
-import { goalService } from "../goals/service.ts";
+import { goalService, planWords } from "../goals/service.ts";
 import { addLine, LINE_DAYS, LINE_DAYS_MAX, LINE_TFS, LINE_WHEN, readLines, removeLine } from "../watch/lines.ts";
 import { loadAssets } from "../watch/assets.ts";
+import { readOrder } from "../say/index.ts";
+import { addStanding, listStanding, removeStanding } from "../say/standing.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_STATUSES, OP_NAMES, WRITE_KINDS } from "../goals/contract.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
@@ -511,7 +516,7 @@ const BARE_TOOLS: Tool[] = [
     name: "goal_read",
     title: "Read a goal",
     description:
-      "One goal: its statement, every node (id, parent, kind, horizon, title, body, cadence, status, due, thesis_ref, checks with their live state, value and time, options with the chosen one, last review), `due` (node ids whose review cycle came round), `nextReview`, the revision log (who changed what and why) and the tail of his conversation with the goal on the page. `retired` on a node is an old order kept as history, never a source for a trade. Check states are written by code: tape checks every 15 minutes by the watch, gate checks daily against the macro gate. A check going true/false queues a `goal_check` desk event; due nodes queue a daily `goal_review`.",
+      "One goal: its statement, every node (id, parent, kind, horizon, title, body, cadence, status, due, thesis_ref, checks with their live state, value and time, options with the chosen one, last review; on a plan, `step`: what it does and what it did), `plan` when it is one that the desk carries out (docs/plans.md), `due` (node ids whose review cycle came round), `nextReview`, the revision log (who changed what and why) and the tail of his conversation with the goal on the page. `retired` on a node is an old order kept as history, never a source for a trade. Check states are written by code: tape checks every 15 minutes by the watch, gate checks daily against the macro gate. A check going true/false queues a `goal_check` desk event; due nodes queue a daily `goal_review`.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ id: str("The goal id (goals_list).") }, ["id"]),
@@ -534,7 +539,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "goal_revise",
     title: "Revise a goal",
-    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${WRITE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Orders and price checks are refused: a trade with levels is a setup (setup_submit). Never invent facts.`,
+    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${WRITE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Orders and price checks are refused: a trade with levels is a setup (setup_submit). Never invent facts. On a goal with \`plan\` (docs/plans.md), action nodes also take {step: {do, wait_days?}, before?: step id}, and there is update_plan {until?, on_end?, state?}. Without the person you can't raise its risk, take out what ends it, move its last day later, go on after a pause or choose an option: put those in set_options. ${PLAN_SHAPE}`,
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj(
@@ -545,7 +550,64 @@ const BARE_TOOLS: Tool[] = [
       },
       ["id", "reason", "ops"],
     ),
-    run: (a, c) => goalService(c.kv, c.now ?? Date.now).revise(String(a.id ?? ""), { reason: a.reason, ops: a.ops }, "agent"),
+    run: (a, c) => goalService(c.kv, c.now ?? Date.now).revise(String(a.id ?? ""), { reason: a.reason, ops: a.ops }, "agent", { alone: true }),
+  },
+  {
+    name: "plan_write",
+    title: "Write a plan that runs for weeks",
+    description: `One plan for one coin and side, from what the person said, that the desk watches and carries out step by step for days, weeks or months (docs/plans.md). Paper account only: it starts at once. ${PLAN_SHAPE} The person's own words are kept with it. Answers with the plan in words, and \`if_it_ran_now\`: whether the desk's checks would take its opening step today. If they wouldn't, tell the person and say what would. Read it later with goal_read, change it with plan_revise.`,
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        account: str("paper: the only account a plan runs on."),
+        said: str("What the person asked for, word for word."),
+        title: str("Short name."),
+        coin: str("e.g. BTC"),
+        side: SIDE,
+        timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart it is read on. ATRs are this chart's." },
+        until: str("The last day it may run, YYYY-MM-DD."),
+        on_end: { type: "string", enum: ["keep", "close"], description: "What happens to an open trade when the plan ends. keep (default): it stays with its stop. close only when they asked for it." },
+        review: { type: "string", enum: CADENCES.filter((c) => c !== "tick"), description: "How often it is reviewed. Default weekly." },
+        why: str("The thesis in a few sentences."),
+        thesis_ref: str("asset:<COIN> or theme:<slug>, when it rests on an open thesis in the ledger. The plan ends if that one breaks."),
+        ends: { type: "array", items: { type: "object" }, description: "What would prove it wrong: [{text, check}], at least one. Any that holds ends the plan." },
+        steps: { type: "array", items: { type: "object" }, description: "In order: [{title, why?, do, wait_days?, waits?: [{text, check}]}]." },
+      },
+      ["account", "said", "title", "coin", "side", "timeframe", "until", "why", "ends", "steps"],
+    ),
+    run: async (a, c) => {
+      if (!isPaperName(a.account)) throw new Refused("Plans run on the paper account only for now.");
+      const t = trade(c);
+      const coin = String(a.coin ?? "").trim().toUpperCase();
+      const tracked = (await loadAssets(c.env, c.fetch ?? fetch)).map((x) => x.symbol);
+      if (!tracked.includes(coin)) throw new InputError(`coin: the watch doesn't follow ${coin || "that"}, so no step would ever come. It follows ${tracked.join(", ")}.`);
+      const p = paperCtx(t);
+      if (!(await runnerAlive(p))) throw new Refused("The server's order loop is off, so nothing would carry this out.");
+      const { positions = [] } = (await proprPositions(p, PAPER_ID)) as { positions?: Array<{ symbol: string; side: string; position_id: string; entry: number }> };
+      const mine = positions.find((x) => x.symbol === coin && x.side === a.side);
+      const { account: _a, ...plan } = a;
+      const doc = await goalService(c.kv, c.now ?? Date.now).createPlan(plan, "agent", { account: PAPER_ID, open: mine ? { positionId: mine.position_id, entry: mine.entry } : null });
+      return { status: "running", paper: true, ...planWords(doc), if_it_ran_now: await tryNow(p, doc), ...(mine ? { note: `It takes over the ${coin} ${a.side} already open on paper.` } : {}) };
+    },
+    statusOf: () => 201,
+  },
+  {
+    name: "plan_revise",
+    title: "Change a running plan",
+    description: `Change a plan because the person asked: {id, reason, ops}, all or none, logged. The ops are goal_revise's. A step is an action node: add_node {kind: "action", horizon: "short", parent, title, step: {do, wait_days?}, checks: its waits, before?: step id}, update_node {node, step}, update_node {node, status: "dropped"} to skip one, add_check, remove_check. update_plan {until?, on_end?, state?: running (go on)|paused|ended}. A step that has run can't be changed. ${PLAN_SHAPE}`,
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj(
+      { id: str("The plan's goal id."), reason: str("Why, in one line."), ops: { type: "array", items: { type: "object", properties: { op: { type: "string", enum: [...OP_NAMES] } }, required: ["op"] }, description: "The ops, as described." } },
+      ["id", "reason", "ops"],
+    ),
+    run: async (a, c) => {
+      const g = goalService(c.kv, c.now ?? Date.now);
+      if (!(await g.read(String(a.id ?? ""))).plan) throw new InputError("id: that goal is not a plan");
+      const r = await g.revise(String(a.id), { reason: a.reason, ops: a.ops }, "agent");
+      return { status: "changed", paper: true, changes: r.changes, ...planWords(r.goal), if_it_ran_now: await tryNow(paperCtx(trade(c)), r.goal) };
+    },
   },
   {
     name: "journal_add_entry",
@@ -696,6 +758,7 @@ const BARE_TOOLS: Tool[] = [
         stop: num("Stop loss. Required."),
         timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the stop is drawn on: it must clear that chart's ATR. Left out: the 1h ATR." },
         targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; the size is split across them." },
+        max_quantity: num("Most coins to buy or sell, on each account. It only lowers the size the risk gives."),
         leverage: num("Most leverage the order may use (and the setting on Propr)."),
         post_only: { type: "boolean", description: "The limit may only rest: refused past the current price, and by the venue if it would fill at once. Default false." },
         request_id: REQUEST_ID,
@@ -730,12 +793,14 @@ const BARE_TOOLS: Tool[] = [
         clips: { type: "integer", minimum: 2, maximum: 200, description: "iceberg (10 to 200) and swarm (2 to 200): how many parts. A part under the minimum order is raised to it." },
         aggression: { type: "integer", minimum: 1, maximum: 5, description: "swarm: 1, 2, 5, 10 or 20 clips a step. Default 3." },
         trigger_price: num("Start only once the price gets here."),
+        trigger_when: { type: "string", enum: ["above", "below"], description: "With trigger_price: which way the price has to go. Refused when it is already there. Left out: whichever side the price isn't on now." },
         total_risk_usd: num("Entry: most each account may lose at the stop, in USD. Give this or risk_pct."),
         risk_pct: num("Entry: most each account may lose at the stop, % of its equity. Give this or total_risk_usd."),
         stop: num("Entry: stop loss. Required."),
         timeframe: { type: "string", enum: [...TIMEFRAMES], description: "Entry: the chart the stop is drawn on. Left out: the 1h ATR." },
         targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Entry: take-profit prices, placed for what filled when the algo ends." },
         leverage: num("Entry: most leverage it may use."),
+        max_quantity: num("Entry: most coins to buy or sell, on each account. It only lowers the size the risk gives."),
         accounts: ACCOUNTS,
         stop_at_cluster: CLUSTER,
         reason: str("Entry: the thesis. Required."),
@@ -752,6 +817,46 @@ const BARE_TOOLS: Tool[] = [
     rate: (a) => (a.reduce_only === true ? "exit" : "order"),
     run: (a, c) => onNamedAccount(trade(c), a, placeAlgo),
     statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
+  },
+  {
+    name: "propr_read_order",
+    title: "Turn an order in words into its tool call",
+    description:
+      "Give the person's words as they said them in `text` (\"twap into 1 BTC over 2 hours, stop 2% below, target 2R\", \"set my stop under the biggest liquidation cluster\", \"if top traders turn net short ETH, close half my long\"). Reads them, works out prices and size from the market and the account now, and sends nothing. status ready: `words` (what it comes to), `assumptions` (what was not said), `notes`, `call` (the tool and arguments that do it) and `preview` (that call's dry run). Show words, assumptions, notes and `cut` to the person, and once they agree send `call` yourself with dry_run false and a request_id (propr_standing_add takes neither, and the same instruction twice is one); every check, limit and mode of that tool holds. needs: a stop, a target or a size is missing: ask them, never pick one. refused: it was understood and the checks say no, `problem` says why. unclear: `unread` has the words nobody could place; nothing is guessed. A size asked for is a most: `gets` is what the account gets, and `cut` says why when that is less.",
+    scope: "trade:read",
+    readOnly: true,
+    inputSchema: obj({ text: str("The order, in the person's own words."), ...ACCOUNT, stop: num("The stop, when the words have none and the person gave it since."), target: num("Entry: the target, likewise."), risk_usd: num("Entry: most to lose at the stop, in USD, when the words don't say. Not with risk_pct."), risk_pct: num("Entry: the same, % of the account's equity. A key with a risk limit needs this one."), reason: str("Entry: the thesis, for the journal. Left out: the words themselves.") }, ["text"]),
+    run: (a, c) => readOrder(trade(c), a),
+  },
+  {
+    name: "propr_standing_add",
+    title: "Leave an instruction that waits",
+    description:
+      "\"If X, then close or move the exits\": use the `call` propr_read_order gives. It gets out of one open position or moves its exits, once, when the condition becomes true (looked at about every 5 minutes on the watch's own data: price, funding, open interest, liquidations, a % move, Binance's top traders). On the paper account it then acts; on a real account it sends nothing: the owner is told, and on an account in auto a proposal waits for them. Ends after `days` (default 7, up to 30), or unused if the condition is already true at the first look. A new trade can't wait this way: give that a trigger price.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ text: str("The person's own words, kept with it."), read_as: str("The same in propr_read_order's plain form, when it can't read the person's own words."), symbol: str("The position's coin, e.g. ETH"), ...ACCOUNT, days: num("How long it waits, up to 30. Default 7.") }, ["text", "symbol"]),
+    rate: "exit",
+    run: (a, c) => onNamedAccount(trade(c), a, addStanding),
+  },
+  {
+    name: "propr_standing_list",
+    title: "Read the waiting instructions",
+    description: "The instructions that wait, with what each waits for, what the last look saw and when it ends, and the last 20 that ended with how. The paper account's are listed with account \"paper\".",
+    scope: "trade:read",
+    readOnly: true,
+    inputSchema: obj({ ...ACCOUNT }),
+    run: (a, c) => onNamedAccount(trade(c), a, listStanding),
+  },
+  {
+    name: "propr_standing_remove",
+    title: "Take a waiting instruction off",
+    description: "Remove one waiting instruction by its id. The position and its exits stay as they are. One on paper needs account \"paper\".",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ id: str("si_..."), ...ACCOUNT }, ["id"]),
+    rate: "exit",
+    run: (a, c) => onNamedAccount(trade(c), a, removeStanding),
   },
   {
     name: "propr_algos",

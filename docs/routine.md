@@ -62,7 +62,7 @@ reach the routine as low `idea_below_bar` items (and the Today page), and the wa
 
 ## Questions from the desk
 
-Notes, reviews, plan research, the regime thesis, goal and Simulate chat, screenshots and journal edits go to the Anthropic
+Notes, reviews, plan research, the regime thesis, goal and Simulate chat, the desk's agent, screenshots and journal edits go to the Anthropic
 API when `ANTHROPIC_API_KEY` is set. With no key, or when the API refuses because the account has no credits left, they come
 here, one path for all of it (`src/ask`). Every other API error stays an error (`src/ask/backend.ts`). The setting on Agents, "How Claude answers"
 (`ai:choice` in the store), can keep it to the routine only or the API only; the CLIs use the API whatever it says.
@@ -84,6 +84,7 @@ here, one path for all of it (`src/ask`). Every other API error stays an error (
 | `plan` | a saved plan | the plan's `research` |
 | `goal` | a goal's chat, a new goal | the chat and the tree |
 | `simulate`, `screenshot` | their pages | on the question, kept 3 days |
+| `desk` | Ask the desk (`docs/say.md`) | on the question, kept 3 days; what it did on paper stays there |
 | `edit` | a journal entry from an agent | the entry's title and body |
 
 At most 20 questions an hour (6 of them edits), because the routine takes 30 starts an hour and the watch's wakes share them.

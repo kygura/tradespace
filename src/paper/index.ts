@@ -5,12 +5,12 @@
 // entry limits hold here as they do on a real account. A call that does not name it never sees it, and it is in no fan-out.
 import type { TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
-import { deskIdOf, discoverPropr, proprReader } from "../desk/propr-accounts.ts";
+import { discoverPropr, proprReader } from "../desk/propr-accounts.ts";
 import { uPnl } from "./book.ts";
-import { paperKv } from "./kv.ts";
+import { PAPER_ID, paperKv } from "./kv.ts";
 import { PAPER_ACCOUNT, paperVenue, type PaperVenue } from "./venue.ts";
 
-export const PAPER_ID = deskIdOf(PAPER_ACCOUNT);
+export { PAPER_ID };
 const RUNS_KEY = "runs";
 const RUNS_KEPT = 20;
 const RESET = { min: 1_000, max: 1_000_000, default: 10_000 };

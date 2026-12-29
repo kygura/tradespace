@@ -6,8 +6,9 @@ import { useNavigate } from 'react-router'
 import { proprApi } from '../../../lib/api'
 import { useDesk } from '../../../lib/desk'
 import { useVisiblePoll, type Loaded } from '../../../lib/hooks'
-import { clock, fmt, px } from '../../../lib/num'
+import { clock, fmt, px, when } from '../../../lib/num'
 import { algoState, algoWord, askedText, isOnlyStop, orderWord, ordersApi, type RestingOrder, type RunningOrder, type RunningView } from '../../../lib/orders'
+import { sayApi } from '../../../lib/say'
 import { useProposals } from '../../../lib/proposals'
 import { num } from '../../../lib/ticket'
 import { tradePath } from '../../../lib/trade'
@@ -63,6 +64,7 @@ export function RunningList({ running: r }: { running: Running }) {
         <ProposalRow key={p.id} p={p} account={nameOf(p.accountId)} first={p === waiting[0]} onChange={() => (proposals.refetch(), r.refetch())} />
       ))}
       {r.data && !algos.length && !waiting.length && <EmptyBlock label="No order is running and nothing waits for your OK." />}
+      <StandingList account={nameOf} />
       {ended.length > 0 && (
         <details className="fill-from px-[var(--panel-pad)] border-t border-border py-1">
           <summary>Ended lately ({ended.length})</summary>
@@ -81,6 +83,48 @@ export function RunningList({ running: r }: { running: Running }) {
     </>
   )
 }
+
+/** What waits for something to happen (an order in words, "if ..., close ..."). Removing one touches nothing else. */
+function StandingList({ account }: { account: (id: string) => string | null }) {
+  const q = useVisiblePoll(sayApi.standing, 60_000)
+  const { waiting = [], ended = [] } = q.data ?? {}
+  return (
+    <>
+      {q.error && q.status !== 404 && <ErrorBlock since={q.readAt} message={q.error} onRetry={q.refetch} />}
+      {waiting.length > 0 && (
+        <ul className="row-list" aria-label="Waiting for something to happen">
+          {waiting.map((s) => (
+            <li key={s.id}>
+              <b className="font-semibold">{s.words}</b> <span className="text-text-secondary">{account(s.account)}</span>
+              <p className="m-0">When {s.when}. Nothing is sent without your OK.</p>
+              <p className="m-0 text-text-secondary">
+                You wrote “{s.text}”. {s.saw ? `Last seen: ${s.saw}. ` : ''}Ends {when(s.expires)}.
+              </p>
+              <div className="pt-1.5">
+                <PressButton waiting="Removing…" failed="Not removed" recheck={q.refetch} onPress={async (request) => void (await sayApi.remove(s.id, s.account, request), q.refetch())}>
+                  Remove
+                </PressButton>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {ended.length > 0 && (
+        <details className="fill-from px-[var(--panel-pad)] border-t border-border py-1">
+          <summary>Instructions that ended ({ended.length})</summary>
+          <ul className="m-0 p-0 list-none grid gap-1 pb-2">
+            {ended.map((s) => (
+              <li key={s.id}>
+                <b className="font-semibold">{s.words}</b>, {when(s.ended)}. <span className="text-text-secondary">{s.why}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  )
+}
+
 const ENDED: Record<string, string> = { filled: 'Filled.', cancelled: 'Stopped by you.', error: 'Stopped by a problem.', ended: 'Its time ran out.' }
 
 function Algo({ a, on, account, refetch }: { a: RunningOrder; on: boolean; account: string | null; refetch: () => void }) {

@@ -244,6 +244,16 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     if (id && al[2] && method === "POST") return Promise.resolve({ tool: "propr_algo_action", args: { id, action: al[2] } });
     return null;
   }
+  const st = /^\/api\/v1\/propr\/standing(?:\/([^/]+)\/remove)?\/?$/.exec(path);
+  if (st) {
+    if (st[1] && method === "POST") return body().then((b) => ({ tool: "propr_standing_remove", args: { ...b, id: decodeURIComponent(st[1]!) } }));
+    if (!st[1] && method === "GET") return Promise.resolve({ tool: "propr_standing_list", args: q() });
+    if (!st[1] && method === "POST") return body().then((b) => ({ tool: "propr_standing_add", args: b }));
+    return null;
+  }
+  const pl = /^\/api\/v1\/plans(?:\/([a-z0-9-]+)\/revise)?\/?$/.exec(path);
+  if (pl) return method === "POST" ? body().then((b) => (pl[1] ? { tool: "plan_revise", args: { ...b, id: pl[1] } } : { tool: "plan_write", args: b })) : null;
+  if (/^\/api\/v1\/propr\/read-order\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "propr_read_order", args: b }));
   const p = /^\/api\/v1\/propr\/(account|positions|orders|order|ladder|cancel|close|exits|trailing-stop|paper\/reset)\/?$/.exec(path);
   if (p) {
     const what = p[1]!;
@@ -258,13 +268,19 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   return null;
 }
 
-export function createAgentApi(deps: AgentDeps): (req: Request, path: string) => Promise<Response | null> {
+type Via = "rest" | "mcp" | "cron" | "web";
+export type AgentApi = ((req: Request, path: string) => Promise<Response | null>) & {
+  /** One tool call with a key's checks, rate and log. For the desk's own agent (src/say/agent.ts); the caller answers for the key. */
+  invoke: (tool: Tool, args: Record<string, unknown>, key: KeyView, via: Via) => Promise<{ ok: boolean; status: number; body: unknown }>;
+};
+
+export function createAgentApi(deps: AgentDeps): AgentApi {
   const { env, kv } = deps;
   const keys = new KeyStore(kv);
   const editor = deps.editor === undefined ? claudeEditor(env, kv) : deps.editor;
   const journal = new AgentJournal(kv, editor, deps.now ?? Date.now, deps.editLater ?? null, deps.aiChoice);
 
-  async function invoke(tool: Tool, args: Record<string, unknown>, key: KeyView | null, via: "rest" | "mcp" | "cron") {
+  async function invoke(tool: Tool, args: Record<string, unknown>, key: KeyView | null, via: Via) {
     const t0 = Date.now();
     const run = async (input: Record<string, unknown>): Promise<{ status: number; out: unknown }> => {
       let status = 200;
@@ -340,7 +356,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     }
   }
 
-  return async (req, path) => {
+  const serve = async (req: Request, path: string): Promise<Response | null> => {
     if (path === "/api/cron/session-end") return sessionCron(req);
     const isMcp = path === "/api/mcp" || path === "/api/mcp/";
     if (!isMcp && !path.startsWith("/api/v1/") && path !== "/api/v1") return null;
@@ -386,4 +402,5 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const r = await invoke(toolByName(parsed.tool)!, parsed.args, key, "rest");
     return json(r.body, r.status);
   };
+  return Object.assign(serve, { invoke });
 }

@@ -9,6 +9,7 @@ import { cachedSystem, runToEnd, type MessagesStream } from "../research/claude.
 import { gateLines, type MacroGate } from "../macro.ts";
 import { CADENCES, GATE_CHECK_KINDS, GOAL_LIMITS, HORIZONS, isLevelCheck, NODE_STATUSES, OP_NAMES, WRITE_KINDS, type GoalDoc } from "./contract.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS } from "../thesis/contract.ts";
+import { PLAN_SHAPE } from "./plan.ts";
 import { viewOf, type GoalService } from "./service.ts";
 import { thesisCheckText } from "./text.ts";
 import type { ChatTurn } from "./store.ts";
@@ -29,6 +30,9 @@ How you work:
 - He decides. Put open choices on a node as options; choose one only when he has chosen it. Weigh longs and shorts the same: where a thesis has a short side, say it too. No hard-coded risk rules or position sizes he did not give.
 - You never place orders. Never invent facts, prices or dates: use the live check values and the gate below, what he says, and what is in the tree. When you need a number you do not have, say so.
 - Keep node titles short and concrete. Bodies carry the reasoning in a few sentences. Do not restate the whole tree back to him.
+
+A goal with \`plan\` is one the desk carries out by itself, on the paper account (docs/plans.md). Its steps are action nodes with \`step\`. Change them with add_node {kind: "action", ..., step: {do, wait_days?}, checks: what it waits for, before?: step id}, update_node {node, step}, update_node {node, status: "dropped"}, and update_plan {until?, on_end?, state?: running|paused|ended}. A step that has run stays as it was. ${PLAN_SHAPE}
+Only a goal with \`plan\` takes steps. A new plan is written in "Ask the desk".
 
 ${REVISE_TOOL_NAME} takes {reason, ops}. Ops, applied in order, all or none:
 - update_goal {title?, statement?, status?: active|met|dropped}
@@ -70,6 +74,7 @@ export function treeText(doc: GoalDoc, now: number): string {
     horizon: n.horizon,
     title: n.title,
     ...(n.body && { body: n.body }),
+    ...(n.step && { step: n.step }),
     cadence: n.cadence,
     status: n.status,
     ...(n.due && { due: n.due }),
@@ -81,7 +86,7 @@ export function treeText(doc: GoalDoc, now: number): string {
   }));
   const goal = { id: doc.goal.id, title: doc.goal.title, statement: doc.goal.statement, status: doc.goal.status };
   const revs = doc.revisions.slice(0, 8).map((r) => ({ rev: r.rev, at: r.at, author: r.author, reason: r.reason, changes: r.changes.slice(0, 12) }));
-  return JSON.stringify({ goal, nodes, recentRevisions: revs });
+  return JSON.stringify({ goal, ...(doc.plan && { plan: doc.plan }), nodes, recentRevisions: revs });
 }
 
 export function toMessages(history: ChatTurn[], text: string, context: string): BetaMessageParam[] {

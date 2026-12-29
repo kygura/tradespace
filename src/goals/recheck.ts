@@ -10,9 +10,11 @@
 import type { Kv } from "../journal/store.ts";
 import type { MacroGate } from "../macro.ts";
 import { cmp, evaluateCheck, type Tape } from "../thesis/checks.ts";
+import type { ThesisCheck } from "../thesis/contract.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import type { CheckState, GoalCheck, GoalDoc, GoalNode, NodeCheck } from "./contract.ts";
 import { retireOrders } from "./retire.ts";
+import { evaluateLive, isLiveCheck, type PlanHead } from "./plan.ts";
 import { dueNodes } from "./service.ts";
 import { GoalStore, NO_CHANGE } from "./store.ts";
 import { thesisCheckText } from "./text.ts";
@@ -24,7 +26,7 @@ type Eval = { state: CheckState; value: number | string | null; source: string |
 const isGate = (c: GoalCheck) => c.kind === "gate_open" || c.kind === "gate_condition" || c.kind === "gate_phase";
 
 /** One check against the sources: null when this pass has no source for it. Pure. */
-export function evaluateGoalCheck(c: GoalCheck, s: Sources): Eval | null {
+export function evaluateGoalCheck(c: GoalCheck, s: Sources, plan?: PlanHead | null): Eval | null {
   if (isGate(c)) {
     const g = s.gate;
     if (g === undefined) return null;
@@ -39,7 +41,8 @@ export function evaluateGoalCheck(c: GoalCheck, s: Sources): Eval | null {
     }
   }
   if (!s.tape) return null;
-  const r = evaluateCheck(c as Exclude<GoalCheck, { kind: "gate_open" | "gate_condition" | "gate_phase" }>, s.tape);
+  if (isLiveCheck(c)) return evaluateLive(c, s.tape, plan);
+  const r = evaluateCheck(c as ThesisCheck, s.tape);
   return { state: r.status === "supported" ? "true" : r.status === "contradicted" ? "false" : "unknown", value: r.evidence?.value ?? null, source: r.evidence?.source.label ?? null };
 }
 
@@ -51,6 +54,8 @@ export const REFRESH_MS = 60 * 60_000;
 /** New check states for a goal: the changed document (null when nothing worth writing changed) and the flips. Pure. */
 export function recheckDoc(doc: GoalDoc, s: Sources, now: number): { doc: GoalDoc | null; flips: Flip[] } {
   if (doc.goal.status !== "active") return { doc: null, flips: [] };
+  // Nothing in a plan that is over is read any more.
+  if (doc.plan?.state === "ended") return { doc: null, flips: [] };
   const d = structuredClone(doc);
   const at = new Date(now).toISOString();
   const flips: Flip[] = [];
@@ -58,7 +63,7 @@ export function recheckDoc(doc: GoalDoc, s: Sources, now: number): { doc: GoalDo
   for (const n of d.nodes) {
     if (n.status !== "active" && n.status !== "blocked") continue;
     for (const c of n.checks) {
-      const e = evaluateGoalCheck(c.check, s);
+      const e = evaluateGoalCheck(c.check, s, d.plan);
       if (!e) continue;
       const from = c.state;
       const stale = !c.checkedAt || now - Date.parse(c.checkedAt) >= REFRESH_MS;
@@ -68,7 +73,8 @@ export function recheckDoc(doc: GoalDoc, s: Sources, now: number): { doc: GoalDo
       // Unknown in either direction is a source that failed or came back: noted, never a flip.
       if (from !== e.state && from !== "unknown" && e.state !== "unknown") {
         c.changedAt = at;
-        flips.push({ node: n, check: c, from, to: e.state });
+        // What a plan waits for is acted on by the desk itself (src/goals/steps.ts): it wakes nobody.
+        if (!d.plan) flips.push({ node: n, check: c, from, to: e.state });
       }
       Object.assign(c, { state: e.state, value: e.value, source: e.source, checkedAt: at });
     }

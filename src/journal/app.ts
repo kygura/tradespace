@@ -13,7 +13,7 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypt
 import { readDeskBalances } from "../desk/balances.ts";
 import { accountsSource, closedFirms, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
 import { KeyStore, SCOPES, accountFor, auditKeyChange, checkAccount } from "../core/auth.ts";
-import { PAPER_ID } from "../paper/index.ts";
+import { PAPER_ID, paperCtx } from "../paper/index.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type ProprLive, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
@@ -29,7 +29,7 @@ import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, 
 import { cleanDeskSettings, executorSettings } from "../feed.ts";
 import { PROPOSALS_KEY, ProposalStore, backToPending, claimProposal, finishProposal, type Proposal } from "../exec/approvals.ts";
 import { readModes } from "../engine/modes.ts";
-import { approveChange, screenOrders } from "../orders/screen.ts";
+import { approveChange, planStep, screenOrders } from "../orders/screen.ts";
 import { approveEngineProposal, orderClientOf, queueManualSend } from "../engine/approve.ts";
 import { agentResponse } from "../engine/index.ts";
 import { writeLadderDraft } from "../core/ladder.ts";
@@ -63,6 +63,7 @@ import { evalFeeds } from "../eval/service.ts";
 import { EvalStore } from "../eval/store.ts";
 import { ResearchError, researchModel, sdkStream } from "../research/claude.ts";
 import { parseTurns, simChat } from "../branches/chat.ts";
+import { deskHands, deskModel, runDesk, saidIn, type DeskDeps } from "../say/agent.ts";
 import { runScanJob, type ScanJobDeps } from "../scan-job.ts";
 import { askedEvent, fireRoutine, routineEnabled } from "../routine.ts";
 import type { Fetch } from "../http.ts";
@@ -95,7 +96,7 @@ import { listCases, readCases } from "../desk/cases.ts";
 import { gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { SETUP_TOOLS } from "../agent/setup-tools.ts";
 import { NotFound } from "../core/journal.ts";
-import { Refused, type TradeCtx } from "../core/propr.ts";
+import { proprPositions, Refused, type TradeCtx } from "../core/propr.ts";
 import { recordGate } from "../goals/gate-log.ts";
 import { getMacro, type MacroGate } from "../macro.ts";
 import { goalErrorResponse, goalService } from "../goals/service.ts";
@@ -277,12 +278,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return (m.gate as MacroGate | null | undefined) ?? null;
   };
   const askNow = deps.ask?.now ?? Date.now;
+  // The desk's agent runs tools as the agent API does, and plans on a real account as the owner's screen does.
+  const desk: DeskDeps = { invoke: (t, a, k) => agentApi.invoke(t, a, k, "web"), plan: async (t, a, account) => planStep(await screenCtx(), t, a, account) };
   const asks = askService({
     kv: journal.kv,
     env,
     fetch: deps.routineFetch,
     now: askNow,
-    handlers: askKinds({ research: { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, collectFn: deps.ask?.collectFn, goals, gate: liveGate, sim: { loadCandles: (c) => candleLoader()(c), now: askNow }, now: askNow }),
+    handlers: askKinds({ research: { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, collectFn: deps.ask?.collectFn, goals, gate: liveGate, sim: { loadCandles: (c) => candleLoader()(c), now: askNow }, desk, now: askNow }),
   });
   /** Asks the routine and answers the page: 202 with the running question, or in plain words why there is none. */
   const askRoutine = async <I,>(kind: AskKind, x: { subject?: string | null; question?: string | null; input: I }, extra: () => Promise<object> = async () => ({})): Promise<Response> => {
@@ -742,6 +745,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const p = url.searchParams.get("__path");
     if (p != null) return "/" + p.replace(/^\/+/, "");
     return url.pathname.replace(/^\/api\/server(?=\/|$)/, "") || "/";
+  }
+
+  /** The live stop of a plan's open trade on paper, for its page. Null when nothing is open or it can't be read. */
+  async function planStop(id: string): Promise<number | null> {
+    const p = (await goals.read(id)).plan;
+    if (!p?.positionId) return null;
+    const at = await screenCtx().then((c) => proprPositions(paperCtx(c), PAPER_ID)).catch(() => null);
+    return ((at as { positions?: Array<{ position_id: string; stop: number | null }> } | null)?.positions ?? []).find((x) => x.position_id === p.positionId)?.stop ?? null;
   }
 
   /** What the screen's orders run on: the server's env with the desk's saved settings (its pause among them) on top. */
@@ -1297,6 +1308,29 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!c.ok) return bad(c.error);
       return json(await branches.create(name, normalizeCoins(c.config)), 201);
     }
+    // The desk's agent (src/say/agent.ts): the owner's words in, an answer and the steps it did on paper or planned out.
+    if (path === "/api/desk-agent") {
+      if (method !== "POST") return bad("Method not allowed", 405);
+      const w = await who();
+      if (w.first === "off") return aiOff(w);
+      const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+      const turns = parseTurns(b?.messages);
+      if ("error" in turns) return bad(turns.error);
+      const account = typeof b?.account === "string" ? b.account.trim() : "";
+      const id = typeof b?.request_id === "string" ? b.request_id.trim() : "";
+      if (!account) return bad("account: which account this is for");
+      if (!id || id.length > 64) return bad("request_id: one per question, so a repeat never acts twice");
+      try {
+        return await apiOrRoutine(w, async () => {
+          const call = researchDeps?.messagesStream ?? sdkStream(apiKey(env)!, { kv: journal.kv, env });
+          return json(await runDesk(turns, { account, hands: deskHands(desk, { id, account, words: turns.at(-1)!.text, said: saidIn(turns) }), call, model: deskModel(env), now: Date.now }));
+        }, () => askRoutine("desk", { subject: "desk", question: turns.at(-1)!.text, input: { turns, account } }));
+      } catch (e) {
+        if (e instanceof LlmCapError) return bad(e.message, 429);
+        if (e instanceof ResearchError) return bad(e.message, 502);
+        throw e;
+      }
+    }
     // Simulate chat: Claude turns his words into branch configs and explains the replays (src/branches/chat.ts).
     if (path === "/api/branches/chat") {
       if (method !== "POST") return bad("Method not allowed", 405);
@@ -1653,7 +1687,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
             },
           );
         }
-        if (gid && !action && method === "GET") return json({ goal: await goals.view(gid), chat: await goals.chat(gid), chatEnabled: await aiOn(), ask: await asks.latest("goal", gid) });
+        if (gid && !action && method === "GET") return json({ goal: await goals.view(gid), stop: await planStop(gid), chat: await goals.chat(gid), chatEnabled: await aiOn(), ask: await asks.latest("goal", gid) });
         if (gid && !action && method === "DELETE") return (await goals.remove(gid), json({ ok: true }));
         if (gid && action === "revise" && method === "POST") return json(await goals.revise(gid, await req.json().catch(() => null), "operator"));
         if (gid && action === "chat" && method === "POST") {

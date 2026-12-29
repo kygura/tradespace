@@ -57,6 +57,14 @@ function postOnlyArg(v: unknown): boolean {
   throw new InputError("post_only: true or false");
 }
 
+/** `max_quantity` as sent. */
+function maxQtyArg(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  if (!(n > 0) || !Number.isFinite(n)) throw new InputError("max_quantity: above 0, in coins");
+  return n;
+}
+
 /** The intent a ladder input is, with the market facts the checks need (mid, ATR, venue decimals, a release blackout). */
 export function ladderIntent(x: LadderInput, market: { mid: number | null; szDecimals: number; atr1h: number | null; atrTf?: number | null; atr1d?: number | null; blackout: string | null }, accounts?: string[], claim?: StopAtCluster): Intent {
   const px = x.rungs?.length ? x.rungs.map((r) => ({ price: r.price, weight: r.weight })) : rungPrices(x.range_low, x.range_high, x.orders, market.szDecimals).map((price, i, all) => ({ price, weight: all.length > 1 ? 1 + (((x.skew ?? 1) - 1) * i) / (all.length - 1) : 1 }));
@@ -122,6 +130,7 @@ async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput
   const claim = clusterArg(raw.stop_at_cluster);
   const postOnly = postOnlyArg(raw.post_only);
   if (postOnly && (market || algo)) throw new InputError("post_only: only for limit orders");
+  const maxQty = maxQtyArg(raw.max_quantity);
   const f = ctx.fetch ?? fetch;
   const now = (ctx.now ?? Date.now)();
   const m = await marketOf(x.symbol, f);
@@ -134,7 +143,7 @@ async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput
   const gate = entryGate(now, calendar(), { coin: x.symbol });
   const limit = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, atr1d: atr(days), blackout: gate.blackout }, accounts, claim);
   const { entry: _none, ...unpriced } = limit;
-  const intent: Intent = { ...(market ? { ...unpriced, orderType: "market" as const } : limit), ...(algo ? { algo } : {}), ...(postOnly ? { postOnly: true as const } : {}), ...(ctx.screen ? { setup: SCREEN_SETUP } : {}), ...(ctx.screen?.maxSlipPct != null && market ? { maxSlipPct: ctx.screen.maxSlipPct } : {}) };
+  const intent: Intent = { ...(market ? { ...unpriced, orderType: "market" as const } : limit), ...(algo ? { algo } : {}), ...(postOnly ? { postOnly: true as const } : {}), ...(maxQty != null ? { maxQty } : {}), ...(ctx.paper && raw.exit === "owner" && !x.targets.length ? { exit: "owner" as const } : {}), ...(ctx.screen ? { setup: SCREEN_SETUP } : {}), ...(ctx.screen?.maxSlipPct != null && market ? { maxSlipPct: ctx.screen.maxSlipPct } : {}) };
 
   // From the screen an account on auto is held to a proposal, as one that asks first is.
   const outcomes = await runIntent(intent, { ...engineDeps(ctx), ...(ctx.screen ? {} : { origin: { agent: ctx.caller.name, keyId: ctx.caller.keyId } }) }, { preview: x.dry_run, ...(ctx.screen ? { maxMode: "approve" as const } : {}) });
