@@ -152,6 +152,8 @@ export interface ManualSetup {
   events: SetupEvent[];
   /** The ledger thesis it rests on (docs/THESIS.md); absent on setups from before the timing layer. */
   thesisId?: string | null;
+  /** The open narratives on its coin it comes from, by slug (docs/setups.md). Never read by anything that sends an order. */
+  narratives?: string[];
   /** What it waits for besides the price trigger: ledger checks and the trapped side breaking (src/desk/timing.ts). */
   timing?: SetupTiming | null;
   /** armed, triggered or stale, set by the watch each tick; null until first read. Never written by a client. */
@@ -206,6 +208,7 @@ const line = (max: number) => z.string().trim().min(1).max(max);
 const coin = z.string().trim().min(1).max(20).transform((s) => s.toUpperCase());
 const timeframe = z.enum(TIMEFRAMES).describe("The chart the setup is read and its stop drawn on: the desk measures the stop against this chart's ATR. Left out: the 1h ATR.");
 const accountIds = z.array(z.string().trim().min(1).max(80)).max(10);
+const slugs = z.array(z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,79}$/, "a narrative's slug"));
 const thesisId = z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9_.:-]+$/, "a ledger thesis id");
 /** A ledger check object (docs/THESIS.md), parsed by the ledger's own parser so the kinds and bounds stay one contract. */
 const timingCheck = z
@@ -251,8 +254,10 @@ export const SubmitSchema = z
     /** A price that kills the idea once it trades before entry (long: at or under, short: at or over). */
     invalidation_level: price.optional(),
     tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
-    /** Ids of live setups this one replaces, on any coin or side. A live setup on the same coin and side is replaced
-     * whether or not it is named here. */
+    /** The open narratives on this coin it comes from, by slug. They say why it exists and decide nothing. */
+    narratives: slugs.optional(),
+    /** Ids of live setups this one replaces, on any coin, side or chart. A live setup on the same coin, side and chart is
+     * replaced whether or not it is named here. */
     replaces: z.array(z.string().trim().min(1).max(20).transform((v) => v.toUpperCase())).max(10).default([]),
     arm: z.boolean().default(true),
     hydrate: z.boolean().default(true),
@@ -280,6 +285,7 @@ export const UpdateSchema = z
     accounts: accountIds.optional(),
     trigger: z.union([z.object({ op: z.enum(["above", "below"]), level: price }).strict(), z.null()]).optional(),
     thesis_id: z.union([thesisId, z.null()]).optional(),
+    narratives: slugs.optional(),
     timing: z.union([timingSchema, z.null()]).optional(),
     crowd: z.union([CrowdClaimSchema, z.null()]).optional(),
     stop_at_cluster: z.union([StopAtClusterSchema, z.null()]).optional(),
@@ -413,6 +419,7 @@ export function newSetup(raw: unknown, o: { now: number; by: string; key?: strin
     close: null,
     events: [],
     thesisId: x.thesis_id ?? null,
+    ...(x.narratives?.length ? { narratives: x.narratives } : {}),
     timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null,
     timingState: null,
     crowdClaim: x.crowd ?? null,
@@ -509,6 +516,7 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     decision: null,
     ...(newTrade ? { read: null, ...(o.key ? { armKey: o.key } : {}) } : {}),
     ...(x.thesis_id !== undefined ? { thesisId: x.thesis_id } : {}),
+    ...(x.narratives !== undefined ? { narratives: x.narratives } : {}),
     ...(x.timing !== undefined ? { timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null } : {}),
     ...(x.crowd !== undefined ? { crowdClaim: x.crowd } : {}),
     // It was written for the old stop.
@@ -713,7 +721,7 @@ export async function addSetup(kv: Kv, now: number, make: (taken: ReadonlySet<st
   });
 }
 
-/** A new setup replaces the live ones it names and every live one on the same coin and side: they go to cancelled,
+/** A new setup replaces the live ones it names and every live one on the same coin, side and chart: they go to cancelled,
  * marked with the new id, so stale rungs never stay live next to the newer plan. Two things it never does: an agent's
  * setup never retires one the owner submitted or armed, and one that is only logged never retires an armed or held one
  * (unless the owner names it). What was named and kept is said on the new setup. Open trades are never touched (the
@@ -726,8 +734,8 @@ export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { no
   const agent = isAgentKey(s.submitKey);
   const rest = items.map((x) => {
     if (x.id === s.id || !LIVE_STATES.includes(x.state)) return x;
-    // Two charts' plans on one coin and side are two plans.
-    const other = !!s.plan && !!x.plan && !x.conjecture && (s.timeframe ?? null) !== (x.timeframe ?? null);
+    // Two charts' setups on one coin and side are two setups. One with no chart is only told apart when the model wrote both.
+    const other = !x.conjecture && (s.timeframe ?? null) !== (x.timeframe ?? null) && ((!!s.plan && !!x.plan) || (!!s.timeframe && !!x.timeframe));
     if (!named.has(x.id) && (other || !(x.coin === s.coin && x.side === s.side))) return x;
     if ((o.only && !(x.accounts.length === 1 && x.accounts[0]!.toLowerCase() === o.only)) || (agent && ownersOwn(x)) || (s.state !== "armed" && x.state !== "logged" && (agent || !named.has(x.id)))) {
       kept.push(x.id);

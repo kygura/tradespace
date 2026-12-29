@@ -32,6 +32,21 @@ function actionOf(s: StepDo, p: PlanHead): Action {
 }
 const held = async (c: TradeCtx, coin: string, side: Side): Promise<Position | null> =>
   (((await proprPositions(c, PAPER_ID)) as { positions?: Position[] }).positions ?? []).find((p) => p.symbol === coin && p.side === side) ?? null;
+/** The running plan whose trade this is. */
+export async function planHolding(kv: TradeCtx["kv"], positionId: string): Promise<{ id: string; title: string } | null> {
+  const store = new GoalStore(kv);
+  for (const r of await store.index()) if (r.plan && r.plan !== "ended" && (await store.read(r.id))?.plan?.positionId === positionId) return { id: r.id, title: r.title };
+  return null;
+}
+/** What has the coin on this account, which holds one trade a coin (the engine's same_coin check); null when it is free.
+ * Plans are kept in `kv`, trades in the paper account's own store. */
+async function takenBy(kv: TradeCtx["kv"], c: TradeCtx, coin: string): Promise<{ by: string; words: string } | null> {
+  const pos = (((await proprPositions(c, PAPER_ID)) as { positions?: Position[] }).positions ?? []).find((p) => p.symbol === coin);
+  if (!pos) return null;
+  const plan = await planHolding(kv, pos.position_id);
+  return { by: pos.position_id, words: `the ${coin} ${pos.side} ${plan ? `of "${plan.title}"` : "already open"}` };
+}
+const ONE_TRADE = "An account holds one trade a coin.";
 const words = (e: unknown) => scrub(e instanceof Error ? e.message : String(e));
 
 const didWords = (s: StepDo, stop: number): string =>
@@ -40,6 +55,12 @@ const didWords = (s: StepDo, stop: number): string =>
 type Did = { words: string; note: string };
 /** Sends one step. Throws `Later` when nothing was sent and it can simply be tried again. */
 class Later extends Error {}
+/** The coin has another trade. The step isn't refused: it waits, and its conditions are looked at again. */
+class Taken extends Error {
+  constructor(readonly by: string, what: string) {
+    super(what);
+  }
+}
 async function send(c: TradeCtx, d: GoalDoc, s: StepDo, reason: string): Promise<Did> {
   const p = d.plan!;
   let r: Awaited<ReturnType<typeof resolve>>;
@@ -55,6 +76,7 @@ async function send(c: TradeCtx, d: GoalDoc, s: StepDo, reason: string): Promise
     if (p.side === "long" ? to <= plan.position.stop : to >= plan.position.stop) return { words: `The stop stayed at ${price(plan.position.stop)}`, note: `The step's own came to ${price(to)}, which is no tighter.` };
   }
   const out = (await runPlan(c, plan, false)) as { status?: string; reasons?: string[]; accounts?: Array<{ decision?: { qty?: number; riskUsd?: number } }> };
+  if (s.act === "open" && out.status === "refused" && out.reasons?.some((x) => x.includes("same_coin"))) throw new Taken("order", `an order on ${p.coin} that hasn't filled`);
   if (out.status === "refused" || out.status === "failed" || out.status === "error") throw new Refused(plainReasons(out.reasons ?? []).join(" ") || "The checks refused it.");
   const got = s.act === "open" ? out.accounts?.[0]?.decision : null;
   return { words: s.act === "open" && !got?.qty ? plan.words : got?.qty ? `${p.side === "long" ? "Bought" : "Sold"} ${got.qty} ${p.coin}, stop ${price(Number(plan.args.stop))}${got.riskUsd ? `, $${got.riskUsd.toFixed(2)} at risk` : ""}` : didWords(s, Number(plan.args.stop)), note: plan.notes.join(" ") };
@@ -62,10 +84,12 @@ async function send(c: TradeCtx, d: GoalDoc, s: StepDo, reason: string): Promise
 
 /** What the checks would say to the plan's first opening step at the market now, so that a stop no account takes is known
  * when the plan is written and not weeks later. Sends nothing. */
-export async function tryNow(c: TradeCtx, d: GoalDoc): Promise<string | null> {
+export async function tryNow(kv: TradeCtx["kv"], c: TradeCtx, d: GoalDoc): Promise<string | null> {
   const n = nextStep(d);
   if (!c.paper || n?.step.do.act !== "open") return null;
   try {
+    const taken = await takenBy(kv, c, d.plan!.coin);
+    if (taken) return `"${n.title}" would wait now for ${taken.words} to close. ${ONE_TRADE}`;
     const r = await resolve(c, actionOf(n.step.do, d.plan!), { account: PAPER_ID, text: n.title, extra: { reason: n.title } });
     if (!r.ok) return `"${n.title}" would be refused now: ${r.problem}`;
     const out = (await runPlan(c, r.plan, true)) as { status?: string; reasons?: string[]; accounts?: Array<{ decision?: { accepted?: boolean; reasons?: string[] } }> };
@@ -85,9 +109,9 @@ export async function carryOutPlans(kv: TradeCtx["kv"], c: TradeCtx): Promise<vo
 
   /** Changes the plan if it still is as it was read, and tells the reviews. */
   async function settle(id: string, fn: (d: GoalDoc) => { text: string; severity?: "low" | "medium" } | null): Promise<void> {
-    let said: ReturnType<typeof fn> = null;
-    const d = await store.mutate(id, (x) => (x?.plan && (said = fn(x)) ? { doc: x, value: x } : NO_CHANGE));
-    if (d !== NO_CHANGE && said) await planEvent(kv, d, at, (said as { text: string }).text, (said as { severity?: "low" | "medium" }).severity);
+    const said: { now?: ReturnType<typeof fn> } = {};
+    const d = await store.mutate(id, (x) => (x?.plan && (said.now = fn(x)) ? { doc: x, value: x } : NO_CHANGE));
+    if (d !== NO_CHANGE && said.now?.text) await planEvent(kv, d, at, said.now.text, said.now.severity);
   }
   const over = (d: GoalDoc, why: string) => {
     Object.assign(d.plan!, { state: "ended", endedAt: at, why });
@@ -161,9 +185,20 @@ export async function carryOutPlans(kv: TradeCtx["kv"], c: TradeCtx): Promise<vo
     let did: Did;
     try {
       if (s.act !== "open" && !p.positionId) throw new Refused(`no ${p.coin} ${p.side} of this plan is open.`);
-      if (s.act === "open" && !p.positionId && (await held(c, p.coin, p.side))) throw new Refused(`a ${p.coin} ${p.side} that isn't this plan's is already open here.`);
+      const taken = s.act === "open" ? await takenBy(kv, c, p.coin) : null;
+      if (taken) throw new Taken(taken.by, taken.words);
       did = await send(c, d, s, `Plan "${d.goal.title}": ${n.title}`);
     } catch (e) {
+      if (e instanceof Taken)
+        return settle(id, (x) => {
+          const y = x.nodes.find((y) => y.id === n.id)!.step!;
+          delete y.metAt;
+          delete y.actingAt;
+          if (x.plan!.heldBack === e.by) return { text: "" };
+          x.plan!.heldBack = e.by;
+          logged(x, at, `"${n.title}" was ready and waits for ${e.message} to close. ${ONE_TRADE}`);
+          return { text: `"${n.title}" was ready and waits for ${e.message} to close. ${ONE_TRADE}` };
+        });
       if (e instanceof Later) {
         await store.mutate(id, (x) => {
           const y = x?.nodes.find((y) => y.id === n.id)?.step;
@@ -183,6 +218,7 @@ export async function carryOutPlans(kv: TradeCtx["kv"], c: TradeCtx): Promise<vo
       y.step!.ran = { at, ...did };
       const h = x.plan!;
       h.lastStepAt = at;
+      delete h.heldBack;
       if (pos !== undefined) Object.assign(h, { positionId: pos?.position_id ?? null, entry: pos?.entry ?? null });
       logged(x, at, `${n.title}: ${did.words}`, [stepWords(s, h), ...(did.note ? [did.note] : [])]);
       return { text: `"${n.title}" is done: ${did.words}.` };
@@ -190,12 +226,14 @@ export async function carryOutPlans(kv: TradeCtx["kv"], c: TradeCtx): Promise<vo
   }
 
   const errors: string[] = [];
-  for (const row of await store.index()) {
-    if (!row.plan || row.plan === "ended") continue;
+  // The oldest first, so when two are ready for the same coin the one that has waited longer gets it.
+  const rows = (await store.index()).filter((r) => r.plan && r.plan !== "ended");
+  const since = new Map(await Promise.all(rows.map(async (r) => [r.id, (await store.read(r.id))?.plan?.startedAt ?? ""] as const)));
+  for (const { id } of rows.sort((a, b) => (since.get(a.id)! < since.get(b.id)! ? -1 : 1))) {
     try {
-      await one(row.id);
+      await one(id);
     } catch (e) {
-      errors.push(`${row.id}: ${words(e)}`);
+      errors.push(`${id}: ${words(e)}`);
     }
   }
   if (errors.length) throw new Error(errors.join("; "));

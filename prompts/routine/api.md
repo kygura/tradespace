@@ -53,7 +53,7 @@ Answers:
 
 ## Timeframes: `GET` and `PUT /api/v1/timeframes/<chart>`
 
-`GET` gives one chart's packet, for its reader's file only. `PUT` replaces that chart's last read with the reader's answer: `{"note","ideas":[...],"signals":[...]}`, fields as in `prompts/timeframes/reader.md`. No limit on ideas, 12000 characters in all. 400: the message names the field. Charts that are off are refused.
+`GET` gives one chart's packet, for its reader's file only. `PUT` replaces that chart's last read with the reader's answer: `{"note","ideas":[...],"signals":[...]}`, fields as in `prompts/timeframes/reader.md`. To an idea that comes from open narratives on its coin, add `"narratives":["<slug>"]`. No limit on ideas, 12000 characters in all. 400: the message names the field. Charts that are off are refused.
 
 ## Checks: `GET /api/v1/inbox/checks` and `POST /api/v1/inbox/<id>/check`
 
@@ -87,14 +87,15 @@ HTF covers 1d and 4h: the week's bias, key levels, what flips it. LTF covers 1h 
 `drafts` beside `markdown` holds the plans of several steps that follow from this view. One entry and one exit is not a draft: that is a setup, and the chart readers file those. A draft does nothing until the owner starts it, on paper.
 
 ```json
-{"drafts":[{"title":"<short name>","coin":"BTC","side":"short","timeframe":"1d","until":"<YYYY-MM-DD>","why":"<what in this view leads to it>","ends":[{"text":"<what proves it wrong>","check":{"kind":"price_vs_live","asset":"BTC","op":">","ref":"20d_high","close":"1d"}}],"steps":[{"title":"Start","do":{"act":"open","risk_pct":0.5,"stop":{"atr":1.5}},"waits":[{"text":"<what it waits for>","check":{"kind":"price_vs_live","asset":"BTC","op":"<","ref":"week_low","close":"1d"}}]},{"title":"Protect","do":{"act":"stop","stop":{"at":"entry"}},"waits":[{"text":"<what it waits for>","check":{"kind":"since_entry","op":">=","pct":5}}]}]}]}
+{"drafts":[{"title":"<short name>","coin":"BTC","side":"short","timeframe":"1d","until":"<YYYY-MM-DD>","why":"<what in this view leads to it>","narratives":["<slug>"],"ends":[{"text":"<what proves it wrong>","check":{"kind":"price_vs_live","asset":"BTC","op":">","ref":"20d_high","close":"1d"}}],"steps":[{"title":"Start","do":{"act":"open","risk_pct":0.5,"stop":{"atr":1.5}},"waits":[{"text":"<what it waits for>","check":{"kind":"price_vs_live","asset":"BTC","op":"<","ref":"week_low","close":"1d"}}]},{"title":"Protect","do":{"act":"stop","stop":{"at":"entry"}},"waits":[{"text":"<what it waits for>","check":{"kind":"since_entry","op":">=","pct":5}}]}]}]}
 ```
 
 - The shape and every kind of step and check are in the description of `desk_frame_write` and in `docs/plans.md`. The example shows the form only: coin, side, risk and percentages are yours to work out.
 - `timeframe`: 1w, 1d or 4h with the HTF view, 1h or 15m with the LTF view. Under 1d an `open` step needs `target_r`; on 1d and 1w it is refused.
 - No price, probability, odds or conviction in any text, and no `account` or `said`.
 - Leave `drafts` out when nothing about them changed. A list replaces the last one, so send every draft that still stands (`drafts` in `GET /api/v1/frames`), word for word when it hasn't changed. `[]` withdraws them all.
-- Don't draft on a coin that already has a running plan (`plan` in `GET /api/v1/goals`): change that one in its review.
+- A coin can have any number of drafts and plans at once, on any charts and both sides. Read `GET /api/v1/board` first: change a plan that already carries the idea in its review, and draft only a different idea. An account holds one trade a coin, so a plan waits while another has it. That is no reason to leave one out.
+- `narratives`: the slugs of the open narratives on that coin the plan comes from, or left out. One that isn't open on the coin is refused. A narrative gives a reason, never a side.
 - `drafts` in the answer says which are new, the same, withdrawn, or dropped by the owner. A dropped one stays off: don't reword it to bring it back.
 - 400 names the draft and the field, and nothing was written. Fix it once. If `drafts` itself is unknown or ignored, the server is older: leave it out.
 

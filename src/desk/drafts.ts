@@ -61,8 +61,9 @@ async function change(kv: Kv, f: Frame, fn: (d: DraftDoc) => DraftDoc | null): P
   throw new Error("the suggestions kept changing: try again");
 }
 
-/** Reads the drafts sent with a view, all or none. `tracked`: the coins the watch follows. */
-export async function parseDrafts(kv: Kv, frame: Frame, raw: unknown, tracked: readonly string[], now: number): Promise<Draft[]> {
+/** Reads the drafts sent with a view, all or none. `tracked`: the coins the watch follows.
+ * `storiesOk` throws on a narrative that isn't open on the coin. */
+export async function parseDrafts(kv: Kv, frame: Frame, raw: unknown, tracked: readonly string[], now: number, storiesOk: (slugs: readonly string[], coin: string) => Promise<void>): Promise<Draft[]> {
   if (!Array.isArray(raw)) throw new InputError("drafts: a list of plans, or leave it out to keep the ones there");
   if (JSON.stringify(raw).length > DRAFTS_MAX_CHARS) throw new InputError(`drafts: at most ${DRAFTS_MAX_CHARS} characters in all`);
   const at = new Date(now).toISOString();
@@ -76,6 +77,7 @@ export async function parseDrafts(kv: Kv, frame: Frame, raw: unknown, tracked: r
       const p = (await build(kv, frame, { at, plan }, now, PAPER)).plan!;
       if (viewOfChart(p.timeframe) !== frame) throw new InputError(`timeframe: the ${frame.toUpperCase()} view covers ${VIEW_CHARTS[frame].join(", ")}`);
       if (!tracked.includes(p.coin)) throw new InputError(`coin: the watch doesn't follow ${p.coin}. It follows ${tracked.join(", ")}`);
+      await storiesOk(p.narratives ?? [], p.coin);
       const rules = (list: unknown) => (Array.isArray(list) ? list : []).map((c: Raw) => c.check);
       const steps = (plan.steps as Raw[]).map((s) => [s.do, s.wait_days ?? 0, rules(s.waits)]);
       const key = createHash("sha256").update(JSON.stringify(sorted([p.coin, p.side, p.timeframe, p.on_end, plan.thesis_ref ?? null, rules(plan.ends), steps]))).digest("hex").slice(0, 16);
@@ -88,7 +90,8 @@ export async function parseDrafts(kv: Kv, frame: Frame, raw: unknown, tracked: r
   return out;
 }
 
-/** Puts the view's new list in place of the last one. The same draft stays as it was. */
+const names = (d: Draft) => JSON.stringify(d.plan.narratives ?? []);
+/** Puts the view's new list in place of the last one. The same draft stays as it was, but for the narratives it names. */
 export async function fileDrafts(kv: Kv, frame: Frame, sent: readonly Draft[], now: number): Promise<{ new: string[]; same: string[]; withdrawn: string[]; dropped: string[] }> {
   let out = { new: [] as string[], same: [] as string[], withdrawn: [] as string[], dropped: [] as string[] };
   await change(kv, frame, (doc) => {
@@ -96,14 +99,17 @@ export async function fileDrafts(kv: Kv, frame: Frame, sent: readonly Draft[], n
     const gone = doc.gone.filter((k) => sent.some((d) => d.key === k));
     // One whose last day has passed is new again when it comes back with a later one.
     const stands = (d: Draft | undefined) => (d && String(d.plan.until) >= day(new Date(now).toISOString()) ? d : undefined);
-    const items = sent.filter((d) => !gone.includes(d.key)).map((d) => stands(was.get(d.key)) ?? d);
+    const items = sent.filter((d) => !gone.includes(d.key)).map((d) => {
+      const old = stands(was.get(d.key));
+      return !old ? d : names(old) === names(d) ? old : { ...old, plan: { ...old.plan, narratives: d.plan.narratives ?? [] } };
+    });
     out = {
-      new: items.filter((d) => stands(was.get(d.key)) !== d).map((d) => d.id),
-      same: items.filter((d) => stands(was.get(d.key)) === d).map((d) => d.id),
+      new: items.filter((d) => !stands(was.get(d.key))).map((d) => d.id),
+      same: items.filter((d) => stands(was.get(d.key))).map((d) => d.id),
       withdrawn: doc.items.filter((d) => !sent.some((x) => x.key === d.key)).map((d) => d.id),
       dropped: sent.filter((d) => gone.includes(d.key)).map((d) => d.id),
     };
-    if (!out.new.length && !out.withdrawn.length && gone.length === doc.gone.length) return null;
+    if (!out.new.length && !out.withdrawn.length && gone.length === doc.gone.length && items.every((d) => was.get(d.key) === d)) return null;
     return { at: new Date(now).toISOString(), items, gone };
   });
   return out;

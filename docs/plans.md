@@ -39,7 +39,8 @@ step's. On a faster chart it needs a target, as a multiple of the way to the sto
 A stop only ever tightens. If the one there is already better, it stays.
 
 **No adding to a trade.** The engine keeps one trade per coin on every account (`same_coin`), so a second `open` is refused when the plan is
-written unless a `close` comes before it. Taking some off, moving the stop, getting out and going in again all work.
+written unless a `close` comes before it. A coin can have many plans, and one that is ready while another has the coin waits for it
+([setups.md](setups.md), "Two plans, one account"). Taking some off, moving the stop, getting out and going in again all work.
 
 ## How it runs
 
@@ -47,7 +48,8 @@ written unless a `close` comes before it. Taking some off, moving the stop, gett
    yes, and nothing opens while something that would end the plan can't be read.
 2. **The order loop** claims a step whose conditions hold, reads the levels, sizes it and sends it to the paper account. One more than 15
    minutes old goes back to waiting.
-3. **If a step is refused**, the plan pauses and says why. It isn't tried another way.
+3. **If a step is refused**, the plan pauses and says why. It isn't tried another way. A coin that already has a trade isn't a refusal: the
+   step waits, and its conditions are read again.
 4. **Reviews** come round daily, weekly or as you said, through the goals' own review queue. Claude reads the plan against live data and
    may change what is left of it.
 
@@ -108,7 +110,7 @@ gets out does what a waiting instruction does. Both then follow the account's mo
 
 ## Limits
 
-- One coin and one side per plan, and one running plan per coin. At most 12 steps, 366 days.
+- One coin and one side per plan. A coin can have any number of plans, on any charts and both sides. At most 12 steps, 366 days.
 - The account's own limits hold when a step runs. If a level is further away than the longest stop allowed, the step is refused and
   the plan pauses.
 - Steps trade at market. There is no TWAP or ladder inside a plan yet.

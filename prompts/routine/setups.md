@@ -31,7 +31,7 @@ Read each named setup with `GET /api/v1/inbox/<id>` (all live: `GET /api/v1/inbo
 
 `POST /api/v1/inbox/<id>/annotate`, when the story is worth keeping: `kind` narrative, data, risk or note; `view` supports, against or neutral; `text`; `sources`. `hold: true` stops the setup until the owner releases it.
 
-`POST /api/v1/inbox`, a setup of your own that waits for a level: `coin`, `side`, `entries`, `stop`, `targets`, `timeframe` (15m, 1h, 4h, 1d, 1w), `accounts`, `rationale`, `invalidation`, `thesis_id`, and `timing` `{"checks":[<thesis check objects>],"forced":true}` when it should wait for the trapped side to break. It is logged, not armed: the owner arms it, and the checker reads it first. Writing the same plan again changes nothing. The stop must clear one ATR of `timeframe`. On a 400 naming `timeframe` as unknown, send once more without it.
+`POST /api/v1/inbox`, a setup of your own that waits for a level: `coin`, `side`, `entries`, `stop`, `targets`, `timeframe` (15m, 1h, 4h, 1d, 1w), `accounts`, `rationale`, `invalidation`, `thesis_id`, `narratives` (slugs of the coin's open narratives it comes from, or left out) and `timing` `{"checks":[<thesis check objects>],"forced":true}` when it should wait for the trapped side to break. It is logged, not armed: the owner arms it, and the checker reads it first. It replaces the live one on the same coin, side and timeframe; another timeframe's stays. Writing the same plan again changes nothing. The stop must clear one ATR of `timeframe`. On a 400 naming `timeframe` as unknown, send once more without it.
 
 ## A stop at a cluster
 

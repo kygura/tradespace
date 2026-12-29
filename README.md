@@ -439,6 +439,7 @@ They act on the store the environment names, so run them on the server for produ
 | `goal_create` | `POST /api/v1/goals` `{title, statement?}` | journal:write |
 | `goal_revise` | `POST /api/v1/goals/:id/revise` `{reason, ops:[...]}` | journal:write |
 | `verdicts_list` | `GET /api/v1/verdicts?graded=1&days=&brief=1` | journal:read |
+| `setups_board` | `GET /api/v1/board?coin=BTC`: every coin's views, narratives, setups and plans | journal:read |
 | `setups_inbox`, `setup_get` | `GET /api/v1/inbox?state=live`, `GET /api/v1/inbox/:id` | journal:read |
 | `setup_submit`, `setup_update` | `POST /api/v1/inbox`, `PATCH /api/v1/inbox/:id` | journal:write |
 | `plan_checks`, `checker_score` | `GET /api/v1/inbox/checks`, `GET /api/v1/inbox/checker` | journal:read |

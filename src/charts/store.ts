@@ -67,6 +67,8 @@ const IdeaRead = z.strictObject({
   target: price.nullable().optional(),
   kills: line(300),
   why: line(600),
+  /** The open narratives on the coin it comes from, by slug (docs/setups.md). */
+  narratives: z.array(z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,79}$/)).optional(),
 });
 const ReadBody = z.strictObject({ note: line(600), ideas: z.array(IdeaRead), signals: z.array(line(200)).optional() });
 export type ChartIdeaRead = z.infer<typeof IdeaRead>;

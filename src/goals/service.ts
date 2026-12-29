@@ -59,6 +59,12 @@ const slug = (s: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "goal";
 
+/** What makes two plans the same one: the trade, its steps and what ends it. Its words, reasons and last day may differ. */
+const sameRules = (d: GoalDoc) => {
+  const p = d.plan!;
+  return JSON.stringify([p.account, p.coin, p.side, p.timeframe, p.on_end, d.nodes.find((n) => n.id === p.thesisNode)!.checks.map((c) => c.check), d.nodes.filter((n) => n.step).map((n) => [n.step!.do, n.step!.wait_days, n.checks.map((c) => c.check)])]);
+};
+
 export function goalService(kv: Kv, now: () => number = Date.now) {
   const store = new GoalStore(kv);
   const iso = () => new Date(now()).toISOString();
@@ -92,7 +98,7 @@ export function goalService(kv: Kv, now: () => number = Date.now) {
     }
     const at = iso();
     const id = `${slug(p.title)}-${randomBytes(2).toString("hex")}`;
-    const head: PlanHead = { account: x.account, coin: p.coin, side: p.side, timeframe: p.timeframe, until: p.until, on_end: p.on_end, state: "running", startedAt: at, riskPct: 0, thesisNode: "n1", thesisId, positionId: x.open?.positionId ?? null, entry: x.open?.entry ?? null, lastStepAt: null, ...(x.view ? { view: x.view } : {}) };
+    const head: PlanHead = { account: x.account, coin: p.coin, side: p.side, timeframe: p.timeframe, until: p.until, on_end: p.on_end, state: "running", startedAt: at, riskPct: 0, thesisNode: "n1", thesisId, positionId: x.open?.positionId ?? null, entry: x.open?.entry ?? null, lastStepAt: null, ...(p.narratives.length ? { narratives: p.narratives } : {}), ...(x.view ? { view: x.view } : {}) };
     const r = applyRevision({ ...emptyGoal(id, p.title, p.said, at), plan: head }, { reason: x.view ? `Started from the ${x.view.frame.toUpperCase()} view` : "Plan written from what you said", ops }, author, at);
     r.doc.plan!.riskPct = riskOf(r.doc);
     // The first entry of its log is the plan as it was asked for.
@@ -110,7 +116,7 @@ export function goalService(kv: Kv, now: () => number = Date.now) {
     /** A new, empty goal. Its id is made from the title unless one is given. */
     async create(raw: unknown, author: GoalAuthor, id?: string): Promise<GoalDoc> {
       const { title, statement } = parseNewGoal(raw);
-      if ((await store.index()).length >= GOAL_LIMITS.goals) throw new GoalInputError(`at most ${GOAL_LIMITS.goals} goals; drop one first`);
+      if ((await store.index()).filter((r) => !r.plan).length >= GOAL_LIMITS.goals) throw new GoalInputError(`at most ${GOAL_LIMITS.goals} goals; drop one first`);
       const gid = id ?? `${slug(title)}-${randomBytes(2).toString("hex")}`;
       const at = iso();
       const out = await store.mutate(gid, (doc) => {
@@ -125,16 +131,15 @@ export function goalService(kv: Kv, now: () => number = Date.now) {
 
     buildPlan,
 
-    /** Saves a plan (buildPlan), all or none. One running plan a coin and account. */
+    /** Saves a plan (buildPlan), all or none. A coin may have any number, on any charts and either side; only the very same
+     * one twice is refused. */
     async createPlan(raw: unknown, author: GoalAuthor, x: PlanStart): Promise<GoalDoc> {
       const fresh = await buildPlan(raw, author, x);
-      const { coin } = fresh.plan!;
       const id = fresh.goal.id;
       const rows = await store.index();
-      if (rows.length >= GOAL_LIMITS.goals) throw new GoalInputError(`at most ${GOAL_LIMITS.goals} goals; drop one first`);
       for (const r of rows.filter((r) => r.plan && r.plan !== "ended")) {
-        const other = (await store.read(r.id))?.plan;
-        if (other?.coin === coin && other.account === x.account) throw new GoalInputError(`"${r.title}" (${r.id}) is already a plan on ${coin} here: change it, or end it first`);
+        const other = await store.read(r.id);
+        if (other?.plan && sameRules(other) === sameRules(fresh)) throw new GoalInputError(`"${r.title}" (${r.id}) already runs with the same steps and the same end`);
       }
       const out = await store.mutate(id, (doc) => {
         if (doc) throw new GoalInputError(`goal ${id} already exists`);
@@ -169,7 +174,7 @@ export function planWords(d: GoalDoc) {
   const p = d.plan!;
   const steps = d.nodes.filter((n) => n.step);
   return {
-    id: d.goal.id, title: d.goal.title, account: p.account, state: p.state, ...(p.why ? { why: p.why } : {}), coin: p.coin, side: p.side, timeframe: p.timeframe, until: p.until, risk_pct: p.riskPct,
+    id: d.goal.id, title: d.goal.title, account: p.account, state: p.state, ...(p.why ? { why: p.why } : {}), coin: p.coin, side: p.side, timeframe: p.timeframe, ...(p.narratives ? { narratives: p.narratives } : {}), until: p.until, risk_pct: p.riskPct,
     at_the_end: p.on_end === "keep" ? "the trade stays, with its stop" : "the trade is closed",
     ends_if: d.nodes.find((n) => n.id === p.thesisNode)!.checks.map((c) => thesisCheckText(c.check)),
     steps: steps.map((n) => ({ id: n.id, title: n.title, does: stepWords(n.step!.do, p), waits_for: [...(n.step!.wait_days ? [`${n.step!.wait_days} days after the step before`] : []), ...n.checks.map((c) => thesisCheckText(c.check))], status: n.status, ...(n.step!.ran ? { ran: n.step!.ran } : {}) })),

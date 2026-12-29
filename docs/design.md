@@ -75,11 +75,11 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   the desk's list. The hours their own market is closed are shaded and the header says when it opens (`lib/hours.ts`, with
   the holidays to renew each December). Six timeframes stay in the row and five wait behind More, with the log scale and
   full screen. Funding is a view of its own beside Price.
-- **Setups** (`/research/setups`, [setups.md](setups.md)). Research opens on it. A panel for the HTF view and one for the LTF
-  view: its read in a sentence or two, the whole of it folded, then one row for each setup that follows from it, whatever store
-  runs it (`lib/board.ts`). A row says the coin, side and chart, what happens next, and where it stands. What needs him comes
-  first, then trades that are on, those waiting and those suggested. Setups with no chart come after both views, then ended
-  ones, the coin theses and the checker's score.
+- **Setups** (`/research/setups`, [setups.md](setups.md)). Research opens on it. One panel a coin, the one that
+  needs him first: its thesis and the narratives its setups come from, then the HTF view and the LTF view of it, with a row for
+  each setup under them, whatever store runs it (`lib/board.ts`). A row says its name, side and chart, what happens next and where it
+  stands. One held back by the coin's trade names the plan it waits for. After the coins: both views in full, coins with a
+  narrative or thesis and nothing set up, ended setups, theme theses and the checker's score.
 - **A plan** (a setup with several steps; `GoalPlan.tsx`, [plans.md](plans.md)). The top says how the trade is doing in percent since the
   entry, what waits for a yes and what happens next, beside its candles (`charts/PlanChart.tsx`): the entry, the stop, the next
   step, what ends it, and a number where each step was done. Those prices are worked out when it is drawn

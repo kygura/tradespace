@@ -62,6 +62,10 @@ export type PlanHead = {
   pausedBy?: "owner" | "claude" | "desk";
   why?: string;
   endedAt?: string;
+  /** The open narratives on its coin that it comes from, by slug. They say why it exists. They never open, change or end it. */
+  narratives?: string[];
+  /** The trade that had its coin when a step to open came up, so that is logged once and not every few minutes. */
+  heldBack?: string;
   /** The view that suggested it, and when. Absent on a plan the owner asked for in words. */
   view?: { frame: "htf" | "ltf"; at: string };
 };
@@ -146,12 +150,20 @@ export function plainText(s: string, field: string): void {
   if (/\b(probabilit|conviction|confiden(t|ce)|likelihood|odds)|\d\s?% (chance|likely)/i.test(s)) fail(field, "no probability, odds or conviction in a plan");
 }
 
+/** The narratives something comes from, as slugs. Whether each is open on the coin is checked by whoever can read them
+ * (src/desk/stories.ts). */
+export function parseNarrativeSlugs(x: unknown): string[] {
+  if (x === undefined) return [];
+  if (!Array.isArray(x) || x.some((s) => typeof s !== "string" || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(s))) return fail("narratives", "a list of narrative slugs, or left out");
+  return [...new Set(x as string[])];
+}
+
 export type PlanInput = {
-  title: string; said: string; coin: string; side: Side; timeframe: Timeframe; until: string; on_end: "keep" | "close"; review: unknown; why: string; thesis_ref: unknown; ends: unknown;
+  title: string; said: string; coin: string; side: Side; timeframe: Timeframe; until: string; on_end: "keep" | "close"; review: unknown; why: string; thesis_ref: unknown; narratives: string[]; ends: unknown;
   steps: Array<{ title: unknown; why: unknown; do: unknown; wait_days: unknown; waits: unknown }>;
 };
 export function parsePlan(raw: unknown, now: number): PlanInput {
-  const o = strict(raw, "plan", ["account", "title", "said", "coin", "side", "timeframe", "until", "on_end", "review", "why", "thesis_ref", "ends", "steps"]);
+  const o = strict(raw, "plan", ["account", "title", "said", "coin", "side", "timeframe", "until", "on_end", "review", "why", "thesis_ref", "narratives", "ends", "steps"]);
   const text = (k: string, max: number) => (typeof o[k] === "string" && o[k].trim() && o[k].trim().length <= max ? o[k].trim() : fail(k, `text up to ${max} characters`));
   if (typeof o.coin !== "string" || !/^[A-Za-z0-9]{1,20}$/.test(o.coin.trim())) fail("coin", "a coin like BTC");
   if (o.side !== "long" && o.side !== "short") fail("side", "long or short");
@@ -161,7 +173,7 @@ export function parsePlan(raw: unknown, now: number): PlanInput {
   if (o.on_end !== undefined && o.on_end !== "keep" && o.on_end !== "close") fail("on_end", "keep or close");
   return {
     title: text("title", 160), said: text("said", 1500), coin: (o.coin as string).trim().toUpperCase(), side: o.side as Side, timeframe: o.timeframe as Timeframe, until: untilOf(o.until, now),
-    on_end: (o.on_end as "keep" | undefined) ?? "keep", review: o.review, why: text("why", 2000), thesis_ref: o.thesis_ref, ends: o.ends,
+    on_end: (o.on_end as "keep" | undefined) ?? "keep", review: o.review, why: text("why", 2000), thesis_ref: o.thesis_ref, narratives: parseNarrativeSlugs(o.narratives), ends: o.ends,
     steps: (o.steps as unknown[]).map((s, i) => strict(s, `steps[${i}]`, ["title", "why", "do", "wait_days", "waits"]) as PlanInput["steps"][number]),
   };
 }

@@ -31,7 +31,7 @@ How you work:
 - You never place orders. Never invent facts, prices or dates: use the live check values and the gate below, what he says, and what is in the tree. When you need a number you do not have, say so.
 - Keep node titles short and concrete. Bodies carry the reasoning in a few sentences. Do not restate the whole tree back to him.
 
-A goal with \`plan\` is one the desk carries out by itself, on the paper account (docs/plans.md). Its steps are action nodes with \`step\`. Change them with add_node {kind: "action", ..., step: {do, wait_days?}, checks: what it waits for, before?: step id}, update_node {node, step}, update_node {node, status: "dropped"}, and update_plan {until?, on_end?, state?: running|paused|ended}. A step that has run stays as it was. ${PLAN_SHAPE}
+A goal with \`plan\` is one the desk carries out by itself, on the paper account (docs/plans.md). Its steps are action nodes with \`step\`. Change them with add_node {kind: "action", ..., step: {do, wait_days?}, checks: what it waits for, before?: step id}, update_node {node, step}, update_node {node, status: "dropped"}, and update_plan {until?, on_end?, state?: running|paused|ended, narratives?: [slug]}. A step that has run stays as it was. ${PLAN_SHAPE}
 Only a goal with \`plan\` takes steps. A new plan is written in "Ask the desk".
 
 ${REVISE_TOOL_NAME} takes {reason, ops}. Ops, applied in order, all or none:

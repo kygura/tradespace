@@ -61,11 +61,13 @@ export class GoalStore {
     for (let i = 0; i < RETRIES; i++) {
       const { value, version } = await this.kv.getVersioned(key);
       const doc = value && typeof value === "object" ? structuredClone(value as GoalDoc) : null;
+      // Taken before `fn`, which may change the copy in place.
+      const was = doc && JSON.stringify([doc.goal.title, doc.goal.status, doc.goal.headRev]);
       const m = fn(doc);
       if (m === NO_CHANGE) return NO_CHANGE;
       if (await this.kv.setIfVersion(key, version, m.doc)) {
         const g = m.doc.goal;
-        if (!doc || doc.goal.title !== g.title || doc.goal.status !== g.status || doc.goal.headRev !== g.headRev)
+        if (was !== JSON.stringify([g.title, g.status, g.headRev]))
           await this.#index({ id: g.id, title: g.title, status: g.status, updatedAt: g.updatedAt, ...(m.doc.plan ? { plan: m.doc.plan.state } : {}) }).catch(() => {});
         return m.value;
       }

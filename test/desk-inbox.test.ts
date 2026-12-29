@@ -538,6 +538,14 @@ describe("one live plan per coin and side", () => {
     expect(na!.replacedBy).toBe(b.id);
     expect(na!.events.at(-1)!.what).toBe(`replaced by ${b.id}`);
   });
+  test("another chart is another setup, the owner's own too; the same chart still replaces", async () => {
+    const kv = new MemoryKv();
+    const put = (timeframe?: string) => tool("setup_submit").run({ ...PLAN, ...(timeframe ? { timeframe } : {}) }, ctx(kv)) as Promise<ManualSetup>;
+    const [d, h] = [await put("1d"), await put("1h")];
+    const h2 = await put("1h");
+    const state = Object.fromEntries((await items(kv)).map((x) => [x.id, x.state]));
+    expect([state[d.id], state[h.id], state[h2.id]]).toEqual(["armed", "cancelled", "armed"]);
+  });
   test("the other side and other coins stay live", async () => {
     const kv = new MemoryKv();
     await tool("setup_submit").run({ ...PLAN }, ctx(kv));

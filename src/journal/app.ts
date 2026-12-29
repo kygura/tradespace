@@ -87,6 +87,7 @@ import { wakeConfig } from "../watch/wake.ts";
 import { frameCadence, framesDeadline, framesVersion, readFrames, readSources } from "../desk/frames.ts";
 import { buildId, nextAfter, notModified, queryPart, withEtag } from "./etag.ts";
 import { readBoard } from "../desk/board.ts";
+import { stories } from "../desk/stories.ts";
 import { draftToStart, takeOff } from "../desk/drafts.ts";
 import { startPlan } from "../goals/start.ts";
 import { readdir } from "node:fs/promises";
@@ -1534,7 +1535,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return withEtag(json({ frames, sources }), tag, framesDeadline(frames, cadence, sources, now));
     }
     // The Setups page (docs/setups.md): both views and what follows from each, and the two presses on a suggestion.
-    if (path === "/api/board" && method === "GET") return json(await readBoard(journal.kv, frameCadence(env), deps.agent?.now?.() ?? Date.now()));
+    if (path === "/api/board" && method === "GET") return json(await readBoard(journal.kv, frameCadence(env), deps.agent?.now?.() ?? Date.now(), await stories(env, deps.agent?.fetch ?? fetch)));
     const dm = /^\/api\/board\/drafts\/([a-z0-9-]+)\/(start|drop)$/.exec(path);
     if (dm && method === "POST") {
       const [, id, act] = dm as unknown as [string, string, "start" | "drop"];

@@ -4134,16 +4134,87 @@ button.book-row:focus-visible {
 .view details[open] > summary {
   margin-bottom: 8px;
 }
-.setup-rows {
+.views > .view + .view {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.view h3,
+.asset-view h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.view h3 > span,
+.asset-view h3 > span {
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+.asset-view h3 {
+  padding: 8px var(--panel-pad);
+  background: var(--color-hover);
+}
+.asset-view + .asset-view,
+.behind + .asset-view {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.behind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 32px;
+  padding: 12px var(--panel-pad) 14px;
+}
+.behind p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.behind p > span,
+.behind summary {
+  color: var(--color-text-secondary);
+}
+.behind summary {
+  width: fit-content;
+}
+.behind ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.setup-none {
-  margin: 0;
-  padding: 12px var(--panel-pad);
-  border-top: 1px solid var(--color-border-subtle);
+.behind details[open] > ul {
+  margin-top: 8px;
+}
+.behind small,
+.setup-next small {
+  display: block;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
+}
+.asset-quiet {
+  padding-top: 12px;
+}
+.asset-quiet > b {
+  padding-inline: var(--panel-pad);
+  font-weight: 600;
+}
+.asset-quiet > .behind {
+  padding-top: 6px;
+}
+.asset-quiet + .asset-quiet {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.setup-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .panel-body > .setup-rows:first-child > li:first-child {
   border-top: 0;
@@ -4157,6 +4228,7 @@ button.book-row:focus-visible {
   border-top: 1px solid var(--color-border-subtle);
 }
 .setup-what,
+.setup-kind,
 .setup-stands {
   display: flex;
   flex-wrap: wrap;
@@ -4182,7 +4254,12 @@ button.book-row:focus-visible {
   position: absolute;
   inset: 0;
 }
+.setup-kind {
+  color: var(--color-text-secondary);
+}
 .setup-next {
+  display: grid;
+  gap: 2px;
   grid-column: 1 / -1;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -4215,6 +4292,14 @@ button.book-row:focus-visible {
   }
 }
 @media (min-width: 900px) {
+  .views {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .views > .view + .view {
+    border-top: 0;
+    border-left: 1px solid var(--color-border-subtle);
+  }
   .setup-row {
     grid-template-columns: 230px minmax(0, 1fr) minmax(170px, auto);
     align-items: baseline;

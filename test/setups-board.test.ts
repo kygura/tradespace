@@ -11,7 +11,9 @@ import { MemoryKv } from "../src/journal/store.ts";
 import { PAPER_ID, paperKv } from "../src/paper/kv.ts";
 import { STANDING_KEY } from "../src/say/waiting.ts";
 import { TIMEFRAMES } from "../src/timeframe.ts";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 type Row = Record<string, any>;
 const DAY = 86_400_000;
@@ -123,11 +125,6 @@ describe("plans a view suggests", () => {
     expect((await d.write([r.drafts.htf[0].plan])).drafts.same).toHaveLength(1);
   });
 
-  test("the prompt's example is one the desk takes", async () => {
-    const md = readFileSync(new URL("../prompts/routine/api.md", import.meta.url), "utf8");
-    const x = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(md.slice(md.indexOf("### Drafts")))![1]!.replaceAll("<YYYY-MM-DD>", day(30))) as Row;
-    expect((await desk().write(x.drafts)).drafts.new).toHaveLength(1);
-  });
 });
 
 describe("the page's one read", () => {
@@ -146,5 +143,84 @@ describe("the page's one read", () => {
     expect(b.drafts).toHaveLength(1);
     expect(b.waiting).toEqual([expect.objectContaining({ id: "w1", positionId: "p" })]);
     expect(b.waiting[0]).not.toHaveProperty("action");
+  });
+});
+
+describe("the tree: coin, view, narratives, setups (docs/setups.md)", () => {
+  const story = (slug: string, over: Row = {}) => ({ slug, title: `Story ${slug}`, status: "open", assets: [{ symbol: "BTC", ifYes: "down" }], expectedBy: day(9), ...over });
+  const told = (list: Row[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "stories-"));
+    for (const n of list) writeFileSync(join(dir, `${n.slug}.json`), JSON.stringify({ ...n, category: "macro", question: "Does it happen?", odds: 0.5, horizon: "days", oddsHistory: [{ at: new Date(NOW - DAY).toISOString(), odds: 0.5, note: "opened" }], updatedAt: new Date(NOW - DAY).toISOString(), openedAt: new Date(NOW - DAY).toISOString() }));
+    return dir;
+  };
+  const with_ = (list: Row[]) => {
+    const d = desk();
+    (d.ctx as { env: Row }).env = { RADAR_NARRATIVES_DIR: told(list) };
+    const run = (name: string, a: Row) => TOOLS.find((t) => t.name === name)!.run(a, d.ctx) as Promise<Row>;
+    return { ...d, run, coin: async (c: string) => ((await run("setups_board", {})).assets as Row[]).find((x) => x.coin === c) };
+  };
+  const SETUP = { coin: "BTC", side: "long", entries: [100], stop: 90, targets: [130], rationale: "r", invalidation: "i" };
+
+  test("one coin holds setups and plans of both sides, on both views, each with the narratives it comes from", async () => {
+    const d = with_([story("a-hike"), story("b-flow"), story("c-other", { assets: [{ symbol: "SOL", ifYes: "up" }] })]);
+    await d.write([draft({ narratives: ["a-hike"] })], "htf", MD.replace("No side.", "BTC: BIAS short under the range."));
+    await d.run("setup_submit", { ...SETUP, timeframe: "1h", narratives: ["b-flow"] });
+    await d.run("setup_submit", { ...SETUP, timeframe: "4h" });
+    const btc = (await d.coin("BTC"))!;
+    expect(btc.htf.bias).toBe("short");
+    expect(btc.htf.setups.map((x: Row) => [x.kind, x.side, x.from ?? null]).sort()).toEqual([["setup", "long", null], ["suggestion", "short", ["a-hike"]]]);
+    expect(btc.ltf.setups.map((x: Row) => [x.kind, x.side, x.from])).toEqual([["setup", "long", ["b-flow"]]]);
+    expect(btc.narratives.map((n: Row) => n.slug).sort()).toEqual(["a-hike", "b-flow"]);
+    expect((await d.coin("SOL"))!).toMatchObject({ narratives: [{ slug: "c-other", ifYes: "up", open: true }], htf: { setups: [] } });
+    // A story's odds are for the page that tracks it. They never sit beside a setup.
+    expect(JSON.stringify(btc)).not.toContain("odds");
+  });
+  test("a narrative has to be open on the coin when it is named, on every way in", async () => {
+    const d = with_([story("a-hike"), story("done", { status: "resolved", outcome: "yes" }), story("sol", { assets: [{ symbol: "SOL", ifYes: "up" }] })]);
+    for (const slug of ["done", "sol", "made-up"]) {
+      await expect(d.run("setup_submit", { ...SETUP, narratives: [slug] })).rejects.toThrow(/open narrative on BTC\. Open on it: a-hike/);
+      await expect(d.write([draft({ narratives: [slug] })])).rejects.toThrow(/open narrative on BTC/);
+      await expect(d.run("timeframe_write", { timeframe: "4h", note: "n", ideas: [{ coin: "BTC", narratives: [slug] }] })).rejects.toThrow(/open narrative on BTC/);
+    }
+  });
+  test("a narrative that is over leaves what came from it standing, and still has its name", async () => {
+    const d = with_([story("a-hike")]);
+    await d.write([draft({ narratives: ["a-hike"] })]);
+    (d.ctx as { env: Row }).env = { RADAR_NARRATIVES_DIR: told([story("a-hike", { status: "resolved", outcome: "no" }), story("old", { status: "resolved", outcome: "no" })]) };
+    const btc = (await d.coin("BTC"))!;
+    expect(btc.htf.setups).toHaveLength(1);
+    expect(btc.narratives).toMatchObject([{ slug: "a-hike", open: false }]);
+  });
+  test("the same draft with other narratives keeps its id and date; what was stored before has none and still shows", async () => {
+    const d = with_([story("a-hike")]);
+    await d.write([draft()]);
+    const [was] = await d.stands();
+    expect((await d.coin("BTC"))!.htf.setups[0].from).toBeUndefined();
+    d.st.now += DAY / 24;
+    const r = await d.write([draft({ narratives: ["a-hike"] })]);
+    const [is] = await d.stands();
+    expect([r.drafts.same, is!.id, is!.at, is!.goal.plan!.narratives]).toEqual([[was!.id], was!.id, was!.at, ["a-hike"]]);
+  });
+  test("a chart's read names them too: only they change on the same idea, and a read that names none leaves them", async () => {
+    const d = with_([story("a-hike"), story("b-flow")]);
+    const idea = { coin: "BTC", side: "short", setup: "range edge", state: "waiting", condition: "Price comes back.", trigger: null, entry: 100, stop: 110, target: 80, kills: "A close over it.", why: "It stalled." };
+    const read = async (narratives?: string[]) => {
+      const r = await d.run("timeframe_write", { timeframe: "4h", note: "n", ideas: [{ ...idea, ...(narratives ? { narratives } : {}) }] });
+      return [r.plans[0].is, (await d.coin("BTC"))!.htf.setups[0].from];
+    };
+    expect([await read(["a-hike"]), await read(["b-flow"]), await read()]).toEqual([["new", ["a-hike"]], ["same", ["b-flow"]], ["same", ["b-flow"]]]);
+  });
+  test("a plan's narratives can be changed later, to open ones only", async () => {
+    const d = with_([story("a-hike")]);
+    const g = await goalService(d.kv, () => NOW).createPlan({ ...draft(), said: "short it" }, "agent", { account: PAPER_ID, open: null });
+    const name = (slug: string) => d.run("goal_revise", { id: g.goal.id, reason: "r", ops: [{ op: "update_plan", narratives: [slug] }] });
+    await expect(name("nope")).rejects.toThrow(/not an open narrative/);
+    expect(((await name("a-hike")).changes as string[]).join()).toContain("comes from a-hike");
+    expect((await d.coin("BTC"))!.htf.setups[0]).toMatchObject({ kind: "plan", from: ["a-hike"] });
+  });
+  test("the prompt's example is one the desk takes", async () => {
+    const md = readFileSync(new URL("../prompts/routine/api.md", import.meta.url), "utf8");
+    const x = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(md.slice(md.indexOf("### Drafts")))![1]!.replaceAll("<YYYY-MM-DD>", day(30)).replaceAll("<slug>", "a-hike")) as Row;
+    expect((await with_([story("a-hike")]).write(x.drafts)).drafts.new).toHaveLength(1);
   });
 });
