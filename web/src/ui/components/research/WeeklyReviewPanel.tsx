@@ -13,11 +13,11 @@ import type { Research } from './useResearch'
 const REVIEW_TERMS: readonly Term[] = [
   ['Trades', 'trades closed in the week, both accounts.'],
   ['Total R / Average R', 'the sum and the mean of the closed trades’ R multiples. R is the result over what the trade risked at its stop.'],
-  ['Plans', 'plans written in the week: saved, placed (logged as a trade) and refused (asked to place, a check said no).'],
+  ['Tickets', 'tickets written in the week: saved, placed (logged as a trade) and refused (asked to place, a check said no).'],
   ['Stop-outs', 'trades closed at a loss, each of which started a cooldown.'],
-  ['Overrides', 'positions recorded as “I already entered it” rather than placed from a plan.'],
+  ['Overrides', 'positions recorded as “I already entered it” rather than placed from a ticket.'],
   ['Against your thesis', 'trades whose side went against the thesis you had written for the coin.'],
-  ['By plan research', 'closed trades grouped by what the research said about their plan when it was written: supported, challenged, mixed, or none.'],
+  ['By ticket research', 'closed trades grouped by what the research said about their ticket when it was written: supported, challenged, mixed, or none.'],
   ['Evidence', 'the trades, notes or numbers a finding rests on.'],
 ]
 
@@ -64,7 +64,7 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
         <MetricStat label="Win rate" value={wr != null ? `${fmt(wr, 0)}%` : '—'} />
         <MetricStat label="Total R" value={rMult(n.total_r)} deltaPositive={n.total_r == null || n.total_r === 0 ? null : n.total_r > 0} />
         <MetricStat label="Average R" value={rMult(n.avg_r)} />
-        <MetricStat label="Plans" value={`${n.plans?.saved ?? 0} saved`} delta={`${n.plans?.placed ?? 0} placed · ${n.plans?.refused ?? 0} refused`} />
+        <MetricStat label="Tickets" value={`${n.plans?.saved ?? 0} saved`} delta={`${n.plans?.placed ?? 0} placed · ${n.plans?.refused ?? 0} refused`} />
         <MetricStat label="Stop-outs" value={String(n.stop_outs ?? 0)} />
         <MetricStat label="Overrides" value={String(n.overrides ?? 0)} />
       </div>
@@ -80,7 +80,7 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
           <DataTable columns={groupCols('Trades')} rows={context} rowKey={(g) => g.id} />
         </SmallTable>
         {byResearch && (
-          <SmallTable title="By plan research">
+          <SmallTable title="By ticket research">
             <DataTable columns={groupCols('Research')} rows={byResearch} rowKey={(g) => g.id} emptyLabel={<Quiet>No closed trades this week.</Quiet>} />
           </SmallTable>
         )}

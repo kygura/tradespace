@@ -159,8 +159,8 @@ describe('plan research', () => {
   }
 
   test('stance in words', () => {
-    expect(stanceLabel('supports')).toBe('Research supports the plan')
-    expect(stanceLabel('challenges')).toBe('Research challenges the plan')
+    expect(stanceLabel('supports')).toBe('Research supports the ticket')
+    expect(stanceLabel('challenges')).toBe('Research challenges the ticket')
     expect(stanceLabel('mixed')).toBe('Research is mixed')
     expect(stanceLabel('bullish')).toBe('Research is mixed')
     expect(stanceLabel(undefined)).toBe('Research is mixed')

@@ -14,7 +14,7 @@ const board = (o: Row): Board => ({ at: '', views: [], assets: [], setups: [], p
 const on = (b: Sorted, coin: string) => b.assets.find((a) => a.coin === coin)!
 const keys = (rows: readonly { key: string }[]) => rows.map((r) => r.key)
 
-describe('the Setups page', () => {
+describe('the Plans page', () => {
   test('puts each setup under its coin and the view of its chart, and one with no chart under neither', () => {
     const b = sortBoard(board({ setups: [setup('a'), setup('b', { timeframe: '4h' }), setup('c', { timeframe: null })], plans: [plan('p')] }))
     const [eth, btc] = [on(b, 'ETH'), on(b, 'BTC')]

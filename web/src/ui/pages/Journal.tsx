@@ -73,7 +73,7 @@ export function Journal({ state: all }: { state: DeskState }) {
             tabs={[
               { id: 'closed', label: 'Closed trades', count: closedRows(state).length, body: () => <ClosedTable state={state} /> },
               { id: 'open', label: 'Open', count: openRows(state).length, body: () => <OpenTable state={state} onChart={(r) => navigate(tradePath(r.pair), { state: { pick: { key: r.id, title: '', lines: rowLines(r) } } })} /> },
-              { id: 'plans', label: 'Plans', count: state.plans?.length, body: () => <PlansTable state={state} now={now} /> },
+              { id: 'plans', label: 'Tickets', count: state.plans?.length, body: () => <PlansTable state={state} now={now} /> },
               { id: 'refused', label: 'Refused', count: refused(state).length, body: () => <GateLog state={state} /> },
               ...(some ? [{ id: 'figures' as const, label: 'More figures', body: () => <Figures state={state} /> }] : []),
               { id: 'review', label: 'Weekly review', body: () => <WeeklyReview r={research} /> },

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { HowToRead, Panel, PanelBody, PanelHeader, PressButton, Tag } from '..'
 import { boardApi } from '../../../lib/api'
 import { ago, dayText, px, spaced } from '../../../lib/num'
-import { SETUPS } from '../../../lib/places'
+import { PLANS } from '../../../lib/places'
 import { earlier, isLive, scoreText, standing, waitsFor, type CheckerScore, type ManualSetup } from '../../../lib/plans'
 
 // A setup with one step, and the strongest thing against it. Arming one lets the desk decide on it by each account's mode;
@@ -17,11 +17,11 @@ export function CheckerPanel({ v }: { v: CheckerScore }) {
       <PanelHeader title="Is the checker right?" />
       <PanelBody className="p-[var(--panel-pad)]">
         <div className="flex flex-col gap-1 text-sm">
-          <p className="m-0 text-text-secondary">{v.ready ? `${v.finished} setups have finished.` : `${v.finished} of ${v.of} setups have finished. Too few to judge it by.`}</p>
+          <p className="m-0 text-text-secondary">{v.ready ? `${v.finished} plans have finished.` : `${v.finished} of ${v.of} plans have finished. Too few to judge it by.`}</p>
           <p className="m-0"><span className="text-text-muted">Kept: </span>{scoreText(v.keep)}.</p>
           <p className="m-0"><span className="text-text-muted">Dropped: </span>{scoreText(v.drop)}.</p>
         </div>
-        <HowToRead>Every setup it answered, followed at its own prices after fees, whether anyone traded it or not. If the dropped ones do as well as the kept ones, the checker adds nothing.</HowToRead>
+        <HowToRead>Every plan it answered, followed at its own prices after fees, whether anyone traded it or not. If the dropped ones do as well as the kept ones, the checker adds nothing.</HowToRead>
       </PanelBody>
     </Panel>
   )
@@ -55,7 +55,7 @@ export function OneStep({ s, items, reload }: { s: ManualSetup; items: readonly 
         <PanelBody className="p-[var(--panel-pad)]">
           <div className="flex flex-col gap-4 text-sm max-w-[110ch]">
             <p className="m-0 text-text-secondary">{at.why}</p>
-            {newer && <p className="m-0"><Link className="link-btn" to={`${SETUPS}/${newer.id}`}>Open the setup that took its place</Link></p>}
+            {newer && <p className="m-0"><Link className="link-btn" to={`${PLANS}/${newer.id}`}>Open the plan that took its place</Link></p>}
             <dl className="m-0 grid grid-cols-2 sm:grid-cols-4 gap-3 tabular">
               <Row label="Entry">{s.entries.map((e) => px(e)).join(', ') || 'Market'}</Row>
               <Row label="Stop">{px(s.stop)}</Row>
@@ -77,7 +77,7 @@ export function OneStep({ s, items, reload }: { s: ManualSetup; items: readonly 
                     {dropped ? 'Arm it anyway' : 'Arm it'}
                   </PressButton>
                 )}
-                <PressButton tier="plain" waiting="Dropping…" failed="Not dropped" recheck={reload} onPress={async () => { await boardApi.drop(s.id); reload(); navigate(SETUPS) }}
+                <PressButton tier="plain" waiting="Dropping…" failed="Not dropped" recheck={reload} onPress={async () => { await boardApi.drop(s.id); reload(); navigate(PLANS) }}
                   confirm={{ ask: 'It leaves this page and doesn’t come back at these prices.', go: 'Drop it' }}>
                   Drop it
                 </PressButton>
@@ -117,7 +117,7 @@ export function OneStep({ s, items, reload }: { s: ManualSetup; items: readonly 
             <ul className="m-0 p-0 list-none flex flex-col gap-3 text-sm tabular">
               {old.map((x) => (
                 <li key={x.id} className="flex flex-col gap-0.5">
-                  <span><Link className="link-btn" to={`${SETUPS}/${x.id}`}>{ago(x.createdAt)}</Link>{`: entry ${x.entries.map((e) => px(e)).join(', ')}, stop ${px(x.stop)}, target ${targetText(x)}`}</span>
+                  <span><Link className="link-btn" to={`${PLANS}/${x.id}`}>{ago(x.createdAt)}</Link>{`: entry ${x.entries.map((e) => px(e)).join(', ')}, stop ${px(x.stop)}, target ${targetText(x)}`}</span>
                   {x.check && <span className="text-text-secondary">Against it: {spaced(x.check.objection)}</span>}
                 </li>
               ))}

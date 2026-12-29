@@ -1,4 +1,4 @@
-// The Setups page's one read (docs/setups.md): the two views and everything that follows from them. Each kind stays in the
+// The Plans page's one read (docs/setups.md): the two views and everything that follows from them. Each kind stays in the
 // store that runs it; nothing here is stored, and nothing here acts.
 import type { Narrative } from "../watch/narratives.ts";
 import type { PaperBook } from "../paper/book.ts";

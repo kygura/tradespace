@@ -1,10 +1,10 @@
-// The Setups page's rows (docs/setups.md): every kind of setup as one row, under its coin and the view it follows. Pure.
+// The Plans page's rows (docs/setups.md): every kind of setup as one row, under its coin and the view it follows. Pure.
 import type { AssetInfo, Board, DraftView, PlanRow, WaitingRow } from '../../../src/desk/board.ts'
 import { FRAMES, type Frame } from '../../../src/desk/frames.ts'
 import { viewOfChart } from '../../../src/desk/views.ts'
 import type { Timeframe } from '../../../src/timeframe.ts'
 import { px } from './num'
-import { SETUPS } from './places'
+import { PLANS } from './places'
 import { toCome } from './planLines'
 import { isLive, standing, waitsFor, type ManualSetup, type Standing } from './plans'
 import type { SetupRow } from './setups'
@@ -70,7 +70,7 @@ function planRow(g: PlanRow, on?: AssetInfo): Row {
   const held = !!p.positionId
   const other = live && !held && next?.step?.do.act === 'open' ? on?.trade : null
   return {
-    key: g.goal.id, coin: p.coin, side: p.side, title: g.goal.title, from: storyNames(on, p.narratives), chart: chart(p.timeframe), to: `${SETUPS}/${g.goal.id}`, at: p.startedAt, waiting: [],
+    key: g.goal.id, coin: p.coin, side: p.side, title: g.goal.title, from: storyNames(on, p.narratives), chart: chart(p.timeframe), to: `${PLANS}/${g.goal.id}`, at: p.startedAt, waiting: [],
     stands: !live ? { text: p.state === 'ended' ? 'Over' : 'Ending', tone: 'gray' } : ask ? { text: 'Waits for you', tone: 'amber' } : p.state === 'paused' ? { text: 'Paused', tone: 'gray' } : held ? { text: 'In the trade', tone: 'green' } : { text: 'Waiting', tone: 'gray' },
     next: !live ? (p.why ?? 'It ended.') : ask ?? (next ? stepText(g, next) : 'Every step is done. It runs until its stop, or until the plan ends.'),
     ...(other ? { held: heldBy(other) } : {}),
@@ -79,7 +79,7 @@ function planRow(g: PlanRow, on?: AssetInfo): Row {
   }
 }
 
-const draftRow = (d: DraftView, on?: AssetInfo): Row => ({ ...planRow(d.goal, on), key: d.id, at: d.at, to: `${SETUPS}/${d.id}`, stands: { text: 'Suggested', tone: 'gray' }, ...(on?.trade ? { held: heldBy(on.trade).replace('Waits', 'Would wait') } : {}), step: `${d.goal.nodes.filter((n) => n.step).length} steps`, rank: 3 })
+const draftRow = (d: DraftView, on?: AssetInfo): Row => ({ ...planRow(d.goal, on), key: d.id, at: d.at, to: `${PLANS}/${d.id}`, stands: { text: 'Suggested', tone: 'gray' }, ...(on?.trade ? { held: heldBy(on.trade).replace('Waits', 'Would wait') } : {}), step: `${d.goal.nodes.filter((n) => n.step).length} steps`, rank: 3 })
 
 /** What has to happen first: a rule code watches as "Waits for ...", its writer's own sentence as it is. */
 const first = (s: ManualSetup) => (s.plan?.condition && !s.plan.waits ? `${s.plan.condition.replace(/\.$/, '')}. ` : `Waits for ${waitsFor(s)}. `)
@@ -89,7 +89,7 @@ function setupRow(s: ManualSetup, on?: AssetInfo): Row {
   const open = s.state === 'open'
   const live = isLive(s) || open
   return {
-    key: s.id, coin: s.coin, side: s.side, title: cap((s.tags?.[0] ?? '').replaceAll('_', ' ')) || 'Setup', from: storyNames(on, s.narratives), chart: chart(s.timeframe), to: `${SETUPS}/${s.id}`, at: s.createdAt, waiting: [], stands: { text: x.text, tone: x.tone },
+    key: s.id, coin: s.coin, side: s.side, title: cap((s.tags?.[0] ?? '').replaceAll('_', ' ')) || 'Plan', from: storyNames(on, s.narratives), chart: chart(s.timeframe), to: `${PLANS}/${s.id}`, at: s.createdAt, waiting: [], stands: { text: x.text, tone: x.tone },
     next: !live ? x.why : x.tone === 'amber' && s.check ? `The checker says drop it. ${s.check.objection}` : `${open ? '' : first(s)}Stop ${px(s.stop)}, ${s.targets.length ? `target ${s.targets.map((t) => px(t)).join(', ')}` : 'the exit is yours'}.`,
     rank: !live ? 4 : x.tone === 'amber' ? 0 : open ? 1 : 2,
   }
@@ -97,7 +97,7 @@ function setupRow(s: ManualSetup, on?: AssetInfo): Row {
 
 /** One the scan sized for the accounts. It is taken on Trade, so that is where it opens. */
 const sizedRow = (s: SetupRow): Row => ({
-  key: s.id, coin: s.coin, side: s.side, title: cap((s.setup ?? '').replaceAll('_', ' ')) || 'Setup', from: [], chart: chart(s.timeframe), to: `/trade/${s.coin}`, at: s.at, waiting: [], stands: { text: 'Sized by the scan', tone: 'gray' },
+  key: s.id, coin: s.coin, side: s.side, title: cap((s.setup ?? '').replaceAll('_', ' ')) || 'Plan', from: [], chart: chart(s.timeframe), to: `/trade/${s.coin}`, at: s.at, waiting: [], stands: { text: 'Sized by the scan', tone: 'gray' },
   next: `Entry ${s.entry == null ? 'at market' : px(s.entry)}, stop ${px(s.stop)}${s.targets.length ? `, target ${s.targets.map((t) => px(t)).join(', ')}` : ''}. ${cap(s.trigger ?? '')}`.trim(), rank: 2,
 })
 

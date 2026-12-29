@@ -124,7 +124,7 @@ function SetupDetail({ x, onChart, charted }: { x: SetupRow; onChart?: (x: Setup
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
-        {x.accountId && x.state === 'live' && <Button onClick={() => toPlan(x)}>Write a plan</Button>}
+        {x.accountId && x.state === 'live' && <Button onClick={() => toPlan(x)}>Write a ticket</Button>}
         {onChart && x.state !== 'refused' && (
           <Button onClick={() => onChart(x)} disabled={charted}>
             {charted ? 'On the chart' : 'Show on chart'}

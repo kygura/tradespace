@@ -230,7 +230,7 @@ function IdeaDetail({ x, onPlan, onChart }: { x: IdeaRow; onPlan: () => void; on
       )}
       {!x.preview?.auto && x.preview?.reasons?.length ? <p className="m-0 text-text-secondary">Auto-trader skips it: {x.preview.reasons.map((r) => reasonText(r, 'a check couldn’t be read')).join(' · ')}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={onPlan}>Write a plan</Button>
+        <Button onClick={onPlan}>Write a ticket</Button>
         <Button onClick={onChart}>Show on chart</Button>
         <AskClaude key={x.key} x={x} />
       </div>

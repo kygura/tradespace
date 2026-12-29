@@ -186,8 +186,8 @@ export function noNoteYet(now: number = Date.now(), time?: (ms: number) => strin
 // ---- Plan research (docs/research-spec.md, "research per plan"). Advice only: never a block, never delays placing. ----
 
 export const STANCE_LABEL: Record<ResearchStance, string> = {
-  supports: 'Research supports the plan',
-  challenges: 'Research challenges the plan',
+  supports: 'Research supports the ticket',
+  challenges: 'Research challenges the ticket',
   mixed: 'Research is mixed',
 }
 
@@ -196,7 +196,7 @@ export function stanceLabel(stance: ResearchStance | string | null | undefined):
   return STANCE_LABEL[stance as ResearchStance] ?? STANCE_LABEL.mixed
 }
 
-/** The weekly review's "By plan research" rows. */
+/** The weekly review's "By ticket research" rows. */
 export const BY_RESEARCH_LABEL: Record<ResearchStance | 'none', string> = {
   supports: 'Research supported',
   challenges: 'Research challenged',
@@ -246,8 +246,8 @@ export function planResearchView(
  */
 export function planResearchError(status: number, message: string | null | undefined): string | null {
   if (status === 409 || status === 502) return null
-  if (status === 404 || status === 405) return 'Plan research isn’t available on this server yet. The plan is saved as it is.'
-  if (status === 503) return 'Research is switched off on the desk. The plan is saved as it is.'
+  if (status === 404 || status === 405) return 'Ticket research isn’t available on this server yet. The ticket is saved as it is.'
+  if (status === 503) return 'Research is switched off on the desk. The ticket is saved as it is.'
   const own = message?.trim()
   return own ? `Research didn’t start: ${own}` : 'Research didn’t start.'
 }

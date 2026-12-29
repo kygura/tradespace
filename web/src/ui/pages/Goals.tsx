@@ -5,7 +5,7 @@ import { errText, goalsApi, type GoalChatTurn, type GoalIndexRow, type GoalNode,
 import type { AskView } from '../../lib/asks'
 import { GoalChat } from '../components/GoalChat'
 import { ago, dayText, px, spaced } from '../../lib/num'
-import { GOALS, SETUPS, THESES } from '../../lib/places'
+import { GOALS, PLANS, THESES } from '../../lib/places'
 
 // Goals (src/goals): any goal as a live tree on three horizons. It holds no orders or price levels; old ones show as history. Checks are written by code
 // (tape every 15 minutes, macro gate daily); a flip or a review coming due reaches him on the desk channel. He changes
@@ -218,7 +218,7 @@ export function Goals() {
   }
 
   const goal = data && data.goal.goal.id === current ? data.goal : null
-  if (goal?.plan) return <Navigate to={`${SETUPS}/${goal.goal.id}`} replace />
+  if (goal?.plan) return <Navigate to={`${PLANS}/${goal.goal.id}`} replace />
   const horizons = goal &&
     (['long', 'mid', 'short'] as const).map((h) => {
       const nodes = ordered(goal.nodes, h)

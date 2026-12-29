@@ -3,6 +3,8 @@
 export interface Place {
   to: string
   label: string
+  /** Its old name, so Find still finds it. */
+  was?: string
 }
 export interface Section extends Place {
   /** The pages of a menu item that has more than one. */
@@ -10,9 +12,9 @@ export interface Section extends Place {
 }
 
 export const RESEARCH = '/research'
-/** Views, setups and plans on one page (docs/setups.md). */
-export const SETUPS = '/research/setups'
-export const THESES = '/research/setups/theses'
+/** Views, setups and plans on one page (docs/setups.md). Called Setups until the end of December 2026. */
+export const PLANS = '/research/plans'
+export const THESES = '/research/plans/theses'
 export const SIMULATE = '/research/simulate'
 export const GOALS = '/journal/goals'
 export const ACCOUNTS = '/accounts'
@@ -26,7 +28,7 @@ export const MENU: readonly Section[] = [
     to: RESEARCH,
     label: 'Research',
     pages: [
-      { to: SETUPS, label: 'Setups' },
+      { to: PLANS, label: 'Plans', was: 'setups' },
       { to: '/research/regime', label: 'Regime' },
       { to: '/research/ideas', label: 'Ideas' },
       { to: SIMULATE, label: 'Simulate' },
@@ -78,9 +80,9 @@ const MOVED: Record<string, string> = {
 export function movedTo(pathname: string): string | null {
   // Performance is part of the Journal now, whichever account it was open on.
   if (/^\/(journal\/)?performance(\/|$)/.test(pathname)) return '/journal'
-  // Plans and theses were pages of their own under Research.
-  const folded = /^\/research\/(plans|theses)(\/.*)?$/.exec(pathname)
-  if (folded) return `${folded[1] === 'plans' ? SETUPS : THESES}${folded[2] ?? ''}`.replace(/\/+$/, '')
+  // Plans was called Setups, and theses were a page of their own under Research.
+  const folded = /^\/research\/(setups|theses)(\/.*)?$/.exec(pathname)
+  if (folded) return `${folded[1] === 'setups' ? PLANS : THESES}${folded[2] ?? ''}`.replace(/\/+$/, '')
   const [first = '', ...rest] = pathname.replace(/^\/+|\/+$/g, '').split('/')
   const to = Object.hasOwn(MOVED, first) ? MOVED[first] : null
   return to ? [to, ...rest].join('/') : null

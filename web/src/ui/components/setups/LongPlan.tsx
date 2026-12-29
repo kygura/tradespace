@@ -5,7 +5,7 @@ import { boardApi, errText, goalsApi } from '../../../lib/api'
 import { CHART_NAME, VIEW_NAME, type DraftView, type WaitingRow } from '../../../lib/board'
 import { useVisiblePoll } from '../../../lib/hooks'
 import { ago, dayText } from '../../../lib/num'
-import { SETUPS } from '../../../lib/places'
+import { PLANS } from '../../../lib/places'
 import { viewOfChart } from '../../../../../src/desk/views.ts'
 import type { Timeframe } from '../../../../../src/timeframe.ts'
 import { GoalChat } from '../GoalChat'
@@ -42,7 +42,7 @@ export function LongPlan({ id, crumb, waiting, onRemoved }: { id: string; crumb:
       <>
         {crumb('')}
         <Panel>
-          <PanelBody>{q.error && q.status !== 404 ? <ErrorBlock message={q.error} onRetry={q.refetch} /> : q.error || goal ? <EmptyBlock label="This setup is no longer kept here. What came of it is in the Journal." /> : <SkeletonRows rows={6} />}</PanelBody>
+          <PanelBody>{q.error && q.status !== 404 ? <ErrorBlock message={q.error} onRetry={q.refetch} /> : q.error || goal ? <EmptyBlock label="This plan is no longer kept here. What came of it is in the Journal." /> : <SkeletonRows rows={6} />}</PanelBody>
         </Panel>
       </>
     )
@@ -118,7 +118,7 @@ export function SuggestedPlan({ d, reload, crumb }: { d: DraftView; reload: () =
                         confirm={{ ask: 'It then runs by itself, on the paper account.', go: 'Start it', keep: 'Not now' }}
                         onPress={async () => {
                           const r = await boardApi.start(d.id)
-                          navigate(`${SETUPS}/${r.id}`, { replace: true })
+                          navigate(`${PLANS}/${r.id}`, { replace: true })
                           reload()
                         }}
                       >
@@ -131,7 +131,7 @@ export function SuggestedPlan({ d, reload, crumb }: { d: DraftView; reload: () =
                         recheck={reload}
                         onPress={async () => {
                           await boardApi.dropDraft(d.id)
-                          navigate(SETUPS)
+                          navigate(PLANS)
                           reload()
                         }}
                       >

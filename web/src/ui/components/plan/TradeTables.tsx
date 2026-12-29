@@ -53,7 +53,7 @@ export const liveRows = (state: DeskState) => [...openRows(state), ...state.rows
 export function OpenTable({ state, onChart, manage = false }: { state: DeskState; onChart: (r: Row) => void; /** The server can close positions and move their stops. */ manage?: boolean }) {
   const list = useMemo(() => liveRows(state), [state])
   const markets = useMarketsOf(useMemo(() => [...new Set(list.map((r) => r.pair))], [list]))
-  if (!list.length) return <EmptyBlock label="No open trades and no plan placed." />
+  if (!list.length) return <EmptyBlock label="No open trades and no ticket placed." />
   const mid = (r: Row) => findMarket(markets.data, r.pair)?.px ?? null
   const held = (r: Row) => (manage && !unseen(state, r) ? positionOf(r, state, findMarket(markets.data, r.pair)?.coin) : null)
   const cols: Column<Row>[] = [
@@ -72,7 +72,7 @@ export function OpenTable({ state, onChart, manage = false }: { state: DeskState
     { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => rowAccount(r, state), render: (r) => (
         <>
           <span className="cut-name">{rowAccount(r, state)}</span>
-          {r.plan_group && list.some((x) => x !== r && x.plan_group === r.plan_group) && <span className="text-text-secondary"> same plan</span>}
+          {r.plan_group && list.some((x) => x !== r && x.plan_group === r.plan_group) && <span className="text-text-secondary"> same ticket</span>}
         </>
       ), list: 'hide' },
     ...(list.some(held) ? [{ key: 'close', label: <span className="sr-only">Close</span>, priority: 1, align: 'right', render: (r: Row) => { const p = held(r); return p && <ManageButton p={p} what="close" /> }, list: 'hide' } satisfies Column<Row>] : []),
@@ -144,7 +144,7 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
               tier="danger"
               waiting="Taking it out…"
               disabled={busy}
-              confirm={{ ask: `Take this ${r.pair} ${r.side} plan out of the journal? It can’t be put back. An order at the exchange stays there.`, go: 'Take it out' }}
+              confirm={{ ask: `Take this ${r.pair} ${r.side} ticket out of the journal? It can’t be put back. An order at the exchange stays there.`, go: 'Take it out' }}
               onPress={async () => void (await act(`/api/trades/${r.id}/cancel`, {}))}
             >
               Take out of the journal
@@ -178,7 +178,7 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
           {noting ? 'Close note' : r.note ? 'Edit note' : 'Add note'}
         </Button>
       </div>
-      {r.status === 'planned' && <p className="m-0 text-text-secondary">This is the journal's plan. Taking it out leaves any order at the exchange as it is: those are under Resting.</p>}
+      {r.status === 'planned' && <p className="m-0 text-text-secondary">This is the journal's ticket. Taking it out leaves any order at the exchange as it is: those are under Resting.</p>}
       {r.status === 'open' && r.source === 'propr' && <p className="m-0 text-text-secondary">It closes here by itself when the position is gone on Propr.</p>}
       {noting && (
         <div className="flex flex-wrap items-end gap-2">
@@ -200,7 +200,7 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
   )
 }
 
-// ---------- written plans ----------
+// ---------- saved tickets (the code calls them plans) ----------
 
 const STATUS: Record<PlanStatus, string> = { draft: 'Draft', placed: 'Placed', refused: 'Not placed' }
 const SHOWN = 10
@@ -219,8 +219,8 @@ function More({ all, n, onToggle }: { all: boolean; n: number; onToggle: () => v
 export function PlansTable({ state, now }: { state: DeskState; now: number }) {
   const list = state.plans ?? []
   const [all, setAll] = useState(false)
-  if (state.plans === undefined) return <EmptyBlock label="This server doesn’t keep plans yet." />
-  if (!list.length) return <EmptyBlock label="No plans yet. One you write in the ticket is kept here, placed or not." />
+  if (state.plans === undefined) return <EmptyBlock label="This server doesn’t keep tickets yet." />
+  if (!list.length) return <EmptyBlock label="No tickets yet. One you save on Trade is kept here, placed or not." />
   const math = (p: Plan) => (p.checks?.math ? withShares(p.checks.math) : planMath(p, mathCtx(state, p.account)))
   const cols: Column<Plan>[] = [
     { key: 'pair', label: 'Coin', priority: 1, sortValue: (p) => p.pair, render: (p) => <Coin>{p.pair}</Coin>, list: 'head' },
@@ -236,7 +236,7 @@ export function PlansTable({ state, now }: { state: DeskState; now: number }) {
   ]
   return (
     <>
-      <DataTable columns={cols} rows={all ? list : list.slice(0, SHOWN)} rowKey={(p) => p.id} sortable openLabel={(p) => `${p.pair} ${p.side} plan`} renderOpen={(p) => <PlanDetail p={p} m={math(p)} state={state} now={now} />} />
+      <DataTable columns={cols} rows={all ? list : list.slice(0, SHOWN)} rowKey={(p) => p.id} sortable openLabel={(p) => `${p.pair} ${p.side} ticket`} renderOpen={(p) => <PlanDetail p={p} m={math(p)} state={state} now={now} />} />
       <More all={all} n={list.length} onToggle={() => setAll((v) => !v)} />
     </>
   )
@@ -264,11 +264,11 @@ function PlanDetail({ p, m, state, now }: { p: Plan; m: ReturnType<typeof planMa
     // Research once per plan, never awaited: a draft saved before research existed gets it when placed.
     if (r.saved === 'placed' && needsResearch(r.plan ?? p)) researchPlan(p.id)
     if (r.saved !== 'placed') return `Not placed. ${(r.checks?.blocks ?? r.plan?.checks?.blocks ?? []).join(' ')}`
-    say('Plan placed. It’s in the journal as planned.')
+    say('Ticket placed. It’s in the journal as planned.')
   }
   const remove = async () => {
     setState((await plansApi.remove(p.id)).state)
-    say('Plan deleted')
+    say('Ticket deleted')
   }
 
   return (
@@ -282,9 +282,9 @@ function PlanDetail({ p, m, state, now }: { p: Plan; m: ReturnType<typeof planMa
       {open && (
         <div className="flex flex-wrap items-center gap-2">
           <PressButton waiting="Placing…" failed="Not placed" recheck={refresh} disabled={!!lock || doing === 'remove'} onPress={only('place', place)}>
-            {p.status === 'refused' ? 'Try placing again' : 'Place plan'}
+            {p.status === 'refused' ? 'Try placing again' : 'Place ticket'}
           </PressButton>
-          <PressButton tier="danger" waiting="Deleting…" failed="Not deleted" recheck={refresh} disabled={doing === 'place'} confirm={{ ask: `Delete the ${p.pair} ${p.side} plan?`, go: 'Delete plan' }} onPress={only('remove', remove)}>
+          <PressButton tier="danger" waiting="Deleting…" failed="Not deleted" recheck={refresh} disabled={doing === 'place'} confirm={{ ask: `Delete the ${p.pair} ${p.side} ticket?`, go: 'Delete ticket' }} onPress={only('remove', remove)}>
             Delete
           </PressButton>
           {lock && <span className="text-text-secondary">Resting{lockLeft ? ` for ${lockLeft}` : ''} after a loss.</span>}

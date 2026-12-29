@@ -1534,7 +1534,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const sources = [newerSource((await readSources(journal.kv, now))[0], reportView(file, now))];
       return withEtag(json({ frames, sources }), tag, framesDeadline(frames, cadence, sources, now));
     }
-    // The Setups page (docs/setups.md): both views and what follows from each, and the two presses on a suggestion.
+    // The Plans page (docs/setups.md): both views and what follows from each, and the two presses on a suggestion.
     if (path === "/api/board" && method === "GET") return json(await readBoard(journal.kv, frameCadence(env), deps.agent?.now?.() ?? Date.now(), await stories(env, deps.agent?.fetch ?? fetch)));
     const dm = /^\/api\/board\/drafts\/([a-z0-9-]+)\/(start|drop)$/.exec(path);
     if (dm && method === "POST") {

@@ -70,7 +70,7 @@ export function NewBuild() {
   }, [])
 
   const at = useRef(pathname)
-  // "New plan" and "Write a plan" open the ticket on the page they lead to.
+  // "New ticket" and "Write a ticket" open the ticket on the page they lead to.
   const opens = !!(link as { ticket?: boolean } | null)?.ticket
   useEffect(() => {
     if (at.current === pathname) return

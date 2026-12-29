@@ -297,7 +297,7 @@ export function PlanForm({
     } catch (e) {
       if (n !== seq.current) return
       setChecks(null)
-      setCheckErr(e instanceof ApiError && e.status === 404 ? 'This server doesn’t check plans yet, so a plan can be saved but not placed.' : `The plan check didn’t answer: ${errText(e)}`)
+      setCheckErr(e instanceof ApiError && e.status === 404 ? 'This server doesn’t check tickets yet, so one can be saved but not placed.' : `The ticket check didn’t answer: ${errText(e)}`)
     } finally {
       if (n === seq.current) setChecking(false)
     }
@@ -404,7 +404,7 @@ export function PlanForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coin, runCheck])
 
-  // "Write a plan" from another page: the idea's ladder, stop and target go into the ticket.
+  // "Write a ticket" from another page: the idea's ladder, stop and target go into the ticket.
   useEffect(() => {
     if (!handoff || handoff.n === handledHandoff || tickerOf(handoff.pair).toUpperCase() !== coin.toUpperCase()) return
     handledHandoff = handoff.n
@@ -522,7 +522,7 @@ export function PlanForm({
         }
         // Never over what was typed while Claude was reading.
         if (plan() === before) fill()
-        else setShot({ text: 'The screenshot is read. You changed the plan meanwhile, so nothing was filled in.', fill })
+        else setShot({ text: 'The screenshot is read. You changed the ticket meanwhile, so nothing was filled in.', fill })
       } catch (e) {
         if (wait.signal.aborted) return
         setShot({ text: `The screenshot wasn’t read. ${errText(e).replace(/\.?$/, '.')} Type the fields instead.`, error: true })
@@ -662,8 +662,8 @@ export function PlanForm({
         }
         reset()
         const why = r.checks?.blocks ?? r.plan?.checks?.blocks ?? []
-        if (r.saved === 'placed') return mode === 'filled' ? 'Plan placed and logged as open.' : 'Plan placed. It’s in the journal as planned.'
-        return r.saved === 'refused' ? `Plan saved, not placed. ${why.join(' ')}` : 'Plan saved as a draft.'
+        if (r.saved === 'placed') return mode === 'filled' ? 'Ticket placed and logged as open.' : 'Ticket placed. It’s in the journal as planned.'
+        return r.saved === 'refused' ? `Ticket saved, not placed. ${why.join(' ')}` : 'Ticket saved as a draft.'
       },
       { recheck: refresh, failed: 'Not saved' },
     )
@@ -755,7 +755,7 @@ export function PlanForm({
       setMissing('Set an entry price first.')
       entryRef.current?.focus()
     } else if (!hasStop) {
-      setMissing(`Set a stop ${word === 'long' ? 'below' : 'above'} the entry. No plan goes in without one.`)
+      setMissing(`Set a stop ${word === 'long' ? 'below' : 'above'} the entry. No ticket goes in without one.`)
       stopRef.current?.focus()
     } else if (!hasRung) setMissing('Set a size, or a risk to work it out from.')
     else if (also.length ? canPlaceAny : canPlace) also.length ? placeAll() : sends ? send() : save('place')
@@ -969,7 +969,7 @@ export function PlanForm({
           <b className="text-red-text">{usdSigned(-loss)}</b> at the stop
         </span>}
         <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} data-waits={!busy && !(hasRung && hasStop) || undefined} disabled={busy || !!wrong || !!gap || (hasRung && hasStop && !(also.length ? canPlaceAny : canPlace))} onClick={go}>
-          {busy && doing === 'place' ? (sends ? 'Asking…' : 'Saving…') : checking && hasRung && hasStop ? 'Checking…' : also.length ? (sends ? `Send ${word} here, save it on ${also.length === 1 ? accountName(state, also[0]!) : `${also.length} more`}` : `Save ${word} plan on ${Number(canPlace) + alsoReady.length || also.length + 1} ${Number(canPlace) + alsoReady.length === 1 ? 'account' : 'accounts'}`) : !sends ? `Save ${word} plan` : home.mode === 'dry' ? `Write down ${word} ${more.find((t) => t.id === advanced)?.label ?? 'order'}` : `Send ${word} for approval`}
+          {busy && doing === 'place' ? (sends ? 'Asking…' : 'Saving…') : checking && hasRung && hasStop ? 'Checking…' : also.length ? (sends ? `Send ${word} here, save it on ${also.length === 1 ? accountName(state, also[0]!) : `${also.length} more`}` : `Save ${word} ticket on ${Number(canPlace) + alsoReady.length || also.length + 1} ${Number(canPlace) + alsoReady.length === 1 ? 'account' : 'accounts'}`) : !sends ? `Save ${word} ticket` : home.mode === 'dry' ? `Write down ${word} ${more.find((t) => t.id === advanced)?.label ?? 'order'}` : `Send ${word} for approval`}
         </button>
         </div>
         <div role="status" aria-live="polite" className="contents">
@@ -977,13 +977,13 @@ export function PlanForm({
           {!wrong && fills && <p className="note note--warn">{fills}</p>}
           {!wrong && gap && <p className="note note--warn">{gap}</p>}
           {!wrong && past && <p className="note note--warn">The stop is past the limit price: {LIMIT[past.by]} ends at {px(past.price)}, before it.</p>}
-          {cant && (advanced || home?.mode !== 'dry') && hasRung && hasStop && <p className="note note--warn">{cant}{advanced ? '' : ' Until then it’s kept as a plan.'}</p>}
+          {cant && (advanced || home?.mode !== 'dry') && hasRung && hasStop && <p className="note note--warn">{cant}{advanced ? '' : ' Until then it’s kept as a ticket.'}</p>}
           {oneTarget && <p className="note note--warn">This server keeps only the first target until it’s updated.</p>}
           {missing && <p className="note note--warn">{missing}</p>}
           {lock && (
             <p className="note note--warn">
               {lock.kind === 'day' ? 'New entries rest on every coin' : `New entries on ${body.pair} rest`}
-              {lockLeft ? ` for ${lockLeft}` : ''}. You can save the plan and place it afterwards.
+              {lockLeft ? ` for ${lockLeft}` : ''}. You can save the ticket and place it afterwards.
             </p>
           )}
           {checkErr && <p className="note note--warn">{checkErr}</p>}
@@ -1019,7 +1019,7 @@ export function PlanForm({
           <Button disabled={!canSave} onClick={() => save('draft')}>
             {busy && doing === 'draft' ? 'Saving…' : 'Save draft'}
           </Button>
-          <Button disabled={!canPlace} onClick={() => save('filled')} title="Places the plan and logs it as open: it has already filled.">
+          <Button disabled={!canPlace} onClick={() => save('filled')} title="Places the ticket and logs it as open: it has already filled.">
             {busy && doing === 'filled' ? 'Saving…' : 'Already filled'}
           </Button>
         </div>
@@ -1101,7 +1101,7 @@ export function PlanForm({
           </div>
         </div>
         <Gauge floor={line0.size - line0.floorRoom} start={line0.size} target={line0.target != null ? line0.size + line0.targetUsd : null} now={line0.balance} />
-        <p className="m-0 text-xs text-text-secondary">{sends && home.mode !== 'dry' ? 'It waits for your OK in Running. Nothing is sent before you approve it.' : 'This writes the plan down. It sends no order.'}</p>
+        <p className="m-0 text-xs text-text-secondary">{sends && home.mode !== 'dry' ? 'It waits for your OK in Running. Nothing is sent before you approve it.' : 'This saves the ticket. It sends no order.'}</p>
         </div>
       </PanelBody>
     </Panel>

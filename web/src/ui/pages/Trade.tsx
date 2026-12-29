@@ -213,7 +213,7 @@ export function Trade() {
     setPane('chart')
     setTicket(true)
   }
-  // "New plan" from the keyboard or Find, here already or not.
+  // "New ticket" from the keyboard or Find, here already or not.
   const asks = link?.ticket ? here.key : null
   const answered = useRef<string | null>(null)
   useEffect(() => {
@@ -327,7 +327,7 @@ export function Trade() {
               { id: 'running', label: 'Running', count: (run.data?.algos.length ?? 0) + waiting, body: () => <RunningList running={run} /> },
               { id: 'setups', label: 'Setups', body: () => <SetupsLog bare chartedId={pick?.key ?? null} onChart={(x) => draw(x.coin, { key: x.id, title: '', lines: entryLines(x) })} /> },
               { id: 'resting', label: 'Resting', count: run.data?.orders?.length, body: () => <RestingList running={run} /> },
-              { id: 'plans', label: 'Plans', count: state?.plans?.filter((p) => p.status !== 'placed').length, body: () => (state ? <PlansTable state={state} now={now} /> : missing) },
+              { id: 'plans', label: 'Tickets', count: state?.plans?.filter((p) => p.status !== 'placed').length, body: () => (state ? <PlansTable state={state} now={now} /> : missing) },
               { id: 'closed', label: 'History', count: state ? closedRows(state).length : undefined, body: () => (state ? <ClosedTable state={state} /> : missing) },
             ]}
           />

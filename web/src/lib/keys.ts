@@ -27,7 +27,7 @@ export function keyAction(e: KeyPress, at: { typing: boolean; dialog: boolean })
 export const KEYS: readonly [string, string][] = [
   ['Ctrl K', 'Find a coin, a page or a command'],
   ['1 to 5', 'Trade, Today, Research, Journal, Agents'],
-  ['N', 'Start a plan'],
+  ['N', 'Start a ticket'],
   ['Key left of 1', 'Back to the last coin'],
   ['?', 'This list'],
   ['Esc', 'Close what is open'],

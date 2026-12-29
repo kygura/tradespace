@@ -258,7 +258,7 @@ export const timingApi = {
   verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&days=${days}`),
 }
 
-/** The Setups page (docs/setups.md): both views and what follows from each. Arming and dropping are the inbox's own routes;
+/** The Plans page (docs/setups.md): both views and what follows from each. Arming and dropping are the inbox's own routes;
  * the desk decides and routes, never the page. Starting a suggestion makes it a plan on paper. */
 export const boardApi = {
   read: () => api<Board>('/api/board'),

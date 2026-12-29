@@ -247,7 +247,7 @@ fundingHistory's `premium` in basis points from the same call as the funding str
 
 ## The board
 
-Every plan the model writes is a setup in the inbox with its own page (Research, Setups; [setups.md](setups.md)): each chart reader's ideas, the
+Every plan the model writes is a setup in the inbox with its own page (Research, Plans; [setups.md](setups.md)): each chart reader's ideas, the
 run's own setups and its conjectures. The owner's own setups and plans from before the board carry no `plan` and go on as
 before. Rules in `src/desk/plan.ts`, store in `src/desk/plan-store.ts`.
 
