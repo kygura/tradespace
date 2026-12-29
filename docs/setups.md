@@ -84,10 +84,37 @@ every run, so that it can act with more actionable data." What follows is Claude
   the levels. It answers all of them in one call, "same" for most, and opens and rewrites only the texts the data changes. A thesis it no longer
   supports is revised the same way. The price and age rules above become a floor that forces a full look.
 - **The limit of four.** It goes for texts the data changed. It stays for old and never-written ones, which can wait a run.
-- **The weekly report.** The run looks for a newer one than the stored block, files it, and adds it to Bitcoin's HTF text and the shared
-  document. What earlier weeks set and still holds stays. If the page can't be reached from the run, that is reported.
 - **Cost.** For about 17 assets and 35 runs a day: roughly 6,000 more tokens read a run (data 2,500, research 3,500), about 210,000 a
-  day, and about 200 more written a run, 7,000 a day. Rewrites stay near today's estimate. This is worked out from text lengths, not measured.
+  day, and about 200 more written a run, 7,000 a day. Rewrites from the data stay near today's estimate. The two parts below add about
+  25,000 read and 5,000 written a day. All of it is worked out from text lengths, not measured.
+
+**One Glassnode source, in Notion.** The owner, December 29, 2026: "they should all be folded into a single source of truth, which we
+can store in Notion and have it update across all the places where it's used." Proposed:
+
+- One short Notion page holds the running read, with one writer, once a week when a report comes out. TradeSpace only reads it.
+- The routine opens the page at most every 4 hours and sends its text to the server. Code reads the week, data date, levels and flows out
+  of it with the checks the report files get now, so the model copies no numbers. The same week and text again changes nothing. A new one
+  replaces the stored copy and makes Bitcoin's HTF research and the shared HTF document due.
+- The stored copy keeps the report's own week and data date and reads as old after 8 days, as now. If the page can't be opened, the last
+  copy stays and the run says so.
+- **Missing:** the "tradespace execution" routine has only the Vercel connector. It needs Notion added, in its settings on claude.ai. No key.
+- **Also needed:** the page carries the report in the layout of `glassnode-reports/README.md`, inside one code block, because Notion
+  changes the shape of tables. The running read needs a field of its own: the stored summary stops at 600 characters.
+- **Retiring `glassnode-reports/`**, in the same PR that starts reading the page: the file and GitHub readers in `src/desk/reports.ts` and
+  their use in `src/desk/main.ts`, `src/journal/app.ts` and `src/agent/tools.ts`; the `GLASSNODE_REPORTS_*` settings; the lines in
+  `prompts/routine/api.md`, `docs/data-sources.md` and the deploy workflow's comment; two test files. The folder's files say "retired" on line 1.
+  The switched-off "Glassnode reports" routine still has the old steps in its prompt and must stay off.
+
+**Bitcoin leads crypto.** The owner, the same day: "every other asset gets its dedicated narrative and research, but Bitcoin affects the
+entirety of crypto". Proposed:
+
+- Each run shows Bitcoin's HTF and LTF view once, first. Each crypto asset's research says what that view means for that coin. Stocks and
+  indices don't get it; `radar/assets.json` already says which is which.
+- Each crypto text keeps the date of the Bitcoin view it was written against. When Bitcoin's bias or text changes, crypto assets with a
+  position, a setup or a plan come due. The rest wait for their own turn.
+- The page lists Bitcoin first.
+- Bitcoin's bias is never copied to a coin, never blocks a coin's trade and is never shown as a conflict with it. A coin with no bias of
+  its own has none.
 
 ## Several at once: one worked example
 
