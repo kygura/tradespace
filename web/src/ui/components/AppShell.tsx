@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { AccountMenu } from './AccountMenu'
 import { BottomLine } from './BottomLine'
+import { SayOrder } from './SayOrder'
 import { Find } from './Find'
 import { KeysHelp } from './KeysHelp'
 import { LimitsLine } from './LimitsLine'
@@ -23,7 +24,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const proposals = useVisiblePoll(() => proprApi.proposals(), 60_000)
-  const [over, setOver] = useState<'find' | 'keys' | null>(null)
+  const [over, setOver] = useState<'find' | 'keys' | { say: string } | null>(null)
   const section = sectionOf(pathname)
   const page = section?.pages && pageOf(pathname, section.pages)
   const menu = MENU.map((item) => (
@@ -97,7 +98,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           {menu}
         </nav>
         <Said />
-        {over === 'find' && <Find onClose={() => setOver((o) => (o === 'find' ? null : o))} onPlan={newPlan} onKeys={() => setOver('keys')} />}
+        {over === 'find' && <Find onClose={() => setOver((o) => (o === 'find' ? null : o))} onPlan={newPlan} onKeys={() => setOver('keys')} onSay={(say) => setOver({ say })} />}
+        {over && typeof over === 'object' && <SayOrder start={over.say} onClose={() => setOver((o) => (o && typeof o === 'object' ? null : o))} />}
         {over === 'keys' && <KeysHelp onClose={() => setOver((o) => (o === 'keys' ? null : o))} />}
       </div>
     </ProposalsCtx.Provider>

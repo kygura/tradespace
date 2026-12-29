@@ -27,7 +27,7 @@ type Reach = "one" | "many" | "algo" | "algo_id" | "paper" | "mode" | "review" |
 
 /** Every tool that trades or writes. One that is missing is refused to a tied key (test/key-account.test.ts lists them). */
 export const REACH: Record<string, Reach> = {
-  propr_account: "one", propr_positions: "one", propr_orders: "one", propr_algos: "one", propr_cancel: "one", propr_close: "one", propr_set_exits: "one", propr_trailing_stop: "one",
+  propr_account: "one", propr_positions: "one", propr_orders: "one", propr_algos: "one", propr_cancel: "one", propr_close: "one", propr_set_exits: "one", propr_trailing_stop: "one", propr_read_order: "one", propr_standing_add: "one", propr_standing_list: "one", propr_standing_remove: "one",
   propr_place_ladder: "many", propr_place_order: "many", propr_place_algo: "algo", propr_algo_action: "algo_id", propr_paper_reset: "paper", desk_mode_set: "mode",
   guard_upkeep_verdict: "review", setup_submit: "plan", trade_log: "log", conjecture_submit: "every",
   setup_update: "plan_id", setup_annotate: "plan_id", setup_read: "plan_id", plan_check: "plan_id", setup_hold: "plan_id", setup_release: "plan_id", setup_arm: "plan_id", setup_cancel: "plan_id",

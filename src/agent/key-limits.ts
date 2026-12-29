@@ -13,7 +13,7 @@ export type KeyLimits = { coins?: string[]; maxRiskPct?: number; entriesPerDay?:
 
 /** Where a tool names its coin. Every tool that writes is listed (test/key-limits.test.ts); one that isn't is refused. */
 export const COIN_AT: Record<string, "symbol" | "coin" | "setup" | "algo" | "review" | "none"> = {
-  propr_place_ladder: "symbol", propr_place_order: "symbol", propr_place_algo: "symbol", propr_cancel: "symbol", propr_close: "symbol", propr_set_exits: "symbol", propr_trailing_stop: "symbol",
+  propr_place_ladder: "symbol", propr_place_order: "symbol", propr_place_algo: "symbol", propr_cancel: "symbol", propr_close: "symbol", propr_set_exits: "symbol", propr_trailing_stop: "symbol", propr_standing_add: "symbol", propr_standing_remove: "none",
   propr_algo_action: "algo", propr_paper_reset: "none", desk_mode_set: "none", guard_upkeep_verdict: "review",
   setup_submit: "coin", trade_log: "coin", conjecture_submit: "coin",
   setup_update: "setup", setup_annotate: "setup", setup_read: "setup", plan_check: "setup", setup_hold: "setup", setup_release: "setup", setup_arm: "setup", setup_cancel: "setup",

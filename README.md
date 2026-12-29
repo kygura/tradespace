@@ -451,6 +451,8 @@ They act on the store the environment names, so run them on the server for produ
 | `desk_mode_set` (dry or approve; auto only from the signed-in page; writes the per-account mode store, `desk:modes`) | `PUT /api/v1/desk-modes` `{account, mode}` | trade:execute |
 | `propr_account` | `GET /api/v1/propr/account` | trade:read |
 | `propr_positions`, `propr_orders` | `GET /api/v1/propr/positions`, `/orders?symbol=` | trade:read |
+| `propr_read_order` (docs/say.md) | `POST /api/v1/propr/read-order` `{text, account?}` | trade:read |
+| `propr_standing_list`; `propr_standing_add`, `propr_standing_remove` (docs/say.md) | `GET /api/v1/propr/standing`; `POST /standing`, `/standing/:id/remove` | trade:read; trade:execute |
 | `propr_place_ladder`, `propr_place_order` | `POST /api/v1/propr/ladder`, `/order` | trade:execute |
 | `propr_place_algo` | `POST /api/v1/propr/algos` | trade:execute |
 | `propr_algos` | `GET /api/v1/propr/algos`, `/algos/:id` (`?account=paper` for paper) | trade:read |
@@ -497,6 +499,10 @@ still the placed ladder, with `order_ids` and `journal_error`: do not send it ag
 price. The whole size passes every check before the first clip and each clip is checked again. The server's `algos` loop works
 it (`docs/algos.md`). `propr_place_ladder` takes `skew` to weight one end of the range. `request_id` on a place or a close makes
 a resend within 24 hours safe.
+
+`propr_read_order` turns an order in words into one of these calls, with a preview (`docs/say.md`). `max_quantity` on an order or an
+algo is the most coins to buy or sell: it only ever lowers the size. `trigger_when` (`above`, `below`) says which way a
+`trigger_price` is waited for, and one that is already past is refused.
 
 **Approval mode.** An order is sent at once only when the owner switched that account to auto on the desk (see Trade
 mode above). Otherwise, the default, an order that passes every check is not sent: that account's entry is HTTP 202

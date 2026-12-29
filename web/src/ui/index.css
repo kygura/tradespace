@@ -837,6 +837,21 @@ input[aria-invalid='true'] {
   color: var(--color-text-primary);
 }
 
+.say-in {
+  display: grid;
+  gap: 6px;
+}
+.say-in > span {
+  color: var(--color-text-secondary);
+}
+.say-in textarea {
+  width: 100%;
+  resize: vertical;
+}
+.say-words {
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
 .dialog--full {
   overflow: hidden;
 }

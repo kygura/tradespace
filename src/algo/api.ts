@@ -82,7 +82,9 @@ export const inWords = (s: AlgoSpec): string =>
   ].filter(Boolean).join(", ");
 
 /** The market facts an algo needs before it starts: the trigger's side, and a VWAP's schedule. */
-async function complete(ctx: TradeCtx, s: AlgoSpec, coin: string, trigger: number | undefined): Promise<AlgoSpec> {
+async function complete(ctx: TradeCtx, s: AlgoSpec, coin: string, trigger: number | undefined, when: unknown): Promise<AlgoSpec> {
+  if (!none(when) && when !== "above" && when !== "below") throw new InputError("trigger_when: above or below");
+  if (!none(when) && trigger == null) throw new InputError("trigger_when: only with trigger_price");
   const f = ctx.fetch ?? fetch;
   const now = nowOf(ctx);
   const out = { ...s };
@@ -90,6 +92,8 @@ async function complete(ctx: TradeCtx, s: AlgoSpec, coin: string, trigger: numbe
     const b = await hlBook(coin, f);
     if (!b.bids[0] || !b.asks[0]) throw new Refused(`${coin} has no two-sided book now`);
     out.trigger = { px: trigger, above: trigger >= (b.bids[0].px + b.asks[0].px) / 2 };
+    // Without this a level the price has already passed would be waited for from the other side.
+    if (!none(when) && (when === "above") !== out.trigger.above) throw new Refused(`${coin} is already ${when} ${trigger}: nothing to wait for`);
   }
   if (s.type === "vwap") {
     const bars = await hlCandles(coin, "30m", VOLUME_WEEKS * 7 * 24, f, now);
@@ -116,14 +120,14 @@ export async function placeAlgo(ctx: TradeCtx, raw: Raw): Promise<LadderAnswer |
   if (reduce) {
     const mixed = ["total_risk_usd", "risk_pct", "stop", "targets", "leverage", "accounts"].filter((k) => raw[k] != null);
     if (mixed.length) throw new InputError(`${mixed.join(", ")}: not for reduce_only (use account, and percent or quantity)`);
-    return placeExit(ctx, raw, symbol, await complete(ctx, s, symbol, price(raw, "trigger_price")), dry);
+    return placeExit(ctx, raw, symbol, await complete(ctx, s, symbol, price(raw, "trigger_price"), raw.trigger_when), dry);
   }
   const wrong = ["percent", "quantity", "account"].filter((k) => raw[k] != null);
   if (wrong.length) throw new InputError(`${wrong.join(", ")}: only with reduce_only (an entry is sized from its risk, and takes accounts)`);
   const stop = Number(raw.stop);
   if (s.limit != null && stop > 0 && (raw.side === "long" ? s.limit <= stop : s.limit >= stop)) throw new InputError("limit: on the wrong side of the stop");
   await needRunner(ctx, dry);
-  const spec = await complete(ctx, s, symbol, price(raw, "trigger_price"));
+  const spec = await complete(ctx, s, symbol, price(raw, "trigger_price"), raw.trigger_when);
   // The reason is what the owner reads before approving: it says how the trade is worked.
   const why = typeof raw.reason === "string" && raw.reason.trim() ? `${inWords(spec)}. ${raw.reason.trim()}` : raw.reason;
   return proprAlgoEntry(ctx, { ...raw, symbol, reason: why }, spec);

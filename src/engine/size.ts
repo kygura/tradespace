@@ -78,6 +78,12 @@ export function ceilingCandidates(a: AccountSnapshot, p: RiskProfile, i: Intent)
   if (p.api) c.push({ source: "api", value: p.api.maxLeverage * a.equity });
   if (i.regimeMaxLeverage != null && i.regimeMaxLeverage > 0) c.push({ source: "regime", value: i.regimeMaxLeverage * a.equity });
   if (i.maxLeverage != null) c.push({ source: "requested leverage", value: i.maxLeverage * a.equity });
+  if (i.maxQty != null) {
+    const legs = rawLegs(i) ?? [];
+    const w = legs.reduce((t, l) => t + l.weight, 0);
+    // A hair over, so that rounding down to the size step gives the size that was asked for and not one step less.
+    if (w > 0) c.push({ source: "requested size", value: i.maxQty * (legs.reduce((t, l) => t + roundPx(l.price, i.market?.szDecimals ?? qtyDecimals(i.coin, l.price)) * l.weight, 0) / w) * (1 + 1e-9) });
+  }
   if (p.desk) {
     // margin of every open position (and every resting ticket of a hand-listed account) at its coin's cap leaves what is free for the next one;
     // a position held at less than the cap locks more, so the firm's own figure wins when it is higher
@@ -101,6 +107,8 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
   const cap = i.riskCap;
   if (cap && ((cap.pct != null && !(cap.pct > 0)) || (cap.usd != null && !(cap.usd > 0)))) return refused(i, "riskCap needs a positive pct and/or usd");
   if (i.maxLeverage != null && !(i.maxLeverage > 0)) return refused(i, "maxLeverage must be positive");
+
+  if (i.maxQty != null && !(i.maxQty > 0)) return refused(i, "maxQty must be positive");
 
   const long = i.side === "long";
   const avgRaw = raw.reduce((t, l) => t + l.price * l.weight, 0) / raw.reduce((t, l) => t + l.weight, 0);

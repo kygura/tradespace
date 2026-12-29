@@ -11,9 +11,10 @@ import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { hlBook, hlCandles, hlMids } from "../sources/hyperliquid.ts";
 import type { Bar } from "../types.ts";
+import { PAPER_ACCOUNT } from "./kv.ts";
 import { armExits, cancel, dayStart, end, fill, liveCoins, newBook, nextId, positionOf, readFrom, settle, trim, uPnl, walk, type PaperBook, type PaperOrder } from "./book.ts";
 
-export const PAPER_ACCOUNT = "urn:prp-account:paper";
+export { PAPER_ACCOUNT };
 export const BOOK_KEY = "book";
 const MIN = 60_000;
 const HOUR = 3_600_000;

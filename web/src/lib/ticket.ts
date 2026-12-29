@@ -1,6 +1,7 @@
 // The ticket's draft: what is typed, dragged or clicked, and what follows from it. The sizes follow the prices and the
 // stop, a ladder follows its first and last price, and a line on the chart is one of these fields. Everything here
 // changes the draft and nothing else. Pure.
+import { MARKET_SLIP_PCT } from '../../../src/orders/sizing'
 import { MAX_TARGETS, cleanLadder, cleanTargets, stopValid, targetBlocks } from '../../../src/journal/plan-math.ts'
 import type { PriceLevel } from './chart-levels'
 import { fmt, grouped, parseNum, usdSigned } from './num'
@@ -24,7 +25,7 @@ export type Box = 'stop' | 'first' | 'last' | `entry${number}` | `target${number
 
 export const EMPTY_RUNG: RungF = { price: '', size: '' }
 export const EMPTY_TARGET: TargetF = { price: '', share: '100' }
-export const BLANK: Form = { side: 'long', ladder: [EMPTY_RUNG], stop: '', targets: [EMPTY_TARGET], byHand: false, note: '', maxSlip: '0.1', also: [] }
+export const BLANK: Form = { side: 'long', ladder: [EMPTY_RUNG], stop: '', targets: [EMPTY_TARGET], byHand: false, note: '', maxSlip: String(MARKET_SLIP_PCT), also: [] }
 
 export const num = (s: string): number | null => {
   const n = parseNum(s)

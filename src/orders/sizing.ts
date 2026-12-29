@@ -95,3 +95,6 @@ export function floorRoom(x: FloorInput): { reasons: string[]; dailyUsd: number;
   if (drawdownUsd < fBuf) reasons.push(`max drawdown: the worst case leaves $${Math.round(drawdownUsd)} above the floor, the buffer is $${Math.round(fBuf)} (${x.floorBufferPct}%)`);
   return { reasons, dailyUsd, drawdownUsd };
 }
+
+/** The most slippage a market order from the desk starts with, in %. The ticket shows it in a box; an order in words says it. */
+export const MARKET_SLIP_PCT = 0.1;

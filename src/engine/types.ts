@@ -67,6 +67,8 @@ export interface Intent {
   riskCap?: { pct?: number; usd?: number };
   /** A requested cap on leverage (notional over equity); it only ever lowers the notional ceiling. */
   maxLeverage?: number;
+  /** The most coins the caller asked for; like the caps above it only ever lowers the size. */
+  maxQty?: number;
   /** A market order's most slippage against the live book, %, checked when the owner approves it. */
   maxSlipPct?: number;
   /** What woke the idea and where it is wrong, for a manual ticket and the setups log (text only, never in the maths). */

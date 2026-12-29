@@ -11,6 +11,7 @@ import { useVisiblePoll } from '../../lib/hooks'
 import { useMarkets } from '../../lib/live'
 import { readLevels } from '../../lib/levels'
 import { findMarket, nameOf, pairOf } from '../../lib/markets'
+import { sayable } from '../../lib/say'
 import { LOOKS, useLook } from '../../lib/look'
 import { pct, px, signClass, usdCompact } from '../../lib/num'
 import { ALL_PAGES } from '../../lib/places'
@@ -22,14 +23,14 @@ import { draftWords } from './plan/PlanForm'
 import { SideTag, openRows } from './plan/TradeTables'
 
 // Find: coins, pages, a few commands and a typed order from one box. It opens things and changes what this browser shows; it never
-// writes to the server: an order only goes in the ticket.
+// writes to the server: an order goes in the ticket, or to the box that reads one in words (SayOrder.tsx).
 
 /** Rest on a coin this long and its levels are read. */
 const REST_MS = 300
 /** The two notes read the market from Bitcoin, so they stand beside Bitcoin or a page, never under another coin. */
 const FRAME = { htf: 'The market, higher time frame', ltf: 'The market, lower time frame' } as const
 
-export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan: () => void; onKeys: () => void }) {
+export function Find({ onClose, onPlan, onKeys, onSay }: { onClose: () => void; onPlan: () => void; onKeys: () => void; onSay: (text: string) => void }) {
   const { state, account, setAccount, writePlan } = useDesk()
   const navigate = useNavigate()
   const markets = useMarkets()
@@ -46,6 +47,7 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
   const other: AcctId = account === 'propr' ? 'breakout' : 'propr'
   const commands: (FindItem & { run: () => void })[] = [
     { id: 'plan', label: 'New plan', note: 'Opens the ticket', also: 'order trade long short', run: onPlan },
+    { id: 'say', label: 'Order in words', note: 'Read first, sent only if you ask', also: 'order trade say write close stop', run: () => onSay('') },
     ...(state && openAccounts(state).includes(other) ? [{ id: 'account', label: `Switch to ${accountName(state, other)}`, also: 'account', run: () => setAccount(other) }] : []),
     ...LOOKS.map((l) => ({ id: `look-${l.value}`, label: l.value === 'device' ? 'Follow the device' : l.label, note: 'Brightness', also: 'theme mode', run: () => setLook(l.value) })),
     ...(wide ? [{ id: 'keys', label: 'Keyboard', also: 'help shortcuts keys', run: onKeys }] : []),
@@ -64,7 +66,9 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
     pages: ALL_PAGES.map((p) => ({ id: `page:${p.to}`, label: p.label, note: p.section })),
     commands,
   })
-  const groups = order ? [{ title: 'Order', items: [order] }, ...found] : found
+  const said: FindItem | null = sayable(query) ? { id: 'said', label: 'Read it as an order', note: 'Shows what it means first' } : null
+  const orders = [order, said].filter((x) => x != null)
+  const groups = orders.length ? [{ title: 'Order', items: orders }, ...found] : found
   const items = groups.flatMap((g) => g.items)
   const on = items[Math.min(at, items.length - 1)]
 
@@ -74,7 +78,8 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
     if (item === order) {
       writePlan({ account: typed!.account ?? account, pair: pairOf(typedOn!, markets.data), side: typed!.side, ladder: [{ price: typed!.entry, size: null }], stop: typed!.stop, target: typed!.target })
       navigate(tradePath(typedOn!), { state: { ticket: true } })
-    } else if (item.coin) navigate(tradePath(item.coin))
+    } else if (item === said) onSay(query.trim())
+    else if (item.coin) navigate(tradePath(item.coin))
     else if (item.id.startsWith('page:')) navigate(item.id.slice(5))
     else commands.find((c) => c.id === item.id)?.run()
   }

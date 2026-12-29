@@ -20,6 +20,8 @@ import { readQueue } from "../watch/queue.ts";
 import { goalService } from "../goals/service.ts";
 import { addLine, LINE_DAYS, LINE_DAYS_MAX, LINE_TFS, LINE_WHEN, readLines, removeLine } from "../watch/lines.ts";
 import { loadAssets } from "../watch/assets.ts";
+import { readOrder } from "../say/index.ts";
+import { addStanding, listStanding, removeStanding } from "../say/standing.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_STATUSES, OP_NAMES, WRITE_KINDS } from "../goals/contract.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
@@ -696,6 +698,7 @@ const BARE_TOOLS: Tool[] = [
         stop: num("Stop loss. Required."),
         timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the stop is drawn on: it must clear that chart's ATR. Left out: the 1h ATR." },
         targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; the size is split across them." },
+        max_quantity: num("Most coins to buy or sell, on each account. It only lowers the size the risk gives."),
         leverage: num("Most leverage the order may use (and the setting on Propr)."),
         post_only: { type: "boolean", description: "The limit may only rest: refused past the current price, and by the venue if it would fill at once. Default false." },
         request_id: REQUEST_ID,
@@ -730,12 +733,14 @@ const BARE_TOOLS: Tool[] = [
         clips: { type: "integer", minimum: 2, maximum: 200, description: "iceberg (10 to 200) and swarm (2 to 200): how many parts. A part under the minimum order is raised to it." },
         aggression: { type: "integer", minimum: 1, maximum: 5, description: "swarm: 1, 2, 5, 10 or 20 clips a step. Default 3." },
         trigger_price: num("Start only once the price gets here."),
+        trigger_when: { type: "string", enum: ["above", "below"], description: "With trigger_price: which way the price has to go. Refused when it is already there. Left out: whichever side the price isn't on now." },
         total_risk_usd: num("Entry: most each account may lose at the stop, in USD. Give this or risk_pct."),
         risk_pct: num("Entry: most each account may lose at the stop, % of its equity. Give this or total_risk_usd."),
         stop: num("Entry: stop loss. Required."),
         timeframe: { type: "string", enum: [...TIMEFRAMES], description: "Entry: the chart the stop is drawn on. Left out: the 1h ATR." },
         targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Entry: take-profit prices, placed for what filled when the algo ends." },
         leverage: num("Entry: most leverage it may use."),
+        max_quantity: num("Entry: most coins to buy or sell, on each account. It only lowers the size the risk gives."),
         accounts: ACCOUNTS,
         stop_at_cluster: CLUSTER,
         reason: str("Entry: the thesis. Required."),
@@ -752,6 +757,46 @@ const BARE_TOOLS: Tool[] = [
     rate: (a) => (a.reduce_only === true ? "exit" : "order"),
     run: (a, c) => onNamedAccount(trade(c), a, placeAlgo),
     statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
+  },
+  {
+    name: "propr_read_order",
+    title: "Turn an order in words into its tool call",
+    description:
+      "Give the person's words as they said them in `text` (\"twap into 1 BTC over 2 hours, stop 2% below, target 2R\", \"set my stop under the biggest liquidation cluster\", \"if top traders turn net short ETH, close half my long\"). Reads them, works out prices and size from the market and the account now, and sends nothing. status ready: `words` (what it comes to), `assumptions` (what was not said), `notes`, `call` (the tool and arguments that do it) and `preview` (that call's dry run). Show words, assumptions, notes and `cut` to the person, and once they agree send `call` yourself with dry_run false and a request_id (propr_standing_add takes neither, and the same instruction twice is one); every check, limit and mode of that tool holds. needs: a stop, a target or a size is missing: ask them, never pick one. refused: it was understood and the checks say no, `problem` says why. unclear: `unread` has the words nobody could place; nothing is guessed. A size asked for is a most: `gets` is what the account gets, and `cut` says why when that is less.",
+    scope: "trade:read",
+    readOnly: true,
+    inputSchema: obj({ text: str("The order, in the person's own words."), ...ACCOUNT, stop: num("The stop, when the words have none and the person gave it since."), target: num("Entry: the target, likewise."), risk_usd: num("Entry: most to lose at the stop, in USD, when the words don't say. Not with risk_pct."), risk_pct: num("Entry: the same, % of the account's equity. A key with a risk limit needs this one."), reason: str("Entry: the thesis, for the journal. Left out: the words themselves.") }, ["text"]),
+    run: (a, c) => readOrder(trade(c), a),
+  },
+  {
+    name: "propr_standing_add",
+    title: "Leave an instruction that waits",
+    description:
+      "\"If X, then close or move the exits\": use the `call` propr_read_order gives. It gets out of one open position or moves its exits, once, when the condition becomes true (looked at about every 5 minutes on the watch's own data: price, funding, open interest, liquidations, a % move, Binance's top traders). On the paper account it then acts; on a real account it sends nothing: the owner is told, and on an account in auto a proposal waits for them. Ends after `days` (default 7, up to 30), or unused if the condition is already true at the first look. A new trade can't wait this way: give that a trigger price.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ text: str("The person's own words, kept with it."), read_as: str("The plain form propr_read_order returned as `reread`, when it did."), symbol: str("The position's coin, e.g. ETH"), ...ACCOUNT, days: num("How long it waits, up to 30. Default 7.") }, ["text", "symbol"]),
+    rate: "exit",
+    run: (a, c) => onNamedAccount(trade(c), a, addStanding),
+  },
+  {
+    name: "propr_standing_list",
+    title: "Read the waiting instructions",
+    description: "The instructions that wait, with what each waits for, what the last look saw and when it ends, and the last 20 that ended with how. The paper account's are listed with account \"paper\".",
+    scope: "trade:read",
+    readOnly: true,
+    inputSchema: obj({ ...ACCOUNT }),
+    run: (a, c) => onNamedAccount(trade(c), a, listStanding),
+  },
+  {
+    name: "propr_standing_remove",
+    title: "Take a waiting instruction off",
+    description: "Remove one waiting instruction by its id. The position and its exits stay as they are. One on paper needs account \"paper\".",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ id: str("si_..."), ...ACCOUNT }, ["id"]),
+    rate: "exit",
+    run: (a, c) => onNamedAccount(trade(c), a, removeStanding),
   },
   {
     name: "propr_algos",

@@ -244,6 +244,14 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     if (id && al[2] && method === "POST") return Promise.resolve({ tool: "propr_algo_action", args: { id, action: al[2] } });
     return null;
   }
+  const st = /^\/api\/v1\/propr\/standing(?:\/([^/]+)\/remove)?\/?$/.exec(path);
+  if (st) {
+    if (st[1] && method === "POST") return body().then((b) => ({ tool: "propr_standing_remove", args: { ...b, id: decodeURIComponent(st[1]!) } }));
+    if (!st[1] && method === "GET") return Promise.resolve({ tool: "propr_standing_list", args: q() });
+    if (!st[1] && method === "POST") return body().then((b) => ({ tool: "propr_standing_add", args: b }));
+    return null;
+  }
+  if (/^\/api\/v1\/propr\/read-order\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "propr_read_order", args: b }));
   const p = /^\/api\/v1\/propr\/(account|positions|orders|order|ladder|cancel|close|exits|trailing-stop|paper\/reset)\/?$/.exec(path);
   if (p) {
     const what = p[1]!;

@@ -98,7 +98,7 @@ order left resting is not looked after until the loop is back. Starting one is r
 
 ## What is left
 
-1. Limits per key: accounts, markets and IP addresses.
+1. Limits per key: IP addresses. Accounts, coins, the most risk and entries a day are there.
 2. Browser sign-in (OAuth) for the MCP server.
 3. On a real account: see what Propr does with a post-only order that would cross (a rejection and an instant cancel are both
    handled), for a chase and for a post-only limit alike, whether a chase saves any fee, and whether many small orders draw the frequency clause. Start small, and leave
