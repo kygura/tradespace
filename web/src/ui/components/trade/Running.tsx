@@ -23,7 +23,7 @@ export const useRunning = (): Running => useVisiblePoll(ordersApi.running, 30_00
 export const tooOld = (r: Running) => !r.data && r.status === 404
 const OLD_SERVER = 'This shows once the server is updated.'
 
-const useNames = () => {
+export const useNames = () => {
   const q = useVisiblePoll(() => proprApi.accounts().then((r) => r.accounts), 300_000)
   return (id: string) => q.data?.find((a) => a.id === id)?.label ?? null
 }

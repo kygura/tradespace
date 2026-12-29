@@ -50,6 +50,7 @@ With `-H "Authorization: Bearer $KEY"`, once per run:
 - `GET /api/v1/thesis?status=open`, then `GET /api/v1/thesis/asset/<COIN>` for each asset in play (404: none).
 - `GET /api/v1/timeframes`: the charts read for ideas, slowest first, each with `due`, `why`, its queue `items` and its last `read` (Timeframes, below).
 - `GET /api/v1/frames`: the HTF and LTF documents, each with `due`, and `sources`.
+- `GET /api/v1/board`: every coin as one tree: its open narratives and thesis, then under each view the setups, plans and suggestions that stand. Many can stand on one coin, long and short. Check it before writing one, so the same idea isn't written twice.
 - `GET /api/v1/inbox`: the live setups, the only stored ones (Levels, below). One with `plan` is on the board: `checkDue` means the checker has not answered it, `check` is its answer.
 - `GET /api/public/accounts`: the only list of live accounts, each with `balance`, `targetEquity`, `floorEquity`, `dailyLossEquity`, `riskPctPerTrade`, `riskUsdPerTrade`, `maxOpenTrades` and `minRR`. Never size for or route to one in `breached` or one named anywhere else. Empty list: no orders. `figures: false` means the key was not read, so nothing can be sized in dollars.
 - `GET /api/v1/tape` when a call touches BTC, ETH or a coin in its `movers`.
@@ -124,7 +125,7 @@ A take opens nothing. The one way to start a trade yourself is a conjecture on B
 Only what changed:
 
 1. **Theses**: at most one revision per subject, with new dated sources, and none when nothing changed. Don't open a thesis only because a signal fired. Closing one is the owner's.
-2. **Frames**: rewrite each document that is `due`.
+2. **Frames**: rewrite each document that is `due`. When an idea in it takes several steps over days or weeks, send it as a draft with the document (`api.md`, "Drafts"), so the owner can start it from the page. Longs and shorts alike, on any chart the view covers. No draft is a normal answer.
 3. **Setups inbox**: a read for each setup a `desk_wake` names.
 4. **Checker**: when the plans are in (Checker, below).
 5. **Narratives**: check those on the woken assets, and any whose `expectedBy` passed or whose tells showed. Move odds on evidence, set `nearing` when a tell shows, resolve or drop what is over, set a missing `horizon`, and add a dated catalyst due within two weeks. One commit per run.

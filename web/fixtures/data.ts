@@ -3,6 +3,7 @@
 import { buildBoard } from '../../src/cycle/board.ts'
 import { computeHistory } from '../../src/cycle/index.ts'
 import { checkerScore } from '../../src/desk/plan.ts'
+import type { AssetInfo, Board, DraftView } from '../src/lib/board'
 import type { AskView } from '../src/lib/asks'
 import type { DeskAnswer, SayAnswer, Standing } from '../src/lib/say'
 import type { ClosePreview, ExitsPreview, RunningView, TrailPreview } from '../src/lib/orders'
@@ -457,6 +458,77 @@ const planView = (): GoalView => {
   }
 }
 
+/** A plan the HTF view suggests: three steps, none started. */
+const draftView = (): DraftView => {
+  const base = planView()
+  const step = (n: string, title: string, does: NonNullable<GoalView['nodes'][number]['step']>, checks: GoalView['nodes'][number]['checks']): GoalView['nodes'][number] => ({ ...base.nodes[1]!, id: n, title, status: 'active', step: does, checks })
+  const waits = (text: string, check: GoalView['nodes'][number]['checks'][number]['check']): GoalView['nodes'][number]['checks'] => [{ id: 'c1', text, check, state: 'unknown', value: null, source: null, checkedAt: null, changedAt: null }]
+  return {
+    id: 'draft-htf-demo', frame: 'htf', at: ago(95 * 60_000),
+    goal: {
+      ...base,
+      goal: { ...base.goal, id: 'draft-htf-demo', title: 'Short BTC if the range breaks', statement: '' },
+      plan: { account: 'propr-paper', coin: 'BTC', side: 'short', timeframe: '1d', until: day(-45 * D), on_end: 'keep', state: 'running', startedAt: ago(95 * 60_000), riskPct: 0.5, thesisNode: 'n1', thesisId: null, positionId: null, entry: null, lastStepAt: null, narratives: ['demo-jobs'], view: { frame: 'htf', at: ago(95 * 60_000) } },
+      nodes: [
+        { ...base.nodes[0]!, title: 'Why BTC short, and what ends it', body: 'The lower half of the range is where buyers have shown up. A daily close under it says they have stopped.', options: [], lastReviewedAt: null, checks: waits('Back over the 20-day high', { kind: 'price_vs_live', asset: 'BTC', op: '>', ref: '20d_high', close: '1d' }) },
+        step('n2', 'Start', { do: { act: 'open', risk_pct: 0.5, stop: { atr: 1.5 } }, wait_days: 0 }, waits('Closes under last week’s low', { kind: 'price_vs_live', asset: 'BTC', op: '<', ref: 'week_low', close: '1d' })),
+        step('n3', 'Protect', { do: { act: 'stop', stop: { at: 'entry' } }, wait_days: 0 }, waits('5% up', { kind: 'since_entry', op: '>=', pct: 5 })),
+        step('n4', 'Let it run', { do: { act: 'trail', percent: 6 }, wait_days: 0 }, waits('10% up', { kind: 'since_entry', op: '>=', pct: 10 })),
+      ],
+      revisions: [], due: [], nextReview: {},
+      plain: { does: { n2: 'Sell BTC, risking 0.5% of the account, stop 1.5 ATR above the price, no take profit', n3: 'Move the stop to the entry', n4: 'Trail the stop 6% behind the best price' }, checks: { 'n1.c1': 'BTC closes a day over the 20-day high', 'n2.c1': 'BTC closes a day under last week’s low', 'n3.c1': 'the trade is over 5% up', 'n4.c1': 'the trade is over 10% up' } },
+    },
+  }
+}
+/** Two more plans on BTC beside the suggestion: the 1-hour long that is in its trade, and a daily short that waits for it. */
+const btcPlans = (): GoalView[] => {
+  const base = draftView().goal
+  const of = (n: number) => n.toLocaleString('en-US')
+  const entry = at('BTC', -1.4)
+  const node = (n: string) => base.nodes.find((x) => x.id === n)!
+  return [
+    {
+      ...base,
+      goal: { ...base.goal, id: id('plan-btc-long'), title: 'Buy the held low', statement: 'Buy BTC on the hour if last day’s low holds and shorts are paying.' },
+      plan: { ...base.plan!, side: 'long', timeframe: '1h', until: day(-9 * D), startedAt: ago(3 * D), positionId: id('p-btc'), entry, lastStepAt: ago(20 * H), view: undefined, narratives: ['demo-custody'] },
+      nodes: [
+        { ...node('n1'), title: 'Why BTC long, and what ends it', body: 'The low held twice while shorts were paying.' },
+        { ...node('n2'), status: 'met', step: { do: { act: 'open', risk_pct: 0.4, stop: { atr: 1.5 }, target_r: 3 }, wait_days: 0, ran: { at: ago(20 * H), words: `Bought 0.01 BTC, stop ${of(at('BTC', -3))}, $39.80 at risk`, note: '' } } },
+        node('n3'),
+      ],
+      plain: { does: { n3: 'Move the stop to the entry' }, checks: { 'n1.c1': 'BTC closes a day under the 5-day low', 'n3.c1': 'the trade is over 2% up' } },
+    },
+    {
+      ...base,
+      goal: { ...base.goal, id: id('plan-btc-short'), title: 'Sell the failed high', statement: 'Short BTC if it closes a day back under yesterday’s low after a hot jobs report.' },
+      plan: { ...base.plan!, startedAt: ago(5 * D), view: undefined, narratives: ['demo-jobs'] },
+      nodes: base.nodes.filter((n) => n.id !== 'n4'),
+      plain: { does: { n2: base.plain!.does.n2!, n3: 'Move the stop to the entry' }, checks: { ...base.plain!.checks, 'n2.c1': 'BTC closes a day under yesterday’s low' } },
+    },
+  ]
+}
+const plans = () => [planView(), ...btcPlans()]
+const stories = (coin: string): AssetInfo['narratives'] =>
+  [
+    { slug: 'demo-jobs', title: 'The jobs report comes in hot', ifYes: 'down' as const, by: day(-10 * D), open: true, on: ['BTC', 'ETH'] },
+    { slug: 'demo-custody', title: 'A big custodian moves its coins', ifYes: 'up' as const, by: day(-2 * D), open: true, on: ['BTC'] },
+    { slug: 'demo-expiry', title: 'The quarterly options expiry pins the price', ifYes: 'down' as const, by: day(-4 * D), open: true, on: ['BTC', 'ETH'] },
+    { slug: 'demo-court', title: 'The regulator answers the injunction', ifYes: 'up' as const, by: day(-8 * D), open: true, on: ['HYPE'] },
+  ].flatMap(({ on, ...n }) => (on.includes(coin) ? [n] : []))
+const assets = (): AssetInfo[] => [
+  { coin: 'BTC', views: { htf: 'short', ltf: 'long' }, narratives: stories('BTC'), thesis: 'long', trade: { side: 'long', positionId: id('p-btc'), plan: { id: id('plan-btc-long'), title: 'Buy the held low' } } },
+  { coin: 'ETH', views: { htf: 'long', ltf: null }, narratives: stories('ETH'), thesis: null, trade: { side: 'long', positionId: id('p'), plan: { id: id('plan'), title: 'Long ETH over two months' } } },
+  { coin: 'HYPE', views: { htf: null, ltf: null }, narratives: stories('HYPE'), thesis: null, trade: null },
+  { coin: 'SOL', views: { htf: 'flat', ltf: null }, narratives: [], thesis: null, trade: null },
+]
+const board = (empty: boolean): Board => ({
+  at: ago(0), views: frames(empty), assets: empty ? [] : assets(), setups: empty ? [] : inbox().items, plans: empty ? [] : plans(), drafts: empty ? [] : [draftView()],
+  waiting: empty ? [] : [
+    { id: id('wait-plan'), created: ago(2 * D), expires: ahead(12 * D), account: 'propr-paper', text: 'if ETH funding goes over 40% a year, close half of it', words: 'Close 50% of the ETH long, at market', when: 'ETH funding is over 40% a year', coin: 'ETH', saw: '9% a year', positionId: id('p') },
+    { ...waitingOne(), created: ago(D), positionId: id('position-btc'), saw: waitingOne().saw ?? null },
+  ],
+})
+
 // ---------- simulate ----------
 
 const curve = (days: number, start: number, drift: number, w: number): Pt[] => Array.from({ length: days }, (_, i) => ({ ts: NOW - (days - i) * D, value: start * (1 + drift * (i / days) + w * Math.sin(i / 17) + (w / 2) * Math.sin(i / 5)) }))
@@ -595,6 +667,8 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     return hit && thesisMemory(hit)
   }
   if (p === `/api/goals/${id('plan')}`) return empty ? undefined : { goal: planView(), stop: planView().plan!.entry, chatEnabled: true, chat: [], ask: null }
+  const btc = btcPlans().find((g) => p === `/api/goals/${g.goal.id}`)
+  if (btc) return empty ? undefined : { goal: btc, stop: btc.plan!.entry && at('BTC', -3), chatEnabled: true, chat: [], ask: null }
   if (p.startsWith('/api/goals/')) return empty ? undefined : { goal: goalView(), chatEnabled: true, chat: [{ role: 'user', text: 'What is due?', at: ago(D) }, { role: 'assistant', text: 'One review: “Trade only the edges of the range”.', at: ago(D), changes: [] }] satisfies GoalChatTurn[] }
   switch (p) {
     case '/api/state': return deskState(empty, old)
@@ -603,6 +677,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
       return { checks: check(body as PlanBody, st.rows, st.stats) }
     }
     case '/api/today': return empty ? ({ source: 'redis', runs: [], settings: null } satisfies TodayFeed) : today(old)
+    case '/api/board': return old ? undefined : board(empty)
     case '/api/frames': return { frames: frames(empty) }
     case '/api/setups': {
       const items = empty ? [] : setupRows((url.searchParams.get('state') ?? 'live') as SetupState)

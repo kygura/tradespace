@@ -10,8 +10,9 @@ export interface Section extends Place {
 }
 
 export const RESEARCH = '/research'
-export const THESES = '/research/theses'
-export const PLANS = '/research/plans'
+/** Views, setups and plans on one page (docs/setups.md). */
+export const SETUPS = '/research/setups'
+export const THESES = '/research/setups/theses'
 export const SIMULATE = '/research/simulate'
 export const GOALS = '/journal/goals'
 export const ACCOUNTS = '/accounts'
@@ -25,10 +26,9 @@ export const MENU: readonly Section[] = [
     to: RESEARCH,
     label: 'Research',
     pages: [
+      { to: SETUPS, label: 'Setups' },
       { to: '/research/regime', label: 'Regime' },
       { to: '/research/ideas', label: 'Ideas' },
-      { to: PLANS, label: 'Plans' },
-      { to: THESES, label: 'Theses' },
       { to: SIMULATE, label: 'Simulate' },
     ],
   },
@@ -62,7 +62,7 @@ export const pageOf = (pathname: string, pages: readonly Place[]): Place | null 
   pages.filter((p) => under(pathname, p.to)).sort((a, b) => b.to.length - a.to.length)[0] ?? null
 
 /** Every page once, for Find. A page named like its section says so once. */
-export const ALL_PAGES: readonly (Place & { section?: string })[] = [...MENU, ACCOUNT].flatMap((s) => (s.pages ? s.pages.map((p) => (p.label === s.label ? p : { ...p, section: s.label })) : [s]))
+export const ALL_PAGES: readonly (Place & { section?: string })[] = [...MENU, ACCOUNT].flatMap((s) => (s.pages ? s.pages.map((p) => (p.label === s.label ? p : { ...p, section: s.label })) : [s])).concat({ to: THESES, label: 'Coin theses', section: 'Research' })
 
 /** Addresses from before December 2026: the first part, and what took its place. The rest of the address stays. */
 const MOVED: Record<string, string> = {
@@ -78,6 +78,9 @@ const MOVED: Record<string, string> = {
 export function movedTo(pathname: string): string | null {
   // Performance is part of the Journal now, whichever account it was open on.
   if (/^\/(journal\/)?performance(\/|$)/.test(pathname)) return '/journal'
+  // Plans and theses were pages of their own under Research.
+  const folded = /^\/research\/(plans|theses)(\/.*)?$/.exec(pathname)
+  if (folded) return `${folded[1] === 'plans' ? SETUPS : THESES}${folded[2] ?? ''}`.replace(/\/+$/, '')
   const [first = '', ...rest] = pathname.replace(/^\/+|\/+$/g, '').split('/')
   const to = Object.hasOwn(MOVED, first) ? MOVED[first] : null
   return to ? [to, ...rest].join('/') : null

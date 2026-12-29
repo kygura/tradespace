@@ -1,23 +1,13 @@
-// The board: every plan the model wrote, with what the checker said (docs/desk.md "The board"). Pure helpers.
+// A setup with one step: where it stands, what it waits for and what the checker said (docs/desk.md "The board"). Pure.
 import type { ManualSetup } from '../../../src/desk/inbox.ts'
 import type { CallScore, CheckerScore } from '../../../src/desk/plan.ts'
 import { planGate } from '../../../src/desk/plan.ts'
-import { chartOf } from './ideas'
 import { px } from './num'
-import type { Timeframe } from '../../../src/timeframe.ts'
 
 export type { CheckerScore, ManualSetup }
 
 const LIVE = ['logged', 'armed', 'held']
 export const isLive = (s: Pick<ManualSetup, 'state'>) => LIVE.includes(s.state)
-const ORDER: Timeframe[] = ['1w', '1d', '4h', '1h', '15m']
-
-/** The live plans by chart, slowest first, each newest first. */
-export function plansByChart(items: readonly ManualSetup[]): Array<{ chart: Timeframe; rows: ManualSetup[] }> {
-  const live = items.filter((s) => s.plan && isLive(s))
-  return ORDER.map((chart) => ({ chart, rows: live.filter((s) => chartOf({ tf: s.timeframe ?? undefined }) === chart) })).filter((g) => g.rows.length)
-}
-
 export interface Standing {
   text: string
   tone: 'gray' | 'green' | 'red' | 'amber'
@@ -27,13 +17,13 @@ export interface Standing {
 
 /** Where a plan stands: who it waits for, or what it waits for. */
 export function standing(s: ManualSetup): Standing {
-  if (!isLive(s)) return { text: s.state === 'open' ? 'Open' : s.state === 'fired' ? 'Sent' : 'Over', tone: 'gray', why: s.plan?.over?.why ? `Off the board: ${s.plan.over.why}.` : `It is ${s.state}.` }
+  if (!isLive(s)) return { text: s.state === 'open' ? 'In the trade' : s.state === 'fired' ? 'Sent' : 'Over', tone: 'gray', why: s.plan?.over?.why ? `Over: ${s.plan.over.why}.` : `It is ${s.state}.` }
   const gate = planGate(s)
   if (gate?.waits === 'checker') return { text: 'Waits for the checker', tone: 'gray', why: 'No answer yet. It can’t go on before one.' }
   if (gate?.waits === 'owner') return { text: 'Waits for you', tone: 'amber', why: 'The checker says drop it. It goes no further unless you arm it.' }
   if (s.state === 'held') return { text: 'On hold', tone: 'gray', why: s.hold?.reason ?? 'It is on hold.' }
   if (s.state === 'armed') return { text: 'Armed', tone: 'green', why: s.plan?.waits && !s.plan.waits.closedAt ? `It waits for ${waitsFor(s)}, then the desk decides.` : 'The desk decides when price reaches it.' }
-  return s.check ? { text: 'Kept', tone: 'gray', why: 'The checker kept it. Nothing happens until you arm it.' } : { text: 'On the board', tone: 'gray', why: 'Nothing happens until you arm it.' }
+  return s.check ? { text: 'Kept', tone: 'gray', why: 'The checker kept it. Nothing happens until you arm it.' } : { text: 'Not armed', tone: 'gray', why: 'Nothing happens until you arm it.' }
 }
 
 const CHART: Record<string, string> = { '15m': '15-minute', '1h': '1-hour', '4h': '4-hour', '1d': 'daily', '1w': 'weekly' }

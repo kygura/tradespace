@@ -247,14 +247,14 @@ fundingHistory's `premium` in basis points from the same call as the funding str
 
 ## The board
 
-Every plan the model writes is a setup in the inbox with its own page (Research, Plans): each chart reader's ideas, the
+Every plan the model writes is a setup in the inbox with its own page (Research, Setups; [setups.md](setups.md)): each chart reader's ideas, the
 run's own setups and its conjectures. The owner's own setups and plans from before the board carry no `plan` and go on as
 before. Rules in `src/desk/plan.ts`, store in `src/desk/plan-store.ts`.
 
 - **Same plan**: same coin, side, chart and trigger, every price within a fifth of the risk of the last one. Nothing is
   written and nobody is woken. A changed one is a new plan that takes the old one's place; one the chart's next read leaves
   out is withdrawn; one the owner dropped stays dropped for as long as it would have stood. A plan the owner armed or held
-  is never altered. Two charts' plans on one coin and side are two plans.
+  is never altered. Two charts' setups on one coin and side are two setups.
 - **The checker**: the run that wrote the plans starts one agent for all of them (`prompts/routine/checker.md`), with the
   packet from `GET /api/v1/inbox/checks`. Code works out the past fires of each trigger. Its answer is keep or drop with the
   strongest objection, for those levels only, and is refused on data over 30 minutes old. An edit to entry, stop, target or

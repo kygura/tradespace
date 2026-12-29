@@ -211,6 +211,7 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
         if (p.state === "ended" || p.state === "ending") throw new GoalInputError(`${f}: this plan is over: write a new one`);
         if (op.until) p.until = untilOf(op.until, Date.parse(at));
         if (op.on_end) p.on_end = op.on_end;
+        if (op.narratives) p.narratives = op.narratives;
         const by = author === "operator" || !asked.alone ? "owner" : "claude";
         if (op.state === "ended") Object.assign(p, { state: "ending", why: by === "owner" ? "You ended it." : `Claude ended it: ${input.reason}` });
         else if (op.state === "paused") Object.assign(p, { state: "paused", pausedBy: by, why: input.reason });
@@ -227,7 +228,7 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
             delete n.step.actingAt;
           }
         }
-        changes.push(`The plan ${[op.until && `runs until ${op.until}`, op.on_end && `ends with the trade ${op.on_end === "keep" ? "kept with its stop" : "closed"}`, op.state && { running: "goes on", paused: "is paused", ended: "is ended" }[op.state]].filter(Boolean).join(", ")}`);
+        changes.push(`The plan ${[op.until && `runs until ${op.until}`, op.on_end && `ends with the trade ${op.on_end === "keep" ? "kept with its stop" : "closed"}`, op.state && { running: "goes on", paused: "is paused", ended: "is ended" }[op.state], op.narratives && (op.narratives.length ? `comes from ${op.narratives.join(", ")}` : "comes from no narrative")].filter(Boolean).join(", ")}`);
         break;
       }
       case "review": {

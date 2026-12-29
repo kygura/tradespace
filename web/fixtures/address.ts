@@ -2,7 +2,7 @@
 // A viewer that passes on only a plain #name can still say all of it: #research-ideas--empty--muted--dark.
 import { SCENARIOS } from './scenario'
 
-const PAGES = ['/trade', '/today', '/research/regime', '/research/ideas', '/research/plans', '/research/theses', '/research/simulate', '/research/simulate/calendar', '/research/simulate/cashout', '/journal', '/journal/goals', '/agents', '/accounts', '/accounts/keys']
+const PAGES = ['/trade', '/today', '/research/setups', '/research/setups/theses', '/research/regime', '/research/ideas', '/research/simulate', '/research/simulate/calendar', '/research/simulate/cashout', '/journal', '/journal/goals', '/agents', '/accounts', '/accounts/keys']
 
 /** The route and settings a plain #name stands for; null when it isn't one. */
 export function plainName(hash: string): string | null {

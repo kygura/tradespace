@@ -39,6 +39,7 @@ function planOf(i: ReadIdea, tf: Timeframe, exit: "target" | "owner", o: { now: 
     ...blankSetup(o),
     coin: i.coin.toUpperCase(), side: i.side, orderType: "limit", entries: [i.entry], stop: i.stop, targets: i.target != null ? [i.target] : [], timeframe: tf,
     expiresAt: iso(o.now + lifeH * H), rationale: i.why, invalidation: i.kills, tags: [i.setup.toLowerCase()], submitKey: o.key,
+    ...(i.narratives?.length ? { narratives: i.narratives } : {}),
     // Sized when it is armed: nobody trades a plan that is only on the board.
     needsPreview: false,
     plan: { from: "reader", exit, condition: i.condition, waits: i.trigger ? { op: i.trigger.close, level: i.trigger.level, tf, closedAt: i.state === "ready" ? at : null } : null },
@@ -79,9 +80,11 @@ export async function filePlans(kv: Kv, read: Pick<StoredRead, "tf" | "ideas">, 
       say(s.id, was ? "changed" : "new");
     });
     for (const x of own) if (!claimed.has(x.id)) gone.set(x.id, null);
-    if (!fresh.length && !gone.size) return { doc: null, out };
+    // The same plan, now said to come from other narratives: only that changes. A read that names none leaves it.
+    const named = new Map(read.ideas.flatMap((i, k) => (same[k] && i.narratives && JSON.stringify(i.narratives) !== JSON.stringify(same[k]!.narratives ?? []) ? [[same[k]!.id, i.narratives] as const] : [])));
+    if (!fresh.length && !gone.size && !named.size) return { doc: null, out };
     const items = doc.items.map((x) => {
-      if (!gone.has(x.id)) return x;
+      if (!gone.has(x.id)) return named.has(x.id) ? { ...x, narratives: named.get(x.id) } : x;
       const by = gone.get(x.id), why = by ? `replaced by ${by}` : `the ${tf} chart's new read no longer has it`;
       return withEvent({ ...x, state: "cancelled" as const, ...(by ? { replacedBy: by } : {}), ...planOver(x, at, why) }, at, o.by, why);
     });

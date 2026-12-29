@@ -63,10 +63,10 @@ const safeEqual = (x: string, y: string) => {
  * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than AGENT_KEY_MIN characters.
  */
 export { AGENT_KEY_MIN, agentKey, routineOn };
-const AGENT_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "timeframes_read", "timeframe_packet", "timeframe_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "plan_checks", "plan_check", "checker_score", "forced_flow", "sectors_read", "levels_read", "options_read", "tape_read", "guard_upkeep_verdict", "conjecture_catalog", "conjecture_submit", "conjecture_request", "conjecture_different", "cases_list", "case_review", "relay_save", "ask_read", "ask_image", "ask_tool", "ask_answer"]);
+const AGENT_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "setups_board", "timeframes_read", "timeframe_packet", "timeframe_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "plan_checks", "plan_check", "checker_score", "forced_flow", "sectors_read", "levels_read", "options_read", "tape_read", "guard_upkeep_verdict", "conjecture_catalog", "conjecture_submit", "conjecture_request", "conjecture_different", "cases_list", "case_review", "relay_save", "ask_read", "ask_image", "ask_tool", "ask_answer"]);
 /** The /api/v1 prefixes AGENT_KEY may reach before its route is parsed; the tool check after parsing is the
  * real gate. Every REST route of an AGENT_KEY_TOOLS tool must sit under one (test/thesis.test.ts checks it). */
-export const AGENT_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|timeframes|inbox|macro|windows|goals|coins|sectors|tape|options|guard|conjectures|cases|relay|asks)(\/|$)/;
+export const AGENT_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|timeframes|inbox|macro|windows|goals|coins|sectors|tape|options|guard|conjectures|cases|relay|asks|board)(\/|$)/;
 const AGENT_KEY_VIEW: KeyView = { id: ROUTINE_KEY_ID, name: "AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
 
 function isAgentEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
@@ -219,6 +219,7 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   if (/^\/api\/v1\/desk-modes\/?$/.test(path) && method === "PUT") return body().then((b) => ({ tool: "desk_mode_set", args: b }));
   if (/^\/api\/v1\/signals\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "signals_list", args: q() });
   if (/^\/api\/v1\/setups\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "setups_list", args: q() });
+  if (/^\/api\/v1\/board\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "setups_board", args: q() });
   if (/^\/api\/v1\/frames\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "desk_frames_read", args: {} });
   {
     const fr = /^\/api\/v1\/frames\/([a-z]+)\/?$/.exec(path);

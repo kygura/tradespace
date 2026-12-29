@@ -1,5 +1,7 @@
 // The agent API's tools: one list that both the REST routes (src/agent/rest.ts) and the MCP server (src/agent/mcp.ts)
 // call. Each tool names its scope and its input schema and hands off to src/core; no business logic lives here.
+import { boardTree, readBoard } from "../desk/board.ts";
+import { checkStories, stories } from "../desk/stories.ts";
 import { STANCES } from "../gates.ts";
 import type { AskService } from "../ask/service.ts";
 import { ROUTINE_KEY_ID } from "./env-key.ts";
@@ -8,10 +10,10 @@ import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
 import { proprLadder, proprOrder } from "../core/ladder.ts";
-import { isPaperName, onNamedAccount, PAPER_ID, paperCtx, paperReset } from "../paper/index.ts";
-import { runnerAlive } from "../algo/store.ts";
+import { isPaperName, onNamedAccount, paperCtx, paperReset } from "../paper/index.ts";
 import { PLAN_SHAPE } from "../goals/plan.ts";
 import { tryNow } from "../goals/carry.ts";
+import { startPlan, trackedCoins } from "../goals/start.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
@@ -22,10 +24,10 @@ import { isOutlierKind, windowsNow } from "../intel/windows.ts";
 import { readQueue } from "../watch/queue.ts";
 import { goalService, planWords } from "../goals/service.ts";
 import { addLine, LINE_DAYS, LINE_DAYS_MAX, LINE_TFS, LINE_WHEN, readLines, removeLine } from "../watch/lines.ts";
-import { loadAssets } from "../watch/assets.ts";
 import { readOrder } from "../say/index.ts";
 import { addStanding, listStanding, removeStanding } from "../say/standing.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_STATUSES, OP_NAMES, WRITE_KINDS } from "../goals/contract.ts";
+import { loadAssets } from "../watch/assets.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
@@ -36,7 +38,9 @@ import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { chartPacket, readCharts, READ_MAX_CHARS, settingsOf, writeRead } from "../charts/store.ts";
 import { filePlans } from "../desk/plan-store.ts";
-import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
+import { FRAMES, FRAME_MAX_CHARS, frameCadence, isFrame, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
+import { fileDrafts, parseDrafts, sentDrafts } from "../desk/drafts.ts";
+import { VIEW_CHARTS } from "../desk/views.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import type { RateClass } from "./limits.ts";
 import { listAlgos, placeAlgo, setExits, steerAlgo, trailingStop } from "../algo/api.ts";
@@ -251,7 +255,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "desk_frames_read",
     title: "Read the desk's HTF and LTF thesis documents",
-    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due. \`sources\` holds the dated outside report the frames are written from (Glassnode's weekly on-chain report, the newer of the stored block and the repo's glassnode-reports/ files), with its provenance and whether it is stale.",
+    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due. \`sources\` holds the dated outside report the frames are written from (Glassnode's weekly on-chain report, the newer of the stored block and the repo's glassnode-reports/ files), with its provenance and whether it is stale. `drafts` are the plans each view suggests (docs/setups.md): none runs until the owner starts it.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({}),
@@ -259,17 +263,38 @@ const BARE_TOOLS: Tool[] = [
       const now = (c.now ?? Date.now)();
       const stored = (await readSources(c.kv, now))[0];
       const file = (await readReportDir(c.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
-      return { frames: await readFrames(c.kv, frameCadence(c.env), now), sources: [newerSource(stored, reportView(file, now))] };
+      return { frames: await readFrames(c.kv, frameCadence(c.env), now), sources: [newerSource(stored, reportView(file, now))], drafts: { htf: await sentDrafts(c.kv, "htf"), ltf: await sentDrafts(c.kv, "ltf") } };
+    },
+  },
+  {
+    name: "setups_board",
+    title: "Everything that stands, coin by coin",
+    description: "The desk's setups as one tree (docs/setups.md): each coin, then its HTF view (1w, 1d, 4h) and LTF view (1h, 15m) with that view's bias on the coin, and under each view every live setup, plan and suggestion on its charts, longs and shorts, with where it stands and what comes next. Beside them the coin's open narratives, the stance of its open thesis and the trade the paper account holds on it. Many can stand on one coin at the same time. The two views are separate: a trade on one is never against the other. `from` names the narratives a setup says it comes from. Use it before writing a new setup or plan, so the same one isn't written twice.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ coin: str("Only this coin.") }),
+    run: async (a, c) => {
+      const now = (c.now ?? Date.now)();
+      const b = await readBoard(c.kv, frameCadence(c.env), now, await stories(c.env, c.fetch ?? fetch));
+      const coin = typeof a.coin === "string" ? a.coin.trim().toUpperCase() : "";
+      return { at: b.at, assets: boardTree(b).filter((x) => !coin || x.coin === coin) };
     },
   },
   {
     name: "desk_frame_write",
     title: "Rewrite one of the desk's thesis documents",
-    description: `Overwrites the htf or ltf thesis document with the full markdown (not a diff), at most ${FRAME_MAX_CHARS} characters. It must hold a "## Levels" section with a table (level, kind, what happens there) and should give the bias, longs and shorts both, and what would flip it. \`reason\`: one line on what changed. Nothing here places an order.`,
+    description: `Overwrites the htf or ltf thesis document with the full markdown (not a diff), at most ${FRAME_MAX_CHARS} characters. It must hold a "## Levels" section with a table (level, kind, what happens there) and should give the bias, longs and shorts both, and what would flip it. \`reason\`: one line on what changed. \`drafts\`: plans of several steps that follow from this view, for the owner to start or drop (docs/setups.md). Each is {title, coin, side, timeframe (htf: ${VIEW_CHARTS.htf.join(", ")}; ltf: ${VIEW_CHARTS.ltf.join(", ")}), until, on_end?, review?, why, thesis_ref?, narratives?, ends, steps}, as plan_write takes them, with no account and no \`said\`. Left out, the ones there stay; a list replaces them, so send every one that still stands. None is a normal answer. ${PLAN_SHAPE} Nothing here places an order.`,
     scope: "journal:write",
     readOnly: false,
-    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, markdown: str("The whole document."), reason: str("One line: what changed since the last version.") }, ["frame", "markdown", "reason"]),
-    run: (a, c) => writeFrame(c.kv, a, "agent", (c.now ?? Date.now)()),
+    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, markdown: str("The whole document."), reason: str("One line: what changed since the last version."), drafts: { type: "array", items: { type: "object" }, description: "Plans this view suggests." } }, ["frame", "markdown", "reason"]),
+    run: async ({ drafts, ...a }, c) => {
+      const now = (c.now ?? Date.now)();
+      if (drafts === undefined || !isFrame(a.frame)) return writeFrame(c.kv, a, "agent", now);
+      // Read first: a bad draft leaves the view and its drafts as they were.
+      const sent = await parseDrafts(c.kv, a.frame, drafts, await trackedCoins(trade(c)), now, (slugs, coin) => checkStories(c.env, c.fetch ?? fetch, slugs, coin));
+      const doc = await writeFrame(c.kv, a, "agent", now);
+      return { ...doc, drafts: await fileDrafts(c.kv, a.frame, sent, now) };
+    },
   },
   {
     name: "timeframes_read",
@@ -292,12 +317,13 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "timeframe_write",
     title: "Store one chart's read",
-    description: `Replaces the last read of one chart: \`note\` (one line), \`ideas\` in rank order (none is a normal answer; no minimum or maximum), each {coin, side, setup, state: ready or waiting, condition, trigger ({close: above or below, level} when it waits for a bar of this chart to close there, or is ready because one did, else null), entry, stop, target or null, kills, why}, and \`signals\` (one line per signal read). At most ${READ_MAX_CHARS} characters. Each idea is filed on the board as a plan in the setups inbox, logged and never armed; \`plans\` in the answer says which are new, changed or the same as before. The checker reads the new and changed ones (plan_checks). It places no order.`,
+    description: `Replaces the last read of one chart: \`note\` (one line), \`ideas\` in rank order (none is a normal answer; no minimum or maximum), each {coin, side, setup, state: ready or waiting, condition, trigger ({close: above or below, level} when it waits for a bar of this chart to close there, or is ready because one did, else null), entry, stop, target or null, kills, why, narratives? (slugs of the coin's open narratives it comes from)}, and \`signals\` (one line per signal read). At most ${READ_MAX_CHARS} characters. Each idea is filed on the board as a plan in the setups inbox, logged and never armed; \`plans\` in the answer says which are new, changed or the same as before. The checker reads the new and changed ones (plan_checks). It places no order.`,
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj({ timeframe: str("The chart."), note: str("One line: what this chart shows."), ideas: { type: "array", items: { type: "object" } }, signals: { type: "array", items: { type: "string" } } }, ["timeframe", "note", "ideas"]),
     run: async ({ timeframe, ...body }, c) => {
       const now = (c.now ?? Date.now)();
+      for (const i of Array.isArray(body.ideas) ? body.ideas : []) if (Array.isArray(i?.narratives)) await checkStories(c.env, c.fetch ?? fetch, i.narratives.map(String), String(i.coin ?? "").trim().toUpperCase());
       const read = await writeRead(c.kv, timeframe, body, "agent", now);
       const plans = await filePlans(c.kv, read, await settingsOf(c.kv, read.tf), { now, by: `${read.tf} reader`, key: c.caller.keyId });
       return { ...read, plans };
@@ -539,7 +565,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "goal_revise",
     title: "Revise a goal",
-    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${WRITE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Orders and price checks are refused: a trade with levels is a setup (setup_submit). Never invent facts. On a goal with \`plan\` (docs/plans.md), action nodes also take {step: {do, wait_days?}, before?: step id}, and there is update_plan {until?, on_end?, state?}. Without the person you can't raise its risk, take out what ends it, move its last day later, go on after a pause or choose an option: put those in set_options. ${PLAN_SHAPE}`,
+    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${WRITE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Orders and price checks are refused: a trade with levels is a setup (setup_submit). Never invent facts. On a goal with \`plan\` (docs/plans.md), action nodes also take {step: {do, wait_days?}, before?: step id}, and there is update_plan {until?, on_end?, state?, narratives?: [slug]}. Without the person you can't raise its risk, take out what ends it, move its last day later, go on after a pause or choose an option: put those in set_options. ${PLAN_SHAPE}`,
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj(
@@ -550,12 +576,15 @@ const BARE_TOOLS: Tool[] = [
       },
       ["id", "reason", "ops"],
     ),
-    run: (a, c) => goalService(c.kv, c.now ?? Date.now).revise(String(a.id ?? ""), { reason: a.reason, ops: a.ops }, "agent", { alone: true }),
+    run: async (a, c) => {
+      await planStories(a, c);
+      return goalService(c.kv, c.now ?? Date.now).revise(String(a.id ?? ""), { reason: a.reason, ops: a.ops }, "agent", { alone: true });
+    },
   },
   {
     name: "plan_write",
     title: "Write a plan that runs for weeks",
-    description: `One plan for one coin and side, from what the person said, that the desk watches and carries out step by step for days, weeks or months (docs/plans.md). Paper account only: it starts at once. ${PLAN_SHAPE} The person's own words are kept with it. Answers with the plan in words, and \`if_it_ran_now\`: whether the desk's checks would take its opening step today. If they wouldn't, tell the person and say what would. Read it later with goal_read, change it with plan_revise.`,
+    description: `One plan for one coin and side, from what the person said, that the desk watches and carries out step by step for days, weeks or months (docs/plans.md). Paper account only: it starts at once. A coin may have any number of plans at a time, on any charts and either side; the account holds one trade a coin, so a step that opens waits while another plan has the coin. ${PLAN_SHAPE} The person's own words are kept with it. Answers with the plan in words, and \`if_it_ran_now\`: whether the desk's checks would take its opening step today. If they wouldn't, tell the person and say what would. Read it later with goal_read, change it with plan_revise.`,
     scope: "trade:execute",
     readOnly: false,
     inputSchema: obj(
@@ -571,6 +600,7 @@ const BARE_TOOLS: Tool[] = [
         review: { type: "string", enum: CADENCES.filter((c) => c !== "tick"), description: "How often it is reviewed. Default weekly." },
         why: str("The thesis in a few sentences."),
         thesis_ref: str("asset:<COIN> or theme:<slug>, when it rests on an open thesis in the ledger. The plan ends if that one breaks."),
+        narratives: { type: "array", items: { type: "string" }, description: "Slugs of the open narratives on this coin it comes from (setups_board lists them). They say why it exists: they never open, change or end it." },
         ends: { type: "array", items: { type: "object" }, description: "What would prove it wrong: [{text, check}], at least one. Any that holds ends the plan." },
         steps: { type: "array", items: { type: "object" }, description: "In order: [{title, why?, do, wait_days?, waits?: [{text, check}]}]." },
       },
@@ -578,17 +608,8 @@ const BARE_TOOLS: Tool[] = [
     ),
     run: async (a, c) => {
       if (!isPaperName(a.account)) throw new Refused("Plans run on the paper account only for now.");
-      const t = trade(c);
-      const coin = String(a.coin ?? "").trim().toUpperCase();
-      const tracked = (await loadAssets(c.env, c.fetch ?? fetch)).map((x) => x.symbol);
-      if (!tracked.includes(coin)) throw new InputError(`coin: the watch doesn't follow ${coin || "that"}, so no step would ever come. It follows ${tracked.join(", ")}.`);
-      const p = paperCtx(t);
-      if (!(await runnerAlive(p))) throw new Refused("The server's order loop is off, so nothing would carry this out.");
-      const { positions = [] } = (await proprPositions(p, PAPER_ID)) as { positions?: Array<{ symbol: string; side: string; position_id: string; entry: number }> };
-      const mine = positions.find((x) => x.symbol === coin && x.side === a.side);
       const { account: _a, ...plan } = a;
-      const doc = await goalService(c.kv, c.now ?? Date.now).createPlan(plan, "agent", { account: PAPER_ID, open: mine ? { positionId: mine.position_id, entry: mine.entry } : null });
-      return { status: "running", paper: true, ...planWords(doc), if_it_ran_now: await tryNow(p, doc), ...(mine ? { note: `It takes over the ${coin} ${a.side} already open on paper.` } : {}) };
+      return startPlan(trade(c), plan, "agent");
     },
     statusOf: () => 201,
   },
@@ -605,8 +626,9 @@ const BARE_TOOLS: Tool[] = [
     run: async (a, c) => {
       const g = goalService(c.kv, c.now ?? Date.now);
       if (!(await g.read(String(a.id ?? ""))).plan) throw new InputError("id: that goal is not a plan");
+      await planStories(a, c);
       const r = await g.revise(String(a.id), { reason: a.reason, ops: a.ops }, "agent");
-      return { status: "changed", paper: true, changes: r.changes, ...planWords(r.goal), if_it_ran_now: await tryNow(paperCtx(trade(c)), r.goal) };
+      return { status: "changed", paper: true, changes: r.changes, ...planWords(r.goal), if_it_ran_now: await tryNow(c.kv, paperCtx(trade(c)), r.goal) };
     },
   },
   {
@@ -950,6 +972,13 @@ const BARE_TOOLS: Tool[] = [
 ];
 
 /** Every tool the agent API and the MCP server list, each description opening with the desk's principle. */
+/** Refuses a narrative in an update_plan op that isn't open on the plan's coin. */
+async function planStories(a: Record<string, unknown>, c: ToolCtx): Promise<void> {
+  const slugs = (Array.isArray(a.ops) ? a.ops : []).flatMap((o) => (o?.op === "update_plan" && Array.isArray(o.narratives) ? o.narratives.map(String) : []));
+  const plan = slugs.length ? (await goalService(c.kv, c.now ?? Date.now).read(String(a.id ?? ""))).plan : null;
+  if (plan) await checkStories(c.env, c.fetch ?? fetch, slugs, plan.coin);
+}
+
 export const TOOLS: Tool[] = BARE_TOOLS.map((t) => ({ ...t, description: `${PRINCIPLE} ${t.description}` }));
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name) ?? null;

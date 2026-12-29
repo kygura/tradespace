@@ -45,7 +45,7 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
 - **Old figures** go gray and say their age. A firm not read for over an hour shows the balance it had then and nothing
   worked out from it; a position on it says when it was last seen. An error is one plain sentence, never what the server sent.
 - **Addresses** are in `lib/places.ts`, with where each old one goes now. A page's address starts with its section:
-  `/research/theses/asset/BTC`. Trade's holds the coin, the timeframe and the dock's tab, so a copied one opens the same view.
+  `/research/setups/theses/asset/BTC`. Trade's holds the coin, the timeframe and the dock's tab, so a copied one opens the same view.
 - **Find** (Ctrl K) lists open positions, recent coins, pages and a few commands. **Keys** are in `lib/keys.ts` and "?" shows
   them. Both only open and move: neither ever writes to the server.
 - **Trade** (`/trade/:coin`) is where the app opens. From 1,024 px it fits one window and each panel scrolls by itself: the
@@ -75,7 +75,12 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   the desk's list. The hours their own market is closed are shaded and the header says when it opens (`lib/hours.ts`, with
   the holidays to renew each December). Six timeframes stay in the row and five wait behind More, with the log scale and
   full screen. Funding is a view of its own beside Price.
-- **A plan** (Journal, Goals; `GoalPlan.tsx`, [plans.md](plans.md)). The top says how the trade is doing in percent since the
+- **Setups** (`/research/setups`, [setups.md](setups.md)). Research opens on it. One panel a coin, the one that
+  needs him first: its thesis and the narratives its setups come from, then the HTF view and the LTF view of it, with a row for
+  each setup under them, whatever store runs it (`lib/board.ts`). A row says its name, side and chart, what happens next and where it
+  stands. One held back by the coin's trade names the plan it waits for. After the coins: both views in full, coins with a
+  narrative or thesis and nothing set up, ended setups, theme theses and the checker's score.
+- **A plan** (a setup with several steps; `GoalPlan.tsx`, [plans.md](plans.md)). The top says how the trade is doing in percent since the
   entry, what waits for a yes and what happens next, beside its candles (`charts/PlanChart.tsx`): the entry, the stop, the next
   step, what ends it, and a number where each step was done. Those prices are worked out when it is drawn
   (`lib/planLines.ts`). Under it the steps, the why, the talk and the log. The one black button is the one that needs him.
@@ -87,7 +92,7 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   did as sentences from `GET /api/agent-activity`. Older rows go under the others, so the list never moves.
 - **Journal and Accounts.** One quiet panel until a trade has closed. Rates and averages wait for ten closed trades and say
   "Needs more trades" before that. Setup and time frame come from the trade record, never from a form.
-- **Research.** Opens on the newest thesis. Ideas has the scan's table across the top and, under it, what came of earlier
+- **Ideas** has the scan's table across the top and, under it, what came of earlier
   calls. Dates are written "Dec 31" (`dayText`) and written levels get their commas (`spaced`), both in `lib/num.ts`.
 - **Changing what is there.** Close, Move stop and Move target open in the position's row, show the result first and never send:
   the press asks for approval or, on an account that can't yet, is written down (`lib/orders.ts`). The open position's stop

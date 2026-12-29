@@ -12,7 +12,7 @@
 // GoalInputError naming the field, which the chat hands back to Claude as a tool error.
 import { InputError } from "../core/risk.ts";
 import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
-import { isLiveCheck, LIVE_CHECK_KINDS, parseLiveCheck, parseStep, type LiveCheck, type PlanHead, type Step } from "./plan.ts";
+import { isLiveCheck, LIVE_CHECK_KINDS, parseLiveCheck, parseNarrativeSlugs, parseStep, type LiveCheck, type PlanHead, type Step } from "./plan.ts";
 import { CMP_OPS, parseCheck, type CmpOp, type ThesisCheck } from "../thesis/contract.ts";
 
 export const GOAL_LIMITS = {
@@ -145,7 +145,7 @@ export type GoalOp =
       thesisRef?: string | null;
       step?: Step;
     }
-  | { op: "update_plan"; until?: string; on_end?: "keep" | "close"; state?: "running" | "paused" | "ended" }
+  | { op: "update_plan"; until?: string; on_end?: "keep" | "close"; state?: "running" | "paused" | "ended"; narratives?: string[] }
   | { op: "remove_node"; node: string }
   | { op: "add_check"; node: string; text: string; check: GoalCheck }
   | { op: "remove_check"; node: string; check: string }
@@ -305,12 +305,13 @@ function parseOp(x: unknown, field: string): GoalOp {
       return out;
     }
     case "update_plan": {
-      const o = strict(x, field, ["op", "until", "on_end", "state"]);
+      const o = strict(x, field, ["op", "until", "on_end", "state", "narratives"]);
       const out: Extract<GoalOp, { op: "update_plan" }> = { op };
       if (o.until !== undefined) out.until = date(o, field, "until") ?? fail(at(field, "until"), "a date YYYY-MM-DD");
       if (o.on_end !== undefined) out.on_end = oneOf(o, field, "on_end", ["keep", "close"] as const);
       if (o.state !== undefined) out.state = oneOf(o, field, "state", ["running", "paused", "ended"] as const);
-      if (Object.keys(out).length === 1) fail(field, "change at least one of until, on_end, state");
+      if (o.narratives !== undefined) out.narratives = parseNarrativeSlugs(o.narratives);
+      if (Object.keys(out).length === 1) fail(field, "change at least one of until, on_end, state, narratives");
       return out;
     }
     case "remove_node": {

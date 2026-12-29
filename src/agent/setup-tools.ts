@@ -25,6 +25,7 @@ import { hlCandles } from "../sources/hyperliquid.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { edgeOf } from "../desk/edge.ts";
+import { checkStories } from "../desk/stories.ts";
 import { readModes } from "../engine/modes.ts";
 import { askWithdraw } from "../engine/expiry.ts";
 
@@ -62,6 +63,11 @@ const idOf = (a: Record<string, unknown>) => {
   return a.id.trim();
 };
 const reasonOf = (a: Record<string, unknown>) => (typeof a.reason === "string" ? a.reason.trim().slice(0, 300) : "");
+
+/** Refuses a narrative that isn't open on the setup's coin. A list of the wrong shape is left to the schema. */
+const storiesOf = async (a: Record<string, unknown>, c: ToolCtx, coin: unknown) => {
+  if (Array.isArray(a.narratives) && typeof coin === "string") await checkStories(c.env, c.fetch ?? fetch, a.narratives.map(String), coin.trim().toUpperCase());
+};
 
 /** Inbox errors to the API's statuses: bad input 400, unknown id 404, wrong state or a race 409. */
 async function call<T>(fn: () => Promise<T>): Promise<T> {
@@ -140,11 +146,12 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_submit",
     title: "Submit a setup",
     description:
-      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the timeframe (15m, 1h, 4h, 1d or 1w: the chart it is read and its stop drawn on; the stop must clear that chart's ATR, and without one it is measured against the 1h ATR and the preview says so), the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces the live setups on the same coin and side, and any live ids in `replaces`: those go to cancelled, marked with the new id. A key never replaces a setup the owner submitted or armed, and a setup that is only logged never replaces an armed one: both then stay live, and the new setup's events say so. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}. crowd: {stance: with|against|none, why}: where the trade stands to the crowd; at the trigger code holds the setup unless that is what it reads, and with no crowd line it waits, against a crowded side, until that side breaks. The watch reads timing each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
+      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the timeframe (15m, 1h, 4h, 1d or 1w: the chart it is read and its stop drawn on; the stop must clear that chart's ATR, and without one it is measured against the 1h ATR and the preview says so), the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces the live setups on the same coin, side and chart, and any live ids in `replaces`: those go to cancelled, marked with the new id. A key never replaces a setup the owner submitted or armed, and a setup that is only logged never replaces an armed one: both then stay live, and the new setup's events say so. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}. crowd: {stance: with|against|none, why}: where the trade stands to the crowd; at the trigger code holds the setup unless that is what it reads, and with no crowd line it waits, against a crowded side, until that side breaks. The watch reads timing each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(SubmitSchema),
     run: async (a, c) => {
+      await storiesOf(a, c, a.coin);
       const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), key: c.caller.keyId, taken }), c.caller.account)));
       return s.thesisId ? s : { ...s, warnings: ["no thesis_id: no ledger thesis gates this setup; name the one it rests on (theses lists them)"] };
     },
@@ -244,7 +251,10 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(UpdateSchema),
-    run: (a, c) => change(c, idOf(a), (s) => updateSetup(s, a, { now: now(c), by: by(c), key: c.caller.keyId })),
+    run: async (a, c) => {
+      if (a.narratives !== undefined) await storiesOf(a, c, (await readInbox(c.kv)).items.find((s) => s.id === idOf(a))?.coin);
+      return change(c, idOf(a), (s) => updateSetup(s, a, { now: now(c), by: by(c), key: c.caller.keyId }));
+    },
   },
   {
     name: "setup_annotate",

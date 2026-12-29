@@ -9,6 +9,8 @@ import { carryOutPlans, tryNow } from "../src/goals/carry.ts";
 import { evaluateLive, liveLevel, parseLiveCheck, parseStep, plainText, type LiveCheck } from "../src/goals/plan.ts";
 import { goalsPass } from "../src/goals/recheck.ts";
 import { goalService } from "../src/goals/service.ts";
+import { Journal } from "../src/journal/store.ts";
+import { createApp } from "../src/journal/app.ts";
 import { lookAtPlans } from "../src/goals/steps.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { PAPER_ID, paperCtx } from "../src/paper/index.ts";
@@ -347,17 +349,60 @@ describe("what a plan may say", () => {
       await x.look();
       const [first] = example().steps;
       const d = await x.goals.createPlan(example("long", { steps: [{ ...first, do: { act: "open", risk_pct: 0.5, stop } }] }), "agent", { account: PAPER_ID, open: null });
-      const out = await tryNow(x.c(), d);
+      const out = await tryNow(x.kv, x.c(), d);
       expect(await x.position()).toBeUndefined();
       return out;
     };
     expect(await say({ ref: "week_low", room_atr: 0.5 })).toMatch(/would go through now, with its stop at/);
     expect(await say({ atr: 12 }, [[-46, 1.6], [0, 1]])).toMatch(/would be refused now, and the plan would pause: The stop is too far/);
   });
-  test("one running plan a coin", async () => {
+  test("a coin may have many: only the very same one twice is refused, however it is worded", async () => {
     const x = world(RUN);
     await start(x);
-    await expect(start(x)).rejects.toThrow(/already a plan/);
+    await expect(start(x, example("long", { title: "Another name", why: "Other words.", narratives: ["a-story"] }))).rejects.toThrow(/already runs with the same steps/);
+    await start(x, example("short"));
+    await start(x, example("long", { timeframe: "1w" }));
+    expect((await x.goals.list()).filter((g) => g.plan === "running")).toHaveLength(3);
+  });
+});
+
+describe("many plans on one coin (docs/setups.md)", () => {
+  /** Up and down 2% a day, going nowhere. */
+  const FLAT = Array.from({ length: 212 }, (_, i): [number, number] => [-46 + i / 2, i % 2 ? 1.01 : 0.99]);
+  const now = (title: string, side: "long" | "short", o: Row = {}) => example(side, { title, ends: [{ text: "Far off", check: { kind: "price_vs_live", asset: "ETH", op: side === "long" ? "<" : ">", ref: side === "long" ? "30d_low" : "30d_high" } }], steps: [{ title: "In", do: { act: "open", risk_pct: 0.5, stop: { atr: 2 } }, waits: [{ text: "Funding is calm", check: { kind: "metric_threshold", series: "funding_apr:ETH", op: "<", value: 20 } }] }], ...o });
+  for (const [first, other] of [["long", "short"], ["short", "long"]] as const)
+    test(`the ${first} that is ready first has the coin; a ${other} waits without pausing, says so once, and goes in after`, async () => {
+      const w = world(FLAT);
+      const a = await start(w, now("First", first));
+      w.st.now += 60_000;
+      const b = await start(w, now("Second", other, { timeframe: "1w" }));
+      await w.until(3);
+      expect((await w.position())!.side).toBe(first);
+      const held = await w.goals.read(b);
+      expect([held.plan!.state, held.plan!.positionId]).toEqual(["running", null]);
+      const said = held.revisions.filter((r: Row) => /was ready and waits for/.test(r.reason));
+      expect(said.map((r: Row) => r.reason)).toEqual([`"In" was ready and waits for the ETH ${first} of "First" to close. An account holds one trade a coin.`]);
+      expect(await tryNow(w.kv, w.c(), held)).toMatch(/would wait now for the ETH/);
+      // It takes the coin once the first is out, and the first knows the trade is no longer its own.
+      await proprClose({ ...w.c(), caller: { keyId: "k", name: "owner" } } as never, { account: PAPER_ID, symbol: "ETH", dry_run: false, reason: "out" } as never);
+      await w.until(4);
+      expect((await w.position())!.side).toBe(other);
+      expect([(await w.goals.read(a)).plan!.state, (await w.goals.read(b)).plan!.positionId]).toEqual(["ended", (await w.position())!.position_id]);
+    });
+  test("a trade no plan opened holds one back too, and is not taken over by a plan that opens its own", async () => {
+    const w = world(FLAT);
+    await start(w, now("Gone", "long"));
+    await w.until(1);
+    const id = (await w.goals.list())[0]!.id;
+    await w.goals.revise(id, { reason: "enough", ops: [{ op: "update_plan", state: "ended" }] }, "operator");
+    await w.until(1.5);
+    // The list says it is over too, so nothing counts it as running.
+    expect(await w.goals.list()).toMatchObject([{ id, plan: "ended", status: "met" }]);
+    const b = await start(w, now("Next", "long"));
+    await w.until(2);
+    const d = await w.goals.read(b);
+    expect([d.plan!.state, d.plan!.positionId]).toEqual(["running", null]);
+    expect(d.revisions.some((r: Row) => /the ETH long already open to close/.test(r.reason))).toBe(true);
   });
 });
 
@@ -380,4 +425,33 @@ test("only the desk's agent on paper can write one: the tools refuse a real acco
   await expect(t.run({ ...example(), account: "propr-real" }, {} as never)).rejects.toThrow(/paper account only/);
   expect(ACTS).toContain("plan_write");
   expect(t.scope).toBe("trade:execute");
+});
+
+describe("a plan a view suggested (docs/setups.md)", () => {
+  test("starts from the page with every check a plan has, runs like any other, and says where it came from", async () => {
+    const w = world(RUN);
+    const { said: _s, ...draft } = example();
+    const write = TOOLS.find((t) => t.name === "desk_frame_write")!;
+    const md = "## Read\nUp.\n\n## Levels\n| Level | ETH | What happens |\n| --- | --- | --- |\n| low | 1 | holds |\n";
+    await write.run({ frame: "htf", markdown: md, reason: "r", drafts: [draft] }, { ...w.ctx, caller: { keyId: "k", name: "routine" } } as never);
+    const app = createApp({ env: { APP_PASSWORD: "pw" }, journal: new Journal(w.kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: null, fetch: w.ctx.fetch!, now: () => w.st.now }, goals: { now: w.st.now } });
+    const login = await app(new Request("http://x/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "pw" }) }));
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const call = async (method: string, path: string, c = cookie) => {
+      const r = await app(new Request(`http://x/api/board${path}`, { method, headers: { "content-type": "application/json", cookie: c, origin: "http://x" }, ...(method === "POST" ? { body: "{}" } : {}) }));
+      return { status: r.status, body: (await r.json()) as Row };
+    };
+    const { id } = (await call("GET", "")).body.drafts[0];
+    expect((await call("POST", `/drafts/${id}/start`, "")).status).toBe(401);
+    // Nobody would carry it out, so it stays a suggestion.
+    expect(await call("POST", `/drafts/${id}/start`)).toMatchObject({ status: 409, body: { error: expect.stringContaining("order loop is off") } });
+    expect((await call("GET", "")).body).toMatchObject({ drafts: [{ id }], plans: [] });
+    await w.until(8);
+    const r = await call("POST", `/drafts/${id}/start`);
+    expect(r).toMatchObject({ status: 201, body: { status: "running", paper: true } });
+    expect((await call("GET", "")).body).toMatchObject({ drafts: [], plans: [{ goal: { id: r.body.id }, plan: { account: PAPER_ID, view: { frame: "htf" } } }] });
+    expect((await call("POST", `/drafts/${id}/start`)).status).toBe(400);
+    await w.until(11);
+    expect((await w.position())!.side).toBe("long");
+  });
 });

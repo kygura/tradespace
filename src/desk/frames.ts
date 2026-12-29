@@ -5,7 +5,7 @@
 // The desk calls no model in routine mode, so the "tradespace events" routine writes them through the agent API
 // (PUT /api/v1/frames/:frame). The desk reads them into every wake's snapshot and asks for a rewrite when one is due:
 // HTF every DESK_HTF_EVERY (default 4h), LTF every DESK_LTF_EVERY (default 1h), written as timeframes. The web app shows
-// both on Today. No Propr or exchange key is involved: they keep updating whatever firm keys are set.
+// both on Today and on Research, Setups (docs/setups.md). No Propr or exchange key is involved: they keep updating whatever firm keys are set.
 //
 // Store keys (Upstash): desk:frame:htf and desk:frame:ltf (the current document), desk:frame:history (the last
 // FRAME_HISTORY_MAX revisions of both, newest first), desk:frames:ver (a counter bumped after every document, source

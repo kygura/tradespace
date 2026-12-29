@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { AppShell, ErrorBlock, ErrorBoundary, OfflineBlock, PageContainer, SkeletonRows } from './components'
-import { ACCOUNTS, AGENTS, GOALS, PLANS, RESEARCH, SIMULATE, THESES, movedTo } from '../lib/places'
+import { ACCOUNTS, AGENTS, GOALS, RESEARCH, SETUPS, SIMULATE, THESES, movedTo } from '../lib/places'
 import { DeskProvider, useDesk } from '../lib/desk'
 import type { DeskState } from '../lib/types'
 import { NewBuild } from './components/NewBuild'
@@ -11,7 +11,7 @@ import { Today } from './pages/Today'
 import { Journal } from './pages/Journal'
 import { Accounts } from './pages/Accounts'
 import { Ideas } from './pages/Ideas'
-import { Plans } from './pages/Plans'
+import { Setups } from './pages/Setups'
 import { Theses } from './pages/Theses'
 import { Regime } from './pages/Regime'
 import { Agents } from './pages/Agents'
@@ -84,7 +84,7 @@ function Root() {
           <Route path="/trade/:coin?" element={<Trade />} />
           <Route path="/today" element={<Today />} />
           <Route path="/research/ideas" element={<Ideas />} />
-          <Route path={`${PLANS}/:id?`} element={<Plans />} />
+          <Route path={`${SETUPS}/:id?`} element={<Setups />} />
           <Route path="/research/regime" element={<Regime />} />
           <Route
             path={`${GOALS}/:id?`}
@@ -107,7 +107,7 @@ function Root() {
           <Route path={ACCOUNTS} element={<WithState title="Accounts">{(s) => <Accounts state={s} />}</WithState>} />
           <Route path={AGENTS} element={<Agents />} />
           <Route path="/accounts/keys" element={<ExchangeKeys />} />
-          <Route path={RESEARCH} element={<Navigate to="/research/regime" replace />} />
+          <Route path={RESEARCH} element={<Navigate to={SETUPS} replace />} />
           <Route path="*" element={<Moved />} />
         </Routes>
       </ErrorBoundary>

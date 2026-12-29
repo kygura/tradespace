@@ -248,6 +248,7 @@ export const signalsApi = {
   verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&brief=1&days=${days}`),
 }
 
+type Board = import('../../../src/desk/board.ts').Board
 /** The timing layer (docs/timing-spec.md section 5): the trapped-side map, the setups inbox with each setup's timing,
  * the calibration of p_target and the verdicts with their grades. Read only. */
 export const timingApi = {
@@ -257,10 +258,12 @@ export const timingApi = {
   verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&days=${days}`),
 }
 
-/** The board (docs/desk.md "The board"): the model's plans in the setups inbox. Arming and dropping are the inbox's own
- * routes; the desk decides and routes, never the page. */
-export const plansApi = {
-  list: () => timingApi.inbox(),
+/** The Setups page (docs/setups.md): both views and what follows from each. Arming and dropping are the inbox's own routes;
+ * the desk decides and routes, never the page. Starting a suggestion makes it a plan on paper. */
+export const boardApi = {
+  read: () => api<Board>('/api/board'),
+  start: (id: string) => api<{ id: string }>(`/api/board/drafts/${encodeURIComponent(id)}/start`, { method: 'POST', body: {} }),
+  dropDraft: (id: string) => api<{ status: string }>(`/api/board/drafts/${encodeURIComponent(id)}/drop`, { method: 'POST', body: {} }),
   score: () => api<CheckerScore>('/api/inbox/checker'),
   arm: (id: string) => api<ManualSetup>(`/api/inbox/${encodeURIComponent(id)}/arm`, { method: 'POST', body: {} }),
   drop: (id: string) => api<ManualSetup>(`/api/inbox/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { reason: 'dropped on the page' } }),
