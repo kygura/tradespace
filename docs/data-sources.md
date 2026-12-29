@@ -12,7 +12,7 @@ table below is current; the rows further down that name Upstash or the Fly feed 
 
 | Host | Region | What runs there | Binance / Bybit |
 |---|---|---|---|
-| Ample (`bun run server`, `SERVER_LOOPS=desk,watch,stops,scan,session-end,goals`) | US | `/api/*` (forwarded from Vercel), the store (`KV_SQLITE`), desk loop (1m poll, 30m in-process scan), radar watch (5m tick), stop map crawler, chain loop (4h), the scan 8×/day, session-end hourly, goals daily | refused (451 / 403) |
+| Ample (`bun run server`, loops in `ample.toml`, `SERVER_LOOPS`) | US | `/api/*` (forwarded from Vercel), the store (`KV_SQLITE`), desk loop (1m poll, 30m in-process scan), radar watch (5m tick), stop map crawler, chain loop (4h), the scan 8×/day, session-end hourly, goals daily | refused (451 / 403) |
 | Fly `tradespace-radar-watch` | `fra` (fly.toml) | scaled to 0: no watch, no CEX feed | (reachable, unused) |
 | Vercel `tradespace` (team projects-8bb1) | no `regions` in vercel.json, so the default (US, iad1) | the static web app; `/api/*` forwarded to Ample. No cron, no store | — |
 | GitHub Actions | US runners | chain fallback (hourly, only when the doc is >5h old), watch `--once` fallback when `/healthz` fails | refused |

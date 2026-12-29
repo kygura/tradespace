@@ -56,7 +56,7 @@ start = "mkdir -p /data/kv /data/desk /data/watch /data/stops && bun run server"
 # GOALS_TIMES (same UTC slots). The scan reports ideas and places no
 # order (entries go through the execution engine). The session-end sweep
 # does nothing until SESSION_END is set (then it cancels unfilled Propr entries at that hour).
-SERVER_LOOPS = "desk,watch,stops,scan,session-end,goals"
+SERVER_LOOPS = "desk,watch,stops,scan,session-end,goals,algos"
 SERVER_NAME = "ample"
 # The one store: SQLite on the volume (src/journal/store.ts SqliteKv). Replaces Upstash (KV_REST_API_URL/TOKEN).
 KV_SQLITE = "/data/kv/store.db"
