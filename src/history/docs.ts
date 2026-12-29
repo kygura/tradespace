@@ -18,6 +18,7 @@ import { SETUPS_KEY, SETUPS_MAX } from "../desk/setups.ts";
 import { CASES_KEY } from "../desk/cases.ts";
 import { INBOX_KEY } from "../desk/inbox-store.ts";
 import { DESK_SETTINGS_KEY } from "../feed.ts";
+import { draftsKey } from "../desk/drafts.ts";
 import { FRAME_HISTORY_KEY, frameKey } from "../desk/frames.ts";
 import { AGENT_JOURNAL_KEY } from "../core/journal.ts";
 import { INTEL_KEYS } from "../intel/store.ts";
@@ -38,6 +39,8 @@ export const DOC_KEYS: ReadonlyArray<{ key: string; kind: DocKind }> = [
   { key: DESK_SETTINGS_KEY, kind: "plain" },
   { key: frameKey("htf"), kind: "plain" },
   { key: frameKey("ltf"), kind: "plain" },
+  { key: draftsKey("htf"), kind: "versioned" },
+  { key: draftsKey("ltf"), kind: "versioned" },
   { key: GOAL_INDEX_KEY, kind: "versioned" },
   { key: THESIS_INDEX_KEY, kind: "versioned" },
   { key: VERDICT_KEY, kind: "versioned" },

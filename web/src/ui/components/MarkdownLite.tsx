@@ -1,15 +1,6 @@
-// The desk's two thesis documents, like propr-desk's THESIS.md split by timeframe: HTF (1d / 4h: bias, key levels,
-// what flips it) and LTF (1h / 15m: today's plan and the levels in reach). The "tradespace events" routine rewrites
-// them on its cadence; the desk reads them into every wake. Rendered from a small markdown subset (headings, tables,
-// lists, paragraphs) as plain elements, never as HTML.
+// The views are markdown (src/desk/frames.ts). Drawn from a small part of it (headings, tables, lists, paragraphs) as plain
+// elements, never as HTML.
 import type { ReactNode } from 'react'
-import { framesApi, type FrameView } from '../../lib/api'
-import { useVisiblePoll } from '../../lib/hooks'
-import { ago } from '../../lib/num'
-import { plainWords } from '../../lib/words'
-import { Tag } from './Tag'
-import { EmptyBlock } from './state'
-import { Panel, PanelBody, PanelHeader } from './Panel'
 
 const cells = (row: string) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
 const isRule = (row: string) => /^\|[\s|:-]+\|?$/.test(row.trim())
@@ -56,36 +47,4 @@ export function MarkdownLite({ text }: { text: string }) {
     i++
   }
   return <div className="flex flex-col gap-1">{out}</div>
-}
-
-function Frame({ f }: { f: FrameView }) {
-  return (
-    <Panel>
-      <PanelHeader title={`Thesis · ${f.label}`}>
-        {f.due && <Tag tone="amber">{f.doc ? 'Rewrite due' : 'Not written yet'}</Tag>}
-        <span className="text-xs text-text-secondary">every {f.every}</span>
-      </PanelHeader>
-      <PanelBody className="p-[var(--panel-pad)]">
-        {f.doc ? (
-          <>
-            <div className="text-xs text-text-secondary mb-2">Written {ago(f.doc.at)} · {f.doc.reason}</div>
-            <MarkdownLite text={plainWords(f.doc.markdown)} />
-          </>
-        ) : (
-          <EmptyBlock label="The routine writes this on its next run." />
-        )}
-      </PanelBody>
-    </Panel>
-  )
-}
-
-export function DeskThesis() {
-  // Every 5m: the routine rewrites the documents at most every 15m or so, and an unchanged poll is a 304 (src/journal/etag.ts).
-  const r = useVisiblePoll(() => framesApi.read(), 300_000)
-  if (!r.data?.frames.length) return null
-  return (
-    <div className="grid gap-[var(--gutter)]">
-      {r.data.frames.map((f) => <Frame key={f.frame} f={f} />)}
-    </div>
-  )
 }

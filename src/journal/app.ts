@@ -86,6 +86,9 @@ import { listSignals, QUEUE_KEY } from "../watch/queue.ts";
 import { wakeConfig } from "../watch/wake.ts";
 import { frameCadence, framesDeadline, framesVersion, readFrames, readSources } from "../desk/frames.ts";
 import { buildId, nextAfter, notModified, queryPart, withEtag } from "./etag.ts";
+import { readBoard } from "../desk/board.ts";
+import { draftToStart, takeOff } from "../desk/drafts.ts";
+import { startPlan } from "../goals/start.ts";
 import { readdir } from "node:fs/promises";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { readSetups } from "../desk/setups.ts";
@@ -1529,6 +1532,25 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const frames = await readFrames(journal.kv, cadence, now);
       const sources = [newerSource((await readSources(journal.kv, now))[0], reportView(file, now))];
       return withEtag(json({ frames, sources }), tag, framesDeadline(frames, cadence, sources, now));
+    }
+    // The Setups page (docs/setups.md): both views and what follows from each, and the two presses on a suggestion.
+    if (path === "/api/board" && method === "GET") return json(await readBoard(journal.kv, frameCadence(env), deps.agent?.now?.() ?? Date.now()));
+    const dm = /^\/api\/board\/drafts\/([a-z0-9-]+)\/(start|drop)$/.exec(path);
+    if (dm && method === "POST") {
+      const [, id, act] = dm as unknown as [string, string, "start" | "drop"];
+      try {
+        if (act === "drop") return (await takeOff(journal.kv, id), json({ status: "dropped" }));
+        const { plan, view } = await draftToStart(journal.kv, id);
+        const started = await startPlan(await screenCtx(), plan, "operator", view);
+        await takeOff(journal.kv, id);
+        return json(started, 201);
+      } catch (e) {
+        if (e instanceof InputError) return bad(e.message);
+        if (e instanceof Refused) return bad(e.message, 409);
+        const r = goalErrorResponse(e);
+        if (r) return r;
+        throw e;
+      }
     }
     // The setups inbox (src/desk/inbox.ts): his plans and logged trades, the same tools as /api/v1/inbox. The desk loop
     // on Ample decides and routes; these routes only change the inbox. Switching an account to auto is his session's.

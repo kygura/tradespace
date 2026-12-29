@@ -71,7 +71,7 @@ export type Prices = ReturnType<typeof usePrices>
 /** The plan's prices, read once for the whole page. */
 export const WithPrices = ({ goal, children }: { goal: GoalView; children: (prices: Prices) => ReactNode }) => children(usePrices(goal.plan!))
 
-export function PlanTop({ goal, stop, prices, busy, act, say }: { goal: GoalView; stop: number | null; prices: Prices; busy: boolean; act: Act; /** Sends a yes to one of Claude's suggestions into the talk with the plan, which makes the change. */ say: ((text: string) => void) | null }) {
+export function PlanTop({ goal, stop, prices, busy, act, say, draft }: { goal: GoalView; stop: number | null; prices: Prices; busy: boolean; act: Act; /** On a plan a view suggests, which hasn't started: what can be done with it. */ draft?: ReactNode; /** Sends a yes to one of Claude's suggestions into the talk with the plan, which makes the change. */ say: ((text: string) => void) | null }) {
   const p = goal.plan!
   const { mark, daily } = prices
   const live = alive(p)
@@ -90,9 +90,9 @@ export function PlanTop({ goal, stop, prices, busy, act, say }: { goal: GoalView
             <Link className="link-btn" to={`/trade/${p.coin}`}>
               {p.coin}
             </Link>{' '}
-            {p.side} on paper, {live ? `until ${dayText(p.until)}` : p.endedAt ? `ended ${dayText(p.endedAt)}` : 'ending'}
+            {p.side}{draft ? '' : ' on paper'}, {live ? `until ${dayText(p.until)}` : p.endedAt ? `ended ${dayText(p.endedAt)}` : 'ending'}
           </span>
-          <b className={`plan-big ${up != null ? signClass(Number(up.toFixed(1))) : ''}`}>{!live ? (p.state === 'ended' ? 'Over' : 'Ending') : up != null ? pct(up, 1) : held ? 'In the trade' : p.lastStepAt ? 'Out of the trade' : 'Not in yet'}</b>
+          <b className={`plan-big ${up != null ? signClass(Number(up.toFixed(1))) : ''}`}>{!live ? (p.state === 'ended' ? 'Over' : 'Ending') : draft ? 'Suggested' : up != null ? pct(up, 1) : held ? 'In the trade' : p.lastStepAt ? 'Out of the trade' : 'Not in yet'}</b>
           {held && (
             <span className="tabular">
               since the entry at {px(p.entry)}
@@ -133,7 +133,8 @@ export function PlanTop({ goal, stop, prices, busy, act, say }: { goal: GoalView
         )}
         {live && !next && <p className="m-0">Every step is done. The trade runs until its stop, or until the plan ends.</p>}
 
-        {live && (
+        {draft}
+        {live && !draft && (
           <div className="flex flex-wrap gap-2 items-center">
             {p.state === 'running' ? (
               <Button disabled={busy} onClick={() => void act('Paused on the page', [{ op: 'update_plan', state: 'paused' }])}>
@@ -165,7 +166,7 @@ export function PlanTop({ goal, stop, prices, busy, act, say }: { goal: GoalView
   )
 }
 
-export function PlanSteps({ goal, busy, act, children }: { goal: GoalView; busy: boolean; act: Act; children?: ReactNode }) {
+export function PlanSteps({ goal, busy, act, children }: { goal: GoalView; busy: boolean; /** Null on a plan that hasn't started. */ act: Act | null; children?: ReactNode }) {
   const p = goal.plan!
   const live = alive(p)
   const steps = goal.nodes.filter((n) => n.step)
@@ -190,7 +191,7 @@ export function PlanSteps({ goal, busy, act, children }: { goal: GoalView; busy:
                 </span>
                 <span className="plan-when">
                   {s.ran ? dayText(s.ran.at) : over ? (live ? 'Skipped' : 'Not reached') : n.status === 'blocked' ? <Tag tone="red">Stopped here</Tag> : n.id === next?.id ? <Tag tone="gray">Next</Tag> : ''}
-                  {later && !s.actingAt && (
+                  {later && act && !s.actingAt && (
                     <Button tier="quiet" disabled={busy} aria-label={`Skip ${n.title}`} onClick={() => void act(`Skipped "${n.title}" on the page`, [{ op: 'update_node', node: n.id, status: 'dropped' }])}>
                       Skip
                     </Button>
@@ -207,7 +208,7 @@ export function PlanSteps({ goal, busy, act, children }: { goal: GoalView; busy:
 }
 
 /** The idea behind the plan, and what ends it. */
-export function PlanWhy({ goal, prices, busy, act }: { goal: GoalView; prices: Prices; busy: boolean; act: Act }) {
+export function PlanWhy({ goal, prices, busy, act }: { goal: GoalView; prices: Prices; busy: boolean; act: Act | null }) {
   const p = goal.plan!
   const live = alive(p)
   const why = goal.nodes.find((n) => n.id === p.thesisNode)!
@@ -217,7 +218,7 @@ export function PlanWhy({ goal, prices, busy, act }: { goal: GoalView; prices: P
       <PanelBody>
         <section className="plan-ends" aria-label="Why">
           <p className="m-0 whitespace-pre-wrap">{why.body}</p>
-          {live && goal.due.includes(why.id) ? (
+          {live && act && goal.due.includes(why.id) ? (
             <div className="flex flex-wrap items-center gap-2">
               <Tag tone="amber">Review due</Tag>
               <Button disabled={busy} onClick={() => void act('Reviewed on the page', [{ op: 'review', node: why.id }])}>
@@ -225,7 +226,7 @@ export function PlanWhy({ goal, prices, busy, act }: { goal: GoalView; prices: P
               </Button>
             </div>
           ) : (
-            live && goal.nextReview[why.id] && <p className="m-0 text-text-secondary">Claude reviews it {dayText(goal.nextReview[why.id])}.</p>
+            live && act && goal.nextReview[why.id] && <p className="m-0 text-text-secondary">Claude reviews it {dayText(goal.nextReview[why.id])}.</p>
           )}
         </section>
         {live && (

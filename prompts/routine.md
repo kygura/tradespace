@@ -124,7 +124,7 @@ A take opens nothing. The one way to start a trade yourself is a conjecture on B
 Only what changed:
 
 1. **Theses**: at most one revision per subject, with new dated sources, and none when nothing changed. Don't open a thesis only because a signal fired. Closing one is the owner's.
-2. **Frames**: rewrite each document that is `due`.
+2. **Frames**: rewrite each document that is `due`. When an idea in it takes several steps over days or weeks, send it as a draft with the document (`api.md`, "Drafts"), so the owner can start it from the page. Longs and shorts alike, on any chart the view covers. No draft is a normal answer.
 3. **Setups inbox**: a read for each setup a `desk_wake` names.
 4. **Checker**: when the plans are in (Checker, below).
 5. **Narratives**: check those on the woken assets, and any whose `expectedBy` passed or whose tells showed. Move odds on evidence, set `nearing` when a tell shows, resolve or drop what is over, set a missing `horizon`, and add a dated catalyst due within two weeks. One commit per run.

@@ -9,6 +9,8 @@ import { carryOutPlans, tryNow } from "../src/goals/carry.ts";
 import { evaluateLive, liveLevel, parseLiveCheck, parseStep, plainText, type LiveCheck } from "../src/goals/plan.ts";
 import { goalsPass } from "../src/goals/recheck.ts";
 import { goalService } from "../src/goals/service.ts";
+import { Journal } from "../src/journal/store.ts";
+import { createApp } from "../src/journal/app.ts";
 import { lookAtPlans } from "../src/goals/steps.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { PAPER_ID, paperCtx } from "../src/paper/index.ts";
@@ -380,4 +382,33 @@ test("only the desk's agent on paper can write one: the tools refuse a real acco
   await expect(t.run({ ...example(), account: "propr-real" }, {} as never)).rejects.toThrow(/paper account only/);
   expect(ACTS).toContain("plan_write");
   expect(t.scope).toBe("trade:execute");
+});
+
+describe("a plan a view suggested (docs/setups.md)", () => {
+  test("starts from the page with every check a plan has, runs like any other, and says where it came from", async () => {
+    const w = world(RUN);
+    const { said: _s, ...draft } = example();
+    const write = TOOLS.find((t) => t.name === "desk_frame_write")!;
+    const md = "## Read\nUp.\n\n## Levels\n| Level | ETH | What happens |\n| --- | --- | --- |\n| low | 1 | holds |\n";
+    await write.run({ frame: "htf", markdown: md, reason: "r", drafts: [draft] }, { ...w.ctx, caller: { keyId: "k", name: "routine" } } as never);
+    const app = createApp({ env: { APP_PASSWORD: "pw" }, journal: new Journal(w.kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: null, fetch: w.ctx.fetch!, now: () => w.st.now }, goals: { now: w.st.now } });
+    const login = await app(new Request("http://x/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "pw" }) }));
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const call = async (method: string, path: string, c = cookie) => {
+      const r = await app(new Request(`http://x/api/board${path}`, { method, headers: { "content-type": "application/json", cookie: c, origin: "http://x" }, ...(method === "POST" ? { body: "{}" } : {}) }));
+      return { status: r.status, body: (await r.json()) as Row };
+    };
+    const { id } = (await call("GET", "")).body.drafts[0];
+    expect((await call("POST", `/drafts/${id}/start`, "")).status).toBe(401);
+    // Nobody would carry it out, so it stays a suggestion.
+    expect(await call("POST", `/drafts/${id}/start`)).toMatchObject({ status: 409, body: { error: expect.stringContaining("order loop is off") } });
+    expect((await call("GET", "")).body).toMatchObject({ drafts: [{ id }], plans: [] });
+    await w.until(8);
+    const r = await call("POST", `/drafts/${id}/start`);
+    expect(r).toMatchObject({ status: 201, body: { status: "running", paper: true } });
+    expect((await call("GET", "")).body).toMatchObject({ drafts: [], plans: [{ goal: { id: r.body.id }, plan: { account: PAPER_ID, view: { frame: "htf" } } }] });
+    expect((await call("POST", `/drafts/${id}/start`)).status).toBe(400);
+    await w.until(11);
+    expect((await w.position())!.side).toBe("long");
+  });
 });

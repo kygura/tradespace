@@ -48,6 +48,9 @@ export const viewOf = (doc: GoalDoc, now: number): GoalView => ({
     : {}),
 });
 
+/** Where a new plan runs. The caller has checked the account; `open` is the trade already there that it takes over. */
+export type PlanStart = { account: string; open: { positionId: string; entry: number } | null; view?: PlanHead["view"] };
+
 const slug = (s: string) =>
   s
     .toLowerCase()
@@ -65,6 +68,36 @@ export function goalService(kv: Kv, now: () => number = Date.now) {
     const doc = await store.read(id);
     if (!doc) throw new GoalNotFound(id);
     return doc;
+  }
+
+  /** A plan (docs/plans.md): a goal with its thesis, what ends it and its steps. Checks all of it and saves nothing. */
+  async function buildPlan(raw: unknown, author: GoalAuthor, x: PlanStart): Promise<GoalDoc> {
+    const p = parsePlan(raw, now());
+    plainText(p.title, "title");
+    plainText(p.why, "why");
+    const { ops } = parseRevision({
+      reason: "written",
+      ops: [
+        { op: "add_node", ref: "thesis", kind: "thesis", horizon: "mid", title: `Why ${p.coin} ${p.side}, and what ends it`, body: p.why, cadence: p.review ?? "weekly", due: p.until, checks: p.ends, ...(p.thesis_ref ? { thesis_ref: p.thesis_ref } : {}) },
+        ...p.steps.map((s) => ({ op: "add_node", parent: "thesis", kind: "action", horizon: "short", title: s.title, ...(s.why ? { body: s.why } : {}), cadence: "tick", checks: s.waits ?? [], step: { do: s.do, ...(s.wait_days === undefined ? {} : { wait_days: s.wait_days }) } })),
+      ],
+    });
+    const [thesis, ...steps] = ops as Extract<(typeof ops)[number], { op: "add_node" }>[];
+    for (const [i, s] of [thesis!, ...steps].entries()) for (const t of [s.title, s.body, ...s.checks.map((c) => c.text)]) if (i || t !== s.title) plainText(t, i ? `steps[${i - 1}]` : "ends");
+    let thesisId: string | null = null;
+    if (thesis!.thesisRef) {
+      const [kind, key] = thesis!.thesisRef.split(":") as ["asset" | "theme", string];
+      thesisId = (await new ThesisStore(kv).read({ kind, key }))?.theses.find((t) => t.thesis.status === "open")?.thesis.id ?? null;
+      if (!thesisId) throw new GoalInputError(`thesis_ref: no open thesis on ${thesis!.thesisRef}`);
+    }
+    const at = iso();
+    const id = `${slug(p.title)}-${randomBytes(2).toString("hex")}`;
+    const head: PlanHead = { account: x.account, coin: p.coin, side: p.side, timeframe: p.timeframe, until: p.until, on_end: p.on_end, state: "running", startedAt: at, riskPct: 0, thesisNode: "n1", thesisId, positionId: x.open?.positionId ?? null, entry: x.open?.entry ?? null, lastStepAt: null, ...(x.view ? { view: x.view } : {}) };
+    const r = applyRevision({ ...emptyGoal(id, p.title, p.said, at), plan: head }, { reason: x.view ? `Started from the ${x.view.frame.toUpperCase()} view` : "Plan written from what you said", ops }, author, at);
+    r.doc.plan!.riskPct = riskOf(r.doc);
+    // The first entry of its log is the plan as it was asked for.
+    r.doc.revisions[0]!.changes = [...planWords(r.doc).steps.map((s) => `${s.title}: ${s.does}`), ...r.doc.nodes[0]!.checks.map((c) => `Ends if ${thesisCheckText(c.check)}`)];
+    return r.doc;
   }
 
   return {
@@ -90,44 +123,22 @@ export function goalService(kv: Kv, now: () => number = Date.now) {
       return out;
     },
 
-    /** A plan (docs/plans.md): a goal with its thesis, what ends it and its steps, written at once, all or none. The caller
-     * has checked the account, and `open` is the trade already there that it takes over. */
-    async createPlan(raw: unknown, author: GoalAuthor, x: { account: string; open: { positionId: string; entry: number } | null }): Promise<GoalDoc> {
-      const p = parsePlan(raw, now());
-      plainText(p.title, "title");
-      plainText(p.why, "why");
+    buildPlan,
+
+    /** Saves a plan (buildPlan), all or none. One running plan a coin and account. */
+    async createPlan(raw: unknown, author: GoalAuthor, x: PlanStart): Promise<GoalDoc> {
+      const fresh = await buildPlan(raw, author, x);
+      const { coin } = fresh.plan!;
+      const id = fresh.goal.id;
       const rows = await store.index();
       if (rows.length >= GOAL_LIMITS.goals) throw new GoalInputError(`at most ${GOAL_LIMITS.goals} goals; drop one first`);
       for (const r of rows.filter((r) => r.plan && r.plan !== "ended")) {
         const other = (await store.read(r.id))?.plan;
-        if (other?.coin === p.coin && other.account === x.account) throw new GoalInputError(`"${r.title}" (${r.id}) is already a plan on ${p.coin} here: change it, or end it first`);
+        if (other?.coin === coin && other.account === x.account) throw new GoalInputError(`"${r.title}" (${r.id}) is already a plan on ${coin} here: change it, or end it first`);
       }
-      const { ops } = parseRevision({
-        reason: "written",
-        ops: [
-          { op: "add_node", ref: "thesis", kind: "thesis", horizon: "mid", title: `Why ${p.coin} ${p.side}, and what ends it`, body: p.why, cadence: p.review ?? "weekly", due: p.until, checks: p.ends, ...(p.thesis_ref ? { thesis_ref: p.thesis_ref } : {}) },
-          ...p.steps.map((s) => ({ op: "add_node", parent: "thesis", kind: "action", horizon: "short", title: s.title, ...(s.why ? { body: s.why } : {}), cadence: "tick", checks: s.waits ?? [], step: { do: s.do, ...(s.wait_days === undefined ? {} : { wait_days: s.wait_days }) } })),
-        ],
-      });
-      const [thesis, ...steps] = ops as Extract<(typeof ops)[number], { op: "add_node" }>[];
-      for (const [i, s] of [thesis!, ...steps].entries()) for (const t of [s.title, s.body, ...s.checks.map((c) => c.text)]) if (i || t !== s.title) plainText(t, i ? `steps[${i - 1}]` : "ends");
-      let thesisId: string | null = null;
-      if (thesis!.thesisRef) {
-        const [kind, key] = thesis!.thesisRef.split(":") as ["asset" | "theme", string];
-        thesisId = (await new ThesisStore(kv).read({ kind, key }))?.theses.find((t) => t.thesis.status === "open")?.thesis.id ?? null;
-        if (!thesisId) throw new GoalInputError(`thesis_ref: no open thesis on ${thesis!.thesisRef}`);
-      }
-      const at = iso();
-      const id = `${slug(p.title)}-${randomBytes(2).toString("hex")}`;
-      const head: PlanHead = { account: x.account, coin: p.coin, side: p.side, timeframe: p.timeframe, until: p.until, on_end: p.on_end, state: "running", startedAt: at, riskPct: 0, thesisNode: "n1", thesisId, positionId: x.open?.positionId ?? null, entry: x.open?.entry ?? null, lastStepAt: null };
-      const fresh: GoalDoc = { ...emptyGoal(id, p.title, p.said, at), plan: head };
-      const r = applyRevision(fresh, { reason: "Plan written from what you said", ops }, author, at);
-      r.doc.plan!.riskPct = riskOf(r.doc);
-      // The first entry of its log is the plan as it was asked for.
-      r.doc.revisions[0]!.changes = [...planWords(r.doc).steps.map((s) => `${s.title}: ${s.does}`), ...r.doc.nodes[0]!.checks.map((c) => `Ends if ${thesisCheckText(c.check)}`)];
       const out = await store.mutate(id, (doc) => {
         if (doc) throw new GoalInputError(`goal ${id} already exists`);
-        return { doc: r.doc, value: r.doc };
+        return { doc: fresh, value: fresh };
       });
       if (out === NO_CHANGE) throw new GoalConflictError("not created");
       return out;

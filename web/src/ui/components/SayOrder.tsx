@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { ApiError } from '../../lib/api'
 import { useAskDone } from '../../lib/asks'
-import { GOALS } from '../../lib/places'
+import { SETUPS } from '../../lib/places'
 import { useDesk } from '../../lib/desk'
 import { dayText, fmt, usdCompact, weekday } from '../../lib/num'
 import { useProposals } from '../../lib/proposals'
@@ -205,7 +205,7 @@ function Card({ c, id, changed, onLeave }: { c: PlanCard; id: string; changed: b
         ))}
       </ol>
       {c.ends.length > 0 && <p className="m-0 text-text-secondary">Ends if {c.ends.join(', or if ')}.</p>}
-      <Link className="btn btn--plain justify-self-start" to={`${GOALS}/${id}`} onClick={onLeave}>
+      <Link className="btn btn--plain justify-self-start" to={`${SETUPS}/${id}`} onClick={onLeave}>
         Open the plan
       </Link>
     </section>

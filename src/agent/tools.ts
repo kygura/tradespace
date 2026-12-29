@@ -8,10 +8,10 @@ import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
 import { proprLadder, proprOrder } from "../core/ladder.ts";
-import { isPaperName, onNamedAccount, PAPER_ID, paperCtx, paperReset } from "../paper/index.ts";
-import { runnerAlive } from "../algo/store.ts";
+import { isPaperName, onNamedAccount, paperCtx, paperReset } from "../paper/index.ts";
 import { PLAN_SHAPE } from "../goals/plan.ts";
 import { tryNow } from "../goals/carry.ts";
+import { startPlan, trackedCoins } from "../goals/start.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
@@ -22,10 +22,10 @@ import { isOutlierKind, windowsNow } from "../intel/windows.ts";
 import { readQueue } from "../watch/queue.ts";
 import { goalService, planWords } from "../goals/service.ts";
 import { addLine, LINE_DAYS, LINE_DAYS_MAX, LINE_TFS, LINE_WHEN, readLines, removeLine } from "../watch/lines.ts";
-import { loadAssets } from "../watch/assets.ts";
 import { readOrder } from "../say/index.ts";
 import { addStanding, listStanding, removeStanding } from "../say/standing.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_STATUSES, OP_NAMES, WRITE_KINDS } from "../goals/contract.ts";
+import { loadAssets } from "../watch/assets.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
@@ -36,7 +36,9 @@ import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { chartPacket, readCharts, READ_MAX_CHARS, settingsOf, writeRead } from "../charts/store.ts";
 import { filePlans } from "../desk/plan-store.ts";
-import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
+import { FRAMES, FRAME_MAX_CHARS, frameCadence, isFrame, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
+import { fileDrafts, parseDrafts, sentDrafts } from "../desk/drafts.ts";
+import { VIEW_CHARTS } from "../desk/views.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import type { RateClass } from "./limits.ts";
 import { listAlgos, placeAlgo, setExits, steerAlgo, trailingStop } from "../algo/api.ts";
@@ -251,7 +253,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "desk_frames_read",
     title: "Read the desk's HTF and LTF thesis documents",
-    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due. \`sources\` holds the dated outside report the frames are written from (Glassnode's weekly on-chain report, the newer of the stored block and the repo's glassnode-reports/ files), with its provenance and whether it is stale.",
+    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due. \`sources\` holds the dated outside report the frames are written from (Glassnode's weekly on-chain report, the newer of the stored block and the repo's glassnode-reports/ files), with its provenance and whether it is stale. `drafts` are the plans each view suggests (docs/setups.md): none runs until the owner starts it.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({}),
@@ -259,17 +261,24 @@ const BARE_TOOLS: Tool[] = [
       const now = (c.now ?? Date.now)();
       const stored = (await readSources(c.kv, now))[0];
       const file = (await readReportDir(c.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
-      return { frames: await readFrames(c.kv, frameCadence(c.env), now), sources: [newerSource(stored, reportView(file, now))] };
+      return { frames: await readFrames(c.kv, frameCadence(c.env), now), sources: [newerSource(stored, reportView(file, now))], drafts: { htf: await sentDrafts(c.kv, "htf"), ltf: await sentDrafts(c.kv, "ltf") } };
     },
   },
   {
     name: "desk_frame_write",
     title: "Rewrite one of the desk's thesis documents",
-    description: `Overwrites the htf or ltf thesis document with the full markdown (not a diff), at most ${FRAME_MAX_CHARS} characters. It must hold a "## Levels" section with a table (level, kind, what happens there) and should give the bias, longs and shorts both, and what would flip it. \`reason\`: one line on what changed. Nothing here places an order.`,
+    description: `Overwrites the htf or ltf thesis document with the full markdown (not a diff), at most ${FRAME_MAX_CHARS} characters. It must hold a "## Levels" section with a table (level, kind, what happens there) and should give the bias, longs and shorts both, and what would flip it. \`reason\`: one line on what changed. \`drafts\`: plans of several steps that follow from this view, for the owner to start or drop (docs/setups.md). Each is {title, coin, side, timeframe (htf: ${VIEW_CHARTS.htf.join(", ")}; ltf: ${VIEW_CHARTS.ltf.join(", ")}), until, on_end?, review?, why, thesis_ref?, ends, steps}, as plan_write takes them, with no account and no \`said\`. Left out, the ones there stay; a list replaces them, so send every one that still stands. None is a normal answer. ${PLAN_SHAPE} Nothing here places an order.`,
     scope: "journal:write",
     readOnly: false,
-    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, markdown: str("The whole document."), reason: str("One line: what changed since the last version.") }, ["frame", "markdown", "reason"]),
-    run: (a, c) => writeFrame(c.kv, a, "agent", (c.now ?? Date.now)()),
+    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, markdown: str("The whole document."), reason: str("One line: what changed since the last version."), drafts: { type: "array", items: { type: "object" }, description: "Plans this view suggests." } }, ["frame", "markdown", "reason"]),
+    run: async ({ drafts, ...a }, c) => {
+      const now = (c.now ?? Date.now)();
+      if (drafts === undefined || !isFrame(a.frame)) return writeFrame(c.kv, a, "agent", now);
+      // Read first: a bad draft leaves the view and its drafts as they were.
+      const sent = await parseDrafts(c.kv, a.frame, drafts, await trackedCoins(trade(c)), now);
+      const doc = await writeFrame(c.kv, a, "agent", now);
+      return { ...doc, drafts: await fileDrafts(c.kv, a.frame, sent, now) };
+    },
   },
   {
     name: "timeframes_read",
@@ -578,17 +587,8 @@ const BARE_TOOLS: Tool[] = [
     ),
     run: async (a, c) => {
       if (!isPaperName(a.account)) throw new Refused("Plans run on the paper account only for now.");
-      const t = trade(c);
-      const coin = String(a.coin ?? "").trim().toUpperCase();
-      const tracked = (await loadAssets(c.env, c.fetch ?? fetch)).map((x) => x.symbol);
-      if (!tracked.includes(coin)) throw new InputError(`coin: the watch doesn't follow ${coin || "that"}, so no step would ever come. It follows ${tracked.join(", ")}.`);
-      const p = paperCtx(t);
-      if (!(await runnerAlive(p))) throw new Refused("The server's order loop is off, so nothing would carry this out.");
-      const { positions = [] } = (await proprPositions(p, PAPER_ID)) as { positions?: Array<{ symbol: string; side: string; position_id: string; entry: number }> };
-      const mine = positions.find((x) => x.symbol === coin && x.side === a.side);
       const { account: _a, ...plan } = a;
-      const doc = await goalService(c.kv, c.now ?? Date.now).createPlan(plan, "agent", { account: PAPER_ID, open: mine ? { positionId: mine.position_id, entry: mine.entry } : null });
-      return { status: "running", paper: true, ...planWords(doc), if_it_ran_now: await tryNow(p, doc), ...(mine ? { note: `It takes over the ${coin} ${a.side} already open on paper.` } : {}) };
+      return startPlan(trade(c), plan, "agent");
     },
     statusOf: () => 201,
   },

@@ -4,9 +4,12 @@ import { ACCOUNT, ALL_PAGES, MENU, movedTo, pageOf, sectionOf } from './places'
 describe('old addresses', () => {
   test('go to the page that took their place, with the rest of the address', () => {
     expect(movedTo('/regime')).toBe('/research/regime')
-    expect(movedTo('/theses')).toBe('/research/theses')
-    expect(movedTo('/theses/asset/BTC')).toBe('/research/theses/asset/BTC')
-    expect(movedTo('/theses/theme/risk%20on')).toBe('/research/theses/theme/risk%20on')
+    expect(movedTo('/theses')).toBe('/research/setups/theses')
+    expect(movedTo('/theses/asset/BTC')).toBe('/research/setups/theses/asset/BTC')
+    expect(movedTo('/theses/theme/risk%20on')).toBe('/research/setups/theses/theme/risk%20on')
+    expect(movedTo('/research/theses/asset/BTC')).toBe('/research/setups/theses/asset/BTC')
+    expect(movedTo('/research/plans')).toBe('/research/setups')
+    expect(movedTo('/research/plans/S1/')).toBe('/research/setups/S1')
     expect(movedTo('/simulate/calendar')).toBe('/research/simulate/calendar')
     expect(movedTo('/performance/propr')).toBe('/journal')
     expect(movedTo('/journal/performance/all')).toBe('/journal')
@@ -28,7 +31,7 @@ describe('the menu', () => {
     expect(sectionOf('/accounts/keys')).toBe(ACCOUNT)
   })
   test('marks one section and one page', () => {
-    expect(sectionOf('/research/theses/asset/BTC')?.label).toBe('Research')
+    expect(sectionOf('/research/setups/theses/asset/BTC')?.label).toBe('Research')
     expect(sectionOf('/trade/BTC')?.label).toBe('Trade')
     const journal = sectionOf('/journal/goals/g1')!
     expect(pageOf('/journal/goals/g1', journal.pages!)?.label).toBe('Goals')

@@ -62,6 +62,8 @@ export type PlanHead = {
   pausedBy?: "owner" | "claude" | "desk";
   why?: string;
   endedAt?: string;
+  /** The view that suggested it, and when. Absent on a plan the owner asked for in words. */
+  view?: { frame: "htf" | "ltf"; at: string };
 };
 
 /** Daily and weekly trades get no fixed take profit: the exit is the owner's. */

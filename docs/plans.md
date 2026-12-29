@@ -10,14 +10,15 @@ cycle, the page and the change log are the goals' own.
 
 | Part of the plan | Where it lives |
 |---|---|
-| What you said | the goal's statement, word for word. Claude can't change it on its own. |
+| What you said | the goal's statement, word for word. Claude can't change it on its own. On a plan a view suggested it says so instead. |
 | Thesis, and what would end it | a `thesis` node. Its checks are what ends the plan. It can lean on an open thesis in the ledger, and ends if that one breaks. |
 | Timeframe, account, last day, what happens at the end | `plan` on the goal |
 | Steps, in order | `action` nodes with a `step`: what to do. The node's checks are what it waits for. |
 | Every change, and every step done | the goal's log: who, when, why |
 
-A waiting instruction (`docs/say.md`) is still the thing for one exit within 30 days. A setup is still the thing for one entry at
-a price you name.
+A plan is a setup with several steps, and shows with the others on Research, Setups ([setups.md](setups.md)). You ask for one in
+words, or start one that the HTF or LTF view suggests. One entry at a price you name is a setup with one step, and one exit
+within 30 days is a waiting instruction (`docs/say.md`).
 
 ## No price is ever stored
 

@@ -82,6 +82,22 @@ HTF covers 1d and 4h: the week's bias, key levels, what flips it. LTF covers 1h 
 - Code reads both: entries must sit at one of these levels or a real 4h or daily swing, a chase only goes with the coin's BIAS, and the desk wakes when price nears a level.
 - HTF: read the newest Glassnode report first, from `sources` or the newest file in `glassnode-reports/` (the Glassnode watch writes both, the first through `PUT /api/v1/frames/glassnode`; you only read). Put its 1d and 4h levels in the table with source and week in the last cell, and use only numbers it holds. If it is stale (data over 8 days old) or a teaser, say so in the Bias and weigh it less than price.
 
+### Drafts
+
+`drafts` beside `markdown` holds the plans of several steps that follow from this view. One entry and one exit is not a draft: that is a setup, and the chart readers file those. A draft does nothing until the owner starts it, on paper.
+
+```json
+{"drafts":[{"title":"<short name>","coin":"BTC","side":"short","timeframe":"1d","until":"<YYYY-MM-DD>","why":"<what in this view leads to it>","ends":[{"text":"<what proves it wrong>","check":{"kind":"price_vs_live","asset":"BTC","op":">","ref":"20d_high","close":"1d"}}],"steps":[{"title":"Start","do":{"act":"open","risk_pct":0.5,"stop":{"atr":1.5}},"waits":[{"text":"<what it waits for>","check":{"kind":"price_vs_live","asset":"BTC","op":"<","ref":"week_low","close":"1d"}}]},{"title":"Protect","do":{"act":"stop","stop":{"at":"entry"}},"waits":[{"text":"<what it waits for>","check":{"kind":"since_entry","op":">=","pct":5}}]}]}]}
+```
+
+- The shape and every kind of step and check are in the description of `desk_frame_write` and in `docs/plans.md`. The example shows the form only: coin, side, risk and percentages are yours to work out.
+- `timeframe`: 1w, 1d or 4h with the HTF view, 1h or 15m with the LTF view. Under 1d an `open` step needs `target_r`; on 1d and 1w it is refused.
+- No price, probability, odds or conviction in any text, and no `account` or `said`.
+- Leave `drafts` out when nothing about them changed. A list replaces the last one, so send every draft that still stands (`drafts` in `GET /api/v1/frames`), word for word when it hasn't changed. `[]` withdraws them all.
+- Don't draft on a coin that already has a running plan (`plan` in `GET /api/v1/goals`): change that one in its review.
+- `drafts` in the answer says which are new, the same, withdrawn, or dropped by the owner. A dropped one stays off: don't reword it to bring it back.
+- 400 names the draft and the field, and nothing was written. Fix it once. If `drafts` itself is unknown or ignored, the server is older: leave it out.
+
 ## Goals: `POST /api/v1/goals/<goalId>/revise`
 
 `{"reason":"<one line>","ops":[{"op":"review","node":"<id>","note":"<one line>"}]}`: a `review` on every due node, plus `update_node` or `add_node` only where data changed the picture (what the thesis rests on, a step done or dead). Words only: an order or a price check is refused. A trade is a setup in the inbox (`setups.md`).
