@@ -8,6 +8,7 @@
 //
 // The account is the one the owner chose on the page. Claude can't name another, and can't see the arguments that send.
 // Who answers is the same as for every question of the desk: the API, or the Claude routine (src/ask).
+import type { planWords } from "../goals/service.ts";
 import { createHash } from "node:crypto";
 import type { BetaContentBlock, BetaMessageParam, BetaTool, BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import type { KeyView } from "../core/auth.ts";
@@ -39,7 +40,9 @@ const PLANS = ["plan_write", "plan_revise"];
 
 /** One thing a plan does on a real account. `request` is what the page sends when the owner presses. */
 export type Planned = { words: string; notes?: string[]; gets?: { quantity: number; notional_usd: number; risk_usd: number; leverage: number }; cut?: string; asks: boolean; request: { path: string; body: Args } };
-export type Step = ({ kind: "planned" } & Planned) | { kind: "done"; words: string; cut?: string; tool: string; status: string; /** The plan it wrote or changed. */ plan?: string };
+export type Step = ({ kind: "planned" } & Planned) | { kind: "done"; words: string; cut?: string; tool: string; status: string; /** The plan it wrote or changed. */ plan?: string; card?: PlanCard };
+/** A plan as the box shows it, made from its rules. */
+export type PlanCard = { title: string; coin: string; side: string; until: string; steps: Array<{ title: string; does: string; waits: string[] }>; ends: string[] };
 export type DeskAnswer = { reply: string; steps: Step[] };
 
 export type Invoke = (tool: Tool, args: Args, key: KeyView) => Promise<{ ok: boolean; status: number; body: unknown }>;
@@ -162,11 +165,13 @@ export function deskHands(d: DeskDeps, x: { id: string; account: string; words: 
     if (look && !("dry_run" in fields)) return err(`${name} has no look first on paper: do it, or don't.`);
     const send: Args = { ...args, ...on, ...("dry_run" in fields ? { dry_run: look } : {}), ...(tool.once && !look ? { request_id: createHash("sha256").update(`${x.id} ${name} ${sorted(args)}`).digest("hex").slice(0, 48) } : {}) };
     const r = await d.invoke(tool, send, key);
-    if (r.ok && !look && (r.body as { repeated?: boolean } | null)?.repeated !== true) steps.push({ kind: "done", tool: name, ...doneWords(name, args, r.body), status: String((r.body as { status?: unknown } | null)?.status ?? "done"), ...(PLANS.includes(name) ? { plan: (r.body as { id: string }).id } : {}) });
+    if (r.ok && !look && (r.body as { repeated?: boolean } | null)?.repeated !== true) steps.push({ kind: "done", tool: name, ...doneWords(name, args, r.body), status: String((r.body as { status?: unknown } | null)?.status ?? "done"), ...(PLANS.includes(name) ? { plan: (r.body as { id: string }).id, card: cardOf(r.body as ReturnType<typeof planWords>) } : {}) });
     return { out: cut(r.body), isError: !r.ok };
   }
   return { use, steps };
 }
+
+const cardOf = (b: ReturnType<typeof planWords>): PlanCard => ({ title: b.title, coin: b.coin, side: b.side, until: b.until, steps: b.steps.filter((s) => s.status !== "dropped").map((s) => ({ title: s.title, does: s.does, waits: s.waits_for })), ends: b.ends_if });
 
 /** What was done on paper, from the call and its result and never from Claude's words. */
 function doneWords(tool: string, a: Args, body: unknown): { words: string; cut?: string } {

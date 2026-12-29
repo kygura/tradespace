@@ -123,6 +123,8 @@ export function goalService(kv: Kv, now: () => number = Date.now) {
       const fresh: GoalDoc = { ...emptyGoal(id, p.title, p.said, at), plan: head };
       const r = applyRevision(fresh, { reason: "Plan written from what you said", ops }, author, at);
       r.doc.plan!.riskPct = riskOf(r.doc);
+      // The first entry of its log is the plan as it was asked for.
+      r.doc.revisions[0]!.changes = [...planWords(r.doc).steps.map((s) => `${s.title}: ${s.does}`), ...r.doc.nodes[0]!.checks.map((c) => `Ends if ${thesisCheckText(c.check)}`)];
       const out = await store.mutate(id, (doc) => {
         if (doc) throw new GoalInputError(`goal ${id} already exists`);
         return { doc: r.doc, value: r.doc };

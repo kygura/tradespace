@@ -87,7 +87,9 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
     fits(step, d.plan.timeframe, `${f}.step.do`);
     return step;
   };
-  const label = (n: GoalNode) => `${n.id} "${n.title}"`;
+  // A plan's log is read by the owner, so it says what changed in the plan and leaves the ids out.
+  const label = (n: GoalNode) => (d.plan ? `"${n.title}"` : `${n.id} "${n.title}"`);
+  const waits = (n: GoalNode, c: GoalCheck, now: boolean) => (n.id === d.plan!.thesisNode ? `${now ? "Also ends" : "No longer ends"} if ${thesisCheckText(c)}` : `${label(n)} ${now ? "now waits" : "no longer waits"} for: ${thesisCheckText(c)}`);
 
   input.ops.forEach((op, i) => {
     const f = `ops[${i}]`;
@@ -130,12 +132,13 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
         if (before) touch(before, `${f}.before`);
         d.nodes.splice(before ? d.nodes.indexOf(before) : d.nodes.length, 0, node);
         if (op.ref) refs.set(op.ref, id);
-        changes.push(`added ${op.horizon} ${op.kind} ${label(node)}${parent ? ` under ${parent}` : ""}${op.step ? `: ${stepWords(op.step.do, d.plan!)}` : ""}`);
+        changes.push(d.plan ? `${op.step ? "New step" : "Added"} ${label(node)}${op.step ? `: ${stepWords(op.step.do, d.plan)}` : ""}` : `added ${op.horizon} ${op.kind} ${label(node)}${parent ? ` under ${parent}` : ""}${op.step ? `: ${stepWords(op.step.do, d.plan!)}` : ""}`);
         break;
       }
       case "update_node": {
         const n = resolve(op.node, `${f}.node`);
         const what: string[] = [];
+        const was = label(n);
         touch(n, f);
         if (op.step) {
           if (!n.step) throw new GoalInputError(`${f}.step: ${n.id} is not a step: add one`);
@@ -151,10 +154,11 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
         for (const k of ["kind", "horizon", "title", "body", "cadence", "status", "due", "thesisRef"] as const) {
           if (op[k] === undefined) continue;
           (n as Record<string, unknown>)[k] = op[k];
-          what.push(k === "status" || k === "horizon" || k === "cadence" || k === "kind" ? `${k} ${op[k]}` : k);
+          if (d.plan && (k === "status" || k === "title" || k === "body")) what.push(k === "title" ? `now called "${op.title}"` : k === "body" ? "its reason rewritten" : op.status === "dropped" ? "skipped" : op.status === "active" ? "back in the plan" : `${op.status}`);
+          else what.push(k === "status" || k === "horizon" || k === "cadence" || k === "kind" ? `${k} ${op[k]}` : k);
         }
         n.updatedAt = at;
-        changes.push(`${label(n)}: ${what.join(", ")}`);
+        changes.push(`${was}: ${what.join(", ")}`);
         break;
       }
       case "remove_node": {
@@ -172,23 +176,24 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
         const c = freshCheck(nextId("c", n.checks.map((x) => x.id)), op.text, op.check);
         n.checks.push(c);
         n.updatedAt = at;
-        changes.push(`${label(n)}: check ${c.id} "${op.text}" (${thesisCheckText(op.check)})`);
+        changes.push(d.plan ? waits(n, op.check, true) : `${label(n)}: check ${c.id} "${op.text}" (${thesisCheckText(op.check)})`);
         break;
       }
       case "remove_check": {
         const n = resolve(op.node, `${f}.node`);
         touch(n, f);
-        if (!n.checks.some((c) => c.id === op.check)) throw new GoalInputError(`${f}.check: ${n.id} has no check ${op.check}`);
+        const gone = n.checks.find((c) => c.id === op.check);
+        if (!gone) throw new GoalInputError(`${f}.check: ${n.id} has no check ${op.check}`);
         n.checks = n.checks.filter((c) => c.id !== op.check);
         n.updatedAt = at;
-        changes.push(`${label(n)}: removed check ${op.check}`);
+        changes.push(d.plan ? waits(n, gone.check, false) : `${label(n)}: removed check ${op.check}`);
         break;
       }
       case "set_options": {
         const n = resolve(op.node, `${f}.node`);
         n.options = op.options.map((t, j) => ({ id: `o${j + 1}`, text: t, chosen: false }));
         n.updatedAt = at;
-        changes.push(`${label(n)}: options ${op.options.length ? op.options.map((t) => `"${t}"`).join(", ") : "cleared"}`);
+        changes.push(d.plan ? (op.options.length ? `Suggested: ${op.options.join(" ")}` : "The suggestion is off the plan") : `${label(n)}: options ${op.options.length ? op.options.map((t) => `"${t}"`).join(", ") : "cleared"}`);
         break;
       }
       case "choose_option": {
@@ -222,7 +227,7 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
             delete n.step.actingAt;
           }
         }
-        changes.push(`plan: ${[op.until && `runs until ${op.until}`, op.on_end && `at the end the trade is ${op.on_end === "keep" ? "kept with its stop" : "closed"}`, op.state && { running: "goes on", paused: "paused", ended: "ended" }[op.state]].filter(Boolean).join(", ")}`);
+        changes.push(`The plan ${[op.until && `runs until ${op.until}`, op.on_end && `ends with the trade ${op.on_end === "keep" ? "kept with its stop" : "closed"}`, op.state && { running: "goes on", paused: "is paused", ended: "is ended" }[op.state]].filter(Boolean).join(", ")}`);
         break;
       }
       case "review": {

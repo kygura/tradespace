@@ -173,12 +173,12 @@ export const isOver = (p: Pick<PlanHead, "until">, now: number) => now >= Date.p
 // ----------------------------------------------------------------------------------------------------------- levels
 
 /** The level a name stands for at `at`, from 1h bars; null when its days aren't all there. */
-export function liveLevel(ref: LiveRef, bars: readonly Bar[], at: number): number | null {
+export function liveLevel(ref: LiveRef, bars: readonly Pick<Bar, "t" | "h" | "l">[], at: number, step = H): number | null {
   const [span, which] = ref.split("_") as [string, "high" | "low"];
   const to = barOpen(span === "week" ? "1w" : "1d", at);
   const from = to - (span === "week" ? 7 : span === "day" ? 1 : parseInt(span, 10)) * DAY;
-  const mine = bars.filter((b) => b.t >= from && b.t + H <= to);
-  if (mine.length < (to - from) / H) return null;
+  const mine = bars.filter((b) => b.t >= from && b.t + step <= to);
+  if (mine.length < (to - from) / step) return null;
   return which === "high" ? Math.max(...mine.map((b) => b.h)) : Math.min(...mine.map((b) => b.l));
 }
 

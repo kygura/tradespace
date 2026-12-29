@@ -42,7 +42,7 @@ const seedOf = (s: string) => [...s].reduce((a, c) => a * 31 + c.charCodeAt(0), 
 const STEP: Record<string, number> = { '1m': 6e4, '3m': 18e4, '30m': 18e5, '2h': 72e5, '12h': 432e5, '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5, '1w': 6048e5 }
 
 /** A smooth path that ends at the mark now, so the chart, the table and the levels agree. */
-function price(coin: string, t: number, now: number, step: number): number {
+export function price(coin: string, t: number, now: number, step: number): number {
   const mark = MARK[coin] ?? 10
   const s = seedOf(coin)
   const k = (now - t) / step

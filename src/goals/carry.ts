@@ -8,7 +8,7 @@ import { plainReasons } from "../engine/words.ts";
 import { PAPER_ID } from "../paper/kv.ts";
 import { runPlan } from "../say/index.ts";
 import type { Action, Side } from "../say/intent.ts";
-import { resolve, type Position } from "../say/resolve.ts";
+import { price, resolve, type Position } from "../say/resolve.ts";
 import type { GoalDoc } from "./contract.ts";
 import { nextStep, ownerExits, stepWords, stopSpec, type PlanHead, type StepDo } from "./plan.ts";
 import { logged, planEvent } from "./steps.ts";
@@ -34,6 +34,9 @@ const held = async (c: TradeCtx, coin: string, side: Side): Promise<Position | n
   (((await proprPositions(c, PAPER_ID)) as { positions?: Position[] }).positions ?? []).find((p) => p.symbol === coin && p.side === side) ?? null;
 const words = (e: unknown) => scrub(e instanceof Error ? e.message : String(e));
 
+const didWords = (s: StepDo, stop: number): string =>
+  s.act === "stop" ? `Moved the stop to ${price(stop)}` : s.act === "trail" ? `The stop now trails ${s.percent}% behind the best price` : s.act === "reduce" ? `Closed ${s.percent}% of the trade` : "Closed the trade";
+
 type Did = { words: string; note: string };
 /** Sends one step. Throws `Later` when nothing was sent and it can simply be tried again. */
 class Later extends Error {}
@@ -49,12 +52,12 @@ async function send(c: TradeCtx, d: GoalDoc, s: StepDo, reason: string): Promise
   const { plan } = r;
   if (s.act === "stop" && plan.position?.stop != null) {
     const to = Number(plan.args.stop);
-    if (p.side === "long" ? to <= plan.position.stop : to >= plan.position.stop) return { words: `The stop stays at ${plan.position.stop}`, note: `The step's own came to ${to}, which is no tighter.` };
+    if (p.side === "long" ? to <= plan.position.stop : to >= plan.position.stop) return { words: `The stop stayed at ${price(plan.position.stop)}`, note: `The step's own came to ${price(to)}, which is no tighter.` };
   }
   const out = (await runPlan(c, plan, false)) as { status?: string; reasons?: string[]; accounts?: Array<{ decision?: { qty?: number; riskUsd?: number } }> };
   if (out.status === "refused" || out.status === "failed" || out.status === "error") throw new Refused(plainReasons(out.reasons ?? []).join(" ") || "The checks refused it.");
   const got = s.act === "open" ? out.accounts?.[0]?.decision : null;
-  return { words: got?.qty ? `${p.side === "long" ? "Bought" : "Sold"} ${got.qty} ${p.coin}, stop ${plan.args.stop}${got.riskUsd ? `, $${Math.round(got.riskUsd * 100) / 100} at risk` : ""}` : plan.words, note: plan.notes.join(" ") };
+  return { words: s.act === "open" && !got?.qty ? plan.words : got?.qty ? `${p.side === "long" ? "Bought" : "Sold"} ${got.qty} ${p.coin}, stop ${price(Number(plan.args.stop))}${got.riskUsd ? `, $${got.riskUsd.toFixed(2)} at risk` : ""}` : didWords(s, Number(plan.args.stop)), note: plan.notes.join(" ") };
 }
 
 /** What the checks would say to the plan's first opening step at the market now, so that a stop no account takes is known

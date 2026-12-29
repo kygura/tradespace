@@ -366,7 +366,7 @@ type GoalIndexRow = import('../../../src/goals/store.ts').GoalIndexRow
 
 export const goalsApi = {
   list: () => api<{ goals: GoalIndexRow[]; chat: boolean }>('/api/goals'),
-  get: (id: string) => api<{ goal: GoalView; chat: GoalChatTurn[]; chatEnabled: boolean; ask?: AskView | null }>(`/api/goals/${encodeURIComponent(id)}`),
+  get: (id: string) => api<{ goal: GoalView; /** The live stop of the plan's open trade. */ stop?: number | null; chat: GoalChatTurn[]; chatEnabled: boolean; ask?: AskView | null }>(`/api/goals/${encodeURIComponent(id)}`),
   create: (title: string, statement: string, decompose: boolean) =>
     api<{ goal: GoalDoc; ask?: AskView; error?: string }>('/api/goals', { body: { title, statement, decompose } }),
   revise: (id: string, reason: string, ops: unknown[]) => api<{ goal: GoalDoc; changes: string[] }>(`/api/goals/${encodeURIComponent(id)}/revise`, { body: { reason, ops } }),

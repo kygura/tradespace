@@ -4,9 +4,9 @@ import { ApiError } from '../../lib/api'
 import { useAskDone } from '../../lib/asks'
 import { GOALS } from '../../lib/places'
 import { useDesk } from '../../lib/desk'
-import { fmt, usdCompact, weekday } from '../../lib/num'
+import { dayText, fmt, usdCompact, weekday } from '../../lib/num'
 import { useProposals } from '../../lib/proposals'
-import { sayApi, sentText, type DeskAnswer, type DeskStep, type DeskTurn, type SayAnswer } from '../../lib/say'
+import { sayApi, sentText, type DeskAnswer, type DeskStep, type DeskTurn, type PlanCard, type SayAnswer } from '../../lib/say'
 import { sendAccounts } from '../../lib/send'
 import { Button, PressButton } from '.'
 import { AskWait } from './AskWait'
@@ -107,15 +107,15 @@ export function SayOrder({ start, onClose }: { start: string; onClose: () => voi
     <Dialog onClose={onClose} label="Ask the desk" width={560}>
       <div className="p-4 grid gap-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="m-0 text-lg font-semibold">Ask the desk</h2>
+          <h2 className="m-0 text-base font-semibold">Ask the desk</h2>
           <div className="flex gap-2">
-            {thread.length > 0 && <Button onClick={clear}>Start again</Button>}
-            <Button onClick={onClose}>Close</Button>
+            {thread.length > 0 && <Button tier="quiet" onClick={clear}>Start again</Button>}
+            <Button tier="quiet" onClick={onClose}>Close</Button>
           </div>
         </div>
         {thread.map((t, i) =>
           t.role === 'user' ? (
-            <p key={i} className="m-0 justify-self-end max-w-[85%] rounded-control border border-border px-3 py-2 whitespace-pre-wrap">
+            <p key={i} className="say-you">
               {t.text}
             </p>
           ) : (
@@ -128,12 +128,13 @@ export function SayOrder({ start, onClose }: { start: string; onClose: () => voi
         {waiting && <AskWait doing="Claude is working on it." />}
         <form onSubmit={submit} className="grid gap-3">
           <label className="say-in">
-            <span>{thread.length ? 'What next' : 'A question, an order or a plan'}</span>
+            <span className={thread.length ? 'sr-only' : ''}>{thread.length ? 'Your answer' : 'A question, an order or a plan'}</span>
             <textarea
               autoFocus
               rows={2}
               maxLength={2000}
               value={text}
+              placeholder={thread.length ? 'Answer, or ask something else' : undefined}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
@@ -143,7 +144,7 @@ export function SayOrder({ start, onClose }: { start: string; onClose: () => voi
             />
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2">
+            <label className="flex items-center gap-2 mr-auto">
               <span className="text-text-secondary">Account</span>
               <select
                 value={account?.id ?? ''}
@@ -162,14 +163,14 @@ export function SayOrder({ start, onClose }: { start: string; onClose: () => voi
                 ))}
               </select>
             </label>
-            <Button type="submit" disabled={busy || !text.trim() || !account}>
+            <Button tier="primary" type="submit" disabled={busy || !text.trim() || !account}>
               {reading ? <span className="busy-label">Working…</span> : 'Ask'}
             </Button>
           </div>
         </form>
         {account && (
           <p className="m-0 text-text-secondary">
-            {account.id === PAPER.id ? 'On paper it acts at once, at live prices and with no real money.' : 'Nothing is sent when you ask. You see what it comes to first.'}
+            {account.id === PAPER.id ? 'On paper it acts at once. No real money.' : 'Nothing is sent until you press.'}
           </p>
         )}
         <div aria-live="polite">
@@ -179,6 +180,35 @@ export function SayOrder({ start, onClose }: { start: string; onClose: () => voi
         </div>
       </div>
     </Dialog>
+  )
+}
+
+/** A plan it started or changed, short: the rest is on the plan's page. */
+function Card({ c, id, changed, onLeave }: { c: PlanCard; id: string; changed: boolean; onLeave: () => void }) {
+  return (
+    <section className="say-plan" aria-label={c.title}>
+      <header>
+        <b>{c.title}</b>
+        <span className="text-text-secondary">
+          {changed ? 'Changed' : 'Started'} on paper, until {dayText(c.until)}
+        </span>
+      </header>
+      <ol>
+        {c.steps.map((s, i) => (
+          <li key={i} className="tabular">
+            <i>{i + 1}</i>
+            <span>
+              {s.does}
+              {s.waits.length > 0 && <small>When {s.waits.join(', and ')}</small>}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {c.ends.length > 0 && <p className="m-0 text-text-secondary">Ends if {c.ends.join(', or if ')}.</p>}
+      <Link className="btn btn--plain justify-self-start" to={`${GOALS}/${id}`} onClick={onLeave}>
+        Open the plan
+      </Link>
+    </section>
   )
 }
 
@@ -192,16 +222,13 @@ function Steps({ steps, account, onDone, onLeave }: { steps: DeskStep[]; account
       <ol className="m-0 p-0 list-none grid gap-3">
         {steps.map((s, i) => (
           <li key={i} className="grid gap-1">
-            <b className="say-words">{s.words}</b>
-            {s.kind === 'done' ? (
+            {!(s.kind === 'done' && s.card) && <b className="say-words">{s.words}</b>}
+            {s.kind === 'done' && s.card ? (
+              <Card c={s.card} id={s.plan!} changed={s.tool === 'plan_revise'} onLeave={onLeave} />
+            ) : s.kind === 'done' ? (
               <>
                 {s.cut && <span className="note note--warn">{s.cut}</span>}
                 <span className="text-text-secondary">On paper: {s.status}</span>
-                {s.plan && (
-                  <Link className="link-btn justify-self-start" to={`${GOALS}/${s.plan}`} onClick={onLeave}>
-                    See the plan
-                  </Link>
-                )}
               </>
             ) : (
               <>

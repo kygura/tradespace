@@ -21,8 +21,10 @@ export interface SayAnswer {
   request?: { path: string; body: Record<string, unknown> }
 }
 /** What the desk's agent did on paper, or planned on a real account (src/say/agent.ts). */
+export type { PlanCard } from '../../../src/say/agent.ts'
+type PlanCard = import('../../../src/say/agent.ts').PlanCard
 export type DeskStep =
-  | { kind: 'done'; words: string; cut?: string; tool: string; status: string; plan?: string }
+  | { kind: 'done'; words: string; cut?: string; tool: string; status: string; plan?: string; card?: PlanCard }
   | { kind: 'planned'; words: string; notes?: string[]; cut?: string; gets?: SayAnswer['gets']; asks: boolean; request: NonNullable<SayAnswer['request']> }
 export interface DeskAnswer {
   reply: string

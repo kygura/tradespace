@@ -208,16 +208,27 @@ describe("a plan that runs for weeks (docs/plans.md)", () => {
     ends: [{ text: "Loses the 20-day low", check: { kind: "price_vs_live", asset: "BTC", op: "<", ref: "20d_low", close: "1d" } }],
     steps: [{ title: "Start", do: { act: "open", risk_pct: 0.5, stop: { ref: "week_low" } }, waits: [{ text: "Over last week", check: { kind: "price_vs_live", asset: "BTC", op: ">", ref: "week_high", close: "1d" } }] }],
   };
+  test("a plan for a trade that is open shows that trade's live stop on its page", async () => {
+    const d = await desk([[["propr_place_order", BUY]], "Bought.", [["plan_write", { ...PLAN, steps: [{ title: "Half", do: { act: "reduce", percent: 50 }, waits: [{ text: "Up", check: { kind: "since_entry", op: ">=", pct: 5 } }] }] }]], "Running."]);
+    await d.ask("buy btc");
+    const r = await d.ask("take half off when it is 5% up", "paper", "r2");
+    const seen = (await d.call(`/api/goals/${r.body.steps[0].plan}`)).body;
+    expect([seen.goal.plan.entry > 0, seen.stop]).toEqual([true, 88_200]);
+  });
   test("written on paper with the owner's own words, then changed on their word", async () => {
     let id = "";
     const change: [string, Row] = ["plan_revise", { id: "", reason: "asked", ops: [{ op: "update_plan", state: "paused" }] }];
     const d = await desk([[["plan_write", { ...PLAN, said: "words Claude made up" }]], "Running.", [change], "Paused."]);
     const r = await d.ask("be long btc this month, my line is 88,000");
-    expect(r.body.steps).toEqual([{ kind: "done", tool: "plan_write", words: expect.stringMatching(/^Started a plan: BTC long, 1 step, until /), status: "running", plan: expect.any(String) }]);
+    expect(r.body.steps).toEqual([{ kind: "done", tool: "plan_write", words: expect.stringMatching(/^Started a plan: BTC long, 1 step, until /), status: "running", plan: expect.any(String), card: { title: PLAN.title, coin: "BTC", side: "long", until: PLAN.until, steps: [{ title: "Start", does: expect.stringContaining("no take profit"), waits: [expect.stringContaining("BTC closes")] }], ends: [expect.stringContaining("20-day low")] } }]);
     // This made-up market is flat, so last week's low is nearer than the desk's shortest stop: said now, not weeks later.
     expect(d.got(1)[0]!.body.if_it_ran_now).toMatch(/^"Start" (would|could)/);
     id = change[1].id = r.body.steps[0].plan;
-    const g = (await d.call(`/api/goals/${id}`)).body.goal;
+    const seen = (await d.call(`/api/goals/${id}`)).body;
+    const g = seen.goal;
+    expect(seen.stop).toBeNull();
+    // Its log says what the plan was, without the ids Claude works with.
+    expect(g.revisions[0].changes).toEqual([expect.stringMatching(/^Start: Buy BTC/), expect.stringMatching(/^Ends if BTC closes/)]);
     expect([g.goal.statement, g.plan.state, g.plan.account]).toEqual(["be long btc this month, my line is 88,000", "running", "propr-paper"]);
     expect(g.plain.does.n2).toContain("no take profit");
     expect((await d.ask("pause that plan", "paper", "r2")).body.steps[0].words).toMatch(/^Changed the plan: /);

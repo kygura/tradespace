@@ -36,7 +36,7 @@ export type Extra = { stop?: number; target?: number; risk_usd?: number; risk_pc
 
 export const markets = async (ctx: TradeCtx): Promise<Market[]> => (await hlContexts(ctx.fetch ?? fetch)).map((x) => ({ coin: x.coin.toUpperCase(), mark: x.mark, dec: x.szDecimals ?? 0 }));
 
-const price = (x: number) => x.toLocaleString("en-US", { maximumSignificantDigits: 7 });
+export const price = (x: number) => x.toLocaleString("en-US", { maximumSignificantDigits: 7 });
 const amount = (x: number) => String(Number(x.toPrecision(8)));
 const WORK: Record<Work, string> = { market: "at market", limit: "limit", twap: "TWAP", chase_twap: "chase TWAP", vwap: "VWAP", pov: "POV", chase: "chase", iceberg: "iceberg", swarm: "swarm" };
 const howWords = (h: How) =>

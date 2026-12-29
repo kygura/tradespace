@@ -13,7 +13,7 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypt
 import { readDeskBalances } from "../desk/balances.ts";
 import { accountsSource, closedFirms, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
 import { KeyStore, SCOPES, accountFor, auditKeyChange, checkAccount } from "../core/auth.ts";
-import { PAPER_ID } from "../paper/index.ts";
+import { PAPER_ID, paperCtx } from "../paper/index.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type ProprLive, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
@@ -96,7 +96,7 @@ import { listCases, readCases } from "../desk/cases.ts";
 import { gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { SETUP_TOOLS } from "../agent/setup-tools.ts";
 import { NotFound } from "../core/journal.ts";
-import { Refused, type TradeCtx } from "../core/propr.ts";
+import { proprPositions, Refused, type TradeCtx } from "../core/propr.ts";
 import { recordGate } from "../goals/gate-log.ts";
 import { getMacro, type MacroGate } from "../macro.ts";
 import { goalErrorResponse, goalService } from "../goals/service.ts";
@@ -745,6 +745,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const p = url.searchParams.get("__path");
     if (p != null) return "/" + p.replace(/^\/+/, "");
     return url.pathname.replace(/^\/api\/server(?=\/|$)/, "") || "/";
+  }
+
+  /** The live stop of a plan's open trade on paper, for its page. Null when nothing is open or it can't be read. */
+  async function planStop(id: string): Promise<number | null> {
+    const p = (await goals.read(id)).plan;
+    if (!p?.positionId) return null;
+    const at = await screenCtx().then((c) => proprPositions(paperCtx(c), PAPER_ID)).catch(() => null);
+    return ((at as { positions?: Array<{ position_id: string; stop: number | null }> } | null)?.positions ?? []).find((x) => x.position_id === p.positionId)?.stop ?? null;
   }
 
   /** What the screen's orders run on: the server's env with the desk's saved settings (its pause among them) on top. */
@@ -1679,7 +1687,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
             },
           );
         }
-        if (gid && !action && method === "GET") return json({ goal: await goals.view(gid), chat: await goals.chat(gid), chatEnabled: await aiOn(), ask: await asks.latest("goal", gid) });
+        if (gid && !action && method === "GET") return json({ goal: await goals.view(gid), stop: await planStop(gid), chat: await goals.chat(gid), chatEnabled: await aiOn(), ask: await asks.latest("goal", gid) });
         if (gid && !action && method === "DELETE") return (await goals.remove(gid), json({ ok: true }));
         if (gid && action === "revise" && method === "POST") return json(await goals.revise(gid, await req.json().catch(() => null), "operator"));
         if (gid && action === "chat" && method === "POST") {

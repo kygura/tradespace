@@ -129,7 +129,7 @@ describe("the worked example, run for weeks", () => {
       expect([a.symbol, a.side]).toEqual(["ETH", side]);
       const first = await w.goals.read(id);
       const [s1] = steps(first);
-      expect([s1.status, s1.step.ran.words]).toEqual(["met", expect.stringMatching(new RegExp(`^${side === "long" ? "Bought" : "Sold"} [\\d.]+ ETH, stop [\\d.]+, \\$[\\d.]+ at risk$`))]);
+      expect([s1.status, s1.step.ran.words]).toEqual(["met", expect.stringMatching(new RegExp(`^${side === "long" ? "Bought" : "Sold"} [\\d.]+ ETH, stop [\\d.,]+, \\$[\\d.]+ at risk$`))]);
       // Sized to lose about 0.5% of the 10,000 at the stop, which is the week's level with its room and no target.
       const risk = Math.abs(a.entry - a.stop) * a.qty;
       expect(risk).toBeGreaterThan(30);
@@ -263,7 +263,7 @@ describe("the owner's hand on it", () => {
     await w.kv.set(`goal:d:${id}`, doc);
     await carryOutPlans(w.kv, w.c());
     expect((await w.position())!.stop).toBeCloseTo(near, 1);
-    expect(steps(await w.goals.read(id))[1].step.ran.words).toContain("stays at");
+    expect(steps(await w.goals.read(id))[1].step.ran.words).toContain("stayed at");
   });
   test("its last day passes, and a year ahead nothing in it runs", async () => {
     const { w, id } = await open();
@@ -284,6 +284,9 @@ describe("changes by Claude", () => {
     const r = await w.goals.revise(id, { reason: "Funding climbed", ops: [{ op: "remove_check", node: "n2", check: "c2" }, { op: "add_check", node: "n2", text: "Funding is lower still", check: { kind: "metric_threshold", series: "funding_apr:ETH", op: "<", value: 12 } }, { op: "add_node", kind: "action", horizon: "short", parent: "n1", title: "Take half", step: { do: { act: "reduce", percent: 50 } }, before: "n5" }, { op: "review", node: "n1" }] }, "agent", alone);
     expect(steps(r.goal).map((n: Row) => n.title)).toEqual(["Start", "Protect", "Take some off", "Take half", "Let it run"]);
     expect(r.goal.revisions[0]).toMatchObject({ author: "agent", reason: "Funding climbed" });
+    // The owner reads the log: what is different in the plan, and no ids.
+    expect(r.changes.join(" ")).toMatch(/"Start" no longer waits for: .*"Start" now waits for: .*New step "Take half": Close 50% of the trade/);
+    expect(r.changes.join(" ")).not.toMatch(/\b[nco]\d\b/);
   });
   test("what is the owner's to decide is refused on its own, and allowed when they asked", async () => {
     const w = world(RUN);
