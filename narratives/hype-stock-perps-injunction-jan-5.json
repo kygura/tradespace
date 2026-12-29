@@ -1,0 +1,30 @@
+{
+  "slug": "hype-stock-perps-injunction-jan-5",
+  "title": "US stock perpetuals: the CFTC has until Jan 5 to comply with the injunction",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "The Dec 29 2026 preliminary injunction suspending the CFTC's approvals of single-stock perpetual futures (Southern District of New York, Judge Schofield) has not been stayed or lifted by the end of Jan 5 2027, New York time",
+  "expectedBy": "2027-01-06",
+  "odds": 0.85,
+  "assets": [
+    {
+      "symbol": "HYPE",
+      "ifYes": "down",
+      "note": "The order names Kalshi, Coinbase and Bitnomial, not Hyperliquid, and its offshore markets keep running. The link is its planned US entry (Intercontinental Exchange, and Payward through Bitnomial). The direction is a judgement, not measured"
+    }
+  ],
+  "tells": [
+    "The CFTC or one of the venues files an appeal or asks for a stay",
+    "The Second Circuit grants an administrative stay (against it)",
+    "Kalshi, Coinbase or Bitnomial delist or halt single-stock perpetuals",
+    "Intercontinental Exchange, Payward or Hyperliquid changes its US plan in public"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-12-29T19:52:00Z",
+      "note": "Added as a dated catalyst inside two weeks. BeInCrypto (Yahoo Finance, Dec 29, 18:28Z) and Bloomingbit (Dec 29) report the order, the three venues and the Jan 5 deadline; the order itself was not read. HYPE fell from 68.43 to 63.602 in the 17:00Z hour (HL) and is 63.67 at 19:49Z, while BTC lost about 0.3% in that hour, so the first reaction is in the price. No appeal or stay request found. Odds 0.85 are a prior from the short time left for a stay, not a read.",
+      "odds": 0.85
+    }
+  ]
+}

@@ -219,6 +219,11 @@
       "at": "2026-12-29T18:03:00Z",
       "note": "18:00Z radar wake (move_2sigma, funding_extreme, range_break, narrative_crowded): the 17Z 1h bar closed 2.288, -7.8%, under the 24h low 2.4449, after a 2.2747 low; the next hour traded 2.2587. LIT 2.3094 (HL 18:03Z), 28% over the 1.80 line with about 54 hours left. The first tell is back: HL funding -215% APR (-274% at 18:00Z) against Binance and Bybit +11%, HL OI 27.51M LIT, +2.8% over 1h, so new shorts came in. HYPE fell about 5% in the same half hour (BTC -0.3%), so the drop is not clearly the unlock's; no dated cause found. Trackers still disagree on the date (Dec 30, about 13.5M LIT, or late January). HL 24h volume $20.3M. Odds 0.01 to 0.03.",
       "odds": 0.03
+    },
+    {
+      "at": "2026-12-29T19:52:00Z",
+      "note": "19:45Z radar wake (move_2sigma, range_break, oi_drop): LIT 2.1898 (HL 19:49Z) after a 2.1526 low, about 22% over the 1.80 line with 28 to 52 hours left (Dec 31 out or in). The first tell has faded again: HL funding is back at +11% APR after settling at -48% at 19:00Z, and HL OI is 27.03M LIT against 27.51M at 18:03Z, so part of the drop was exits. A likely cause for the 17:40Z leg that LIT and HYPE fell in together: a New York federal judge suspended the CFTC's Nov 3 approvals of single-stock perpetuals (BeInCrypto and Bloomingbit, Dec 29); no source found names LIT, so that link is a judgement. Closer to the line, less hedging: odds unchanged.",
+      "odds": 0.03
     }
   ]
 }
