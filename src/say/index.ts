@@ -7,33 +7,11 @@ import { proprOrder } from "../core/ladder.ts";
 import { InputError } from "../core/risk.ts";
 import { onNamedAccount } from "../paper/index.ts";
 import { plainReasons } from "../engine/words.ts";
-import { scrub } from "../exec/propr.ts";
 import type { ThesisCheck } from "../thesis/contract.ts";
-import { MAX_TEXT, read } from "./grammar.ts";
-import type { Out, Reading, Say } from "./intent.ts";
-import { rewrite } from "./model.ts";
+import { read } from "./grammar.ts";
+import type { Out, Say } from "./intent.ts";
 import { markets, resolve, type Args, type Extra, type Need, type Plan } from "./resolve.ts";
 import { checkWords } from "./words.ts";
-
-export type Read = { ok: true; say: Say; /** Claude's sentence, when the rules couldn't read the owner's own. */ reread?: string } | { ok: false; problem: string; unread: string[] };
-
-/** Reads the words, by the rules and then, with an API key, with Claude's help. `ctx`: the real one, whose store counts Claude's calls. */
-export async function readText(ctx: TradeCtx, text: string, coins: string[]): Promise<Read> {
-  const first: Reading = read(text, coins);
-  // Only words nobody knew are worth another try: a sentence that is short of something, or says two things, is his to finish.
-  if (first.ok || !first.unread.length || first.unread.includes("smart money") || text.length > MAX_TEXT) return first;
-  let r: Awaited<ReturnType<typeof rewrite>>;
-  try {
-    r = await rewrite(text, { env: ctx.env, kv: ctx.kv, ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
-  } catch (e) {
-    return { ...first, problem: `${first.problem} Claude couldn't help: ${scrub(e instanceof Error ? e.message : String(e))}` };
-  }
-  if (!r) return first;
-  if ("problem" in r) return { ...first, problem: r.problem };
-  const again = read(r.sentence, coins);
-  if (!again.ok) return first;
-  return { ok: true, reread: r.sentence, say: { ...again.say, assumptions: [...r.assumptions, ...again.say.assumptions] } };
-}
 
 const RUN: Record<string, (c: TradeCtx, a: Args) => Promise<unknown>> = { propr_place_order: proprOrder, propr_place_algo: placeAlgo, propr_close: proprClose, propr_set_exits: setExits, propr_trailing_stop: trailingStop };
 /** Runs a plan's call: a preview, or for real by whoever may (src/say/standing.ts on paper). */
@@ -57,7 +35,6 @@ export type Answer = {
   account?: string;
   /** What the sentence comes to, in one line. */
   words?: string;
-  reread?: string;
   assumptions: string[];
   notes?: string[];
   needs?: Need[];
@@ -80,9 +57,9 @@ export async function understand(ctx: TradeCtx, raw: Args): Promise<Answer & { p
   const extra = extraOf(raw);
   const account = typeof raw.account === "string" && raw.account.trim() ? raw.account.trim() : undefined;
   const list = await markets(ctx);
-  const r = await readText(ctx, text, list.map((m) => m.coin));
+  const r = read(text, list.map((m) => m.coin));
   if (!r.ok) return { status: "unclear", text, assumptions: [], problem: r.problem, unread: r.unread };
-  const base = { text, ...(r.reread ? { reread: r.reread } : {}), assumptions: r.say.assumptions };
+  const base = { text, assumptions: r.say.assumptions };
   const { action, when } = r.say;
   const on = <T>(run: (c: TradeCtx, a: Args) => Promise<T>) => (ctx.paper ? run(ctx, { account }) : onNamedAccount(ctx, { account }, run));
   return on(async (c, a) => {
@@ -98,7 +75,7 @@ export async function understand(ctx: TradeCtx, raw: Args): Promise<Answer & { p
     if (no) return { ...base, status: "refused" as const, account: x.account, words: plan.words, notes, problem: no.join(" ") || "The checks refused it.", preview };
     if (when) {
       const out: Out = { ...(action as Out), coin: plan.position!.symbol, side: plan.position!.side };
-      return { ...base, status: "ready" as const, account: x.account, when: checkWords(when), words: plan.words, notes: [...notes, "Prices and size are worked out again when it happens."], call: { tool: "propr_standing_add", args: { text, ...(r.reread ? { read_as: r.reread } : {}), symbol: plan.position!.symbol, account: x.account } }, preview, plan, action: out, check: when };
+      return { ...base, status: "ready" as const, account: x.account, when: checkWords(when), words: plan.words, notes: [...notes, "Prices and size are worked out again when it happens."], call: { tool: "propr_standing_add", args: { text, symbol: plan.position!.symbol, account: x.account } }, preview, plan, action: out, check: when };
     }
     return { ...base, status: "ready" as const, account: x.account, words: plan.words, notes, ...(cut ? { cut } : {}), ...(gets ? { gets } : {}), call: { tool: plan.tool, args: plan.args }, preview, plan, action };
   });

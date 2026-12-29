@@ -500,6 +500,9 @@ price. The whole size passes every check before the first clip and each clip is 
 it (`docs/algos.md`). `propr_place_ladder` takes `skew` to weight one end of the range. `request_id` on a place or a close makes
 a resend within 24 hours safe.
 
+The desk's own agent uses the same tools from Find, "Ask the desk": on paper it acts, on a real account it plans steps the owner
+presses (`POST /api/desk-agent`, `docs/say.md`).
+
 `propr_read_order` turns an order in words into one of these calls, with a preview (`docs/say.md`). `max_quantity` on an order or an
 algo is the most coins to buy or sell: it only ever lowers the size. `trigger_when` (`above`, `below`) says which way a
 `trigger_price` is waited for, and one that is already past is refused.

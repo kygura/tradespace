@@ -1,5 +1,5 @@
-// The eight things the desk asks the Claude routine, each as what it reads and what its answer does. The prompts,
-// schemas and checks are the ones the API path uses (src/research, src/intel, src/goals, src/branches, src/journal/vision.ts,
+// The nine things the desk asks the Claude routine, each as what it reads and what its answer does. The prompts,
+// schemas and checks are the ones the API path uses (src/research, src/intel, src/goals, src/branches, src/journal/vision.ts, src/say/agent.ts,
 // src/core/editor.ts): only who answers differs. The one check that can't carry over is "this URL really came back from the
 // search": the routine lists the pages it used and only their form is checked.
 import { SIM_SYSTEM, SIM_TOOL, runSimTool, toMessages as simMessages, type ChatTurn, type SimDeps, type SimRun } from "../branches/chat.ts";
@@ -20,6 +20,7 @@ import { PLAN_SCHEMA, PLAN_SYSTEM, buildPlanResearch, claimPlan, finishPlan, gat
 import { REVIEW_SCHEMA, REVIEW_SYSTEM, buildReview, reviewInput, type ReviewInput } from "../research/review.ts";
 import type { ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
+import { DESK_ONE_TOOL, DESK_SYSTEM, DESK_TOOL_NAME, deskDefs, deskHands, deskMessages, type DeskDeps, type Step } from "../say/agent.ts";
 import { AskClosed, ROUTINE_MODEL, type Ask, type AskHandler } from "./service.ts";
 
 export type KindDeps = {
@@ -29,8 +30,11 @@ export type KindDeps = {
   goals: GoalService;
   gate: () => Promise<MacroGate | null>;
   sim: SimDeps;
+  desk: DeskDeps;
   now: () => number;
 };
+
+export type DeskInput = { turns: { role: "user" | "assistant"; text: string }[]; account: string };
 
 /** The plan can't be researched now (already running, done, or tried twice). */
 export class PlanBlocked extends Error {
@@ -180,5 +184,20 @@ export function askKinds(d: KindDeps) {
     },
   };
 
-  return { note, review, plan, thesis, goal, simulate, screenshot, edit };
+  const desk: AskHandler<DeskInput> = {
+    build: async (x) => ({
+      brief: { instructions: `${DESK_SYSTEM}\n\nEvery tool here is called through the one tool ${DESK_TOOL_NAME}: {"tool": "<name>", "args": {...}}.`, input: { thread: deskMessages(x.turns, x.account, d.now()), tools: deskDefs() }, schema: REPLY, tool: DESK_ONE_TOOL },
+      keep: { account: x.account, words: x.turns.at(-1)!.text },
+    }),
+    async tool(a, input) {
+      const k = a.keep as { account: string; words: string };
+      const x = (input ?? {}) as { tool?: unknown; args?: unknown };
+      const hands = deskHands(d.desk, { id: a.id, ...k, steps: (a.log ?? []) as Step[] });
+      const r = await hands.use(String(x.tool ?? ""), x.args);
+      return { out: r.out, log: hands.steps };
+    },
+    apply: async (a, x) => ({ reply: reply(x.answer), steps: a.log ?? [] }),
+  };
+
+  return { note, review, plan, thesis, goal, simulate, screenshot, edit, desk };
 }

@@ -1,27 +1,49 @@
-# Orders in words
+# The desk's agent, and orders in words
 
-"TWAP into 1 BTC over 2 hours, stop 2%, target 3R" becomes the one call that does it. The code is `src/say`.
+Say what you want: a question, a trade, a change to a position, or a plan of several steps. Claude works out what is meant and
+picks the desk's tools. The desk's own code does the reading, the sizing, the checks and the sending. The code is `src/say`.
 
-1. **Read** (`grammar.ts`). Rules, no model: no key, no wait, no cost. Every word has to be placed. If one can't be, nothing is
-   done and the odd words come back.
-2. **Claude's help** (`model.ts`), only for words the rules don't know and only with `ANTHROPIC_API_KEY`. Claude says the same
-   thing in the plain form, and the rules read that. A number that wasn't in the sentence stops it. The Claude routine is
-   never used here: it is too slow for an order box. The model is `SAY_MODEL`, by default `claude-opus-5-6`, with the API's
-   own fallback on.
-3. **Work out** (`resolve.ts`). Finds the position, the cluster, the stop and target prices, and the most that may be lost for
+## The agent (`agent.ts`)
+
+It has every tool that reads, and ten that act: place an order, a ladder or an algo, close, set exits, trail, cancel, steer an
+algo, and add or remove a waiting instruction. A new reading tool in `src/agent/tools.ts` is there by itself. An acting one has
+to be added to `ACTS`, and to `CARRIES` in `src/orders/screen.ts`.
+
+| Account | What an act does |
+|---|---|
+| paper | Done at once. The agent's key is tied to paper, so it can't reach a real account. |
+| a real one | Nothing is sent. The act is checked as the owner's own press is, and becomes a step. One press asks for the steps in order and stops at the first that fails. Each then goes the way that account's mode says, which is a proposal at most. |
+
+- The owner picks the account on the page. Claude can't name one, and never sees the arguments that send.
+- It can't change account modes, the guard, setups, the journal or the theses.
+- What a step says comes from the call, never from Claude's words. The reason kept with a trade is what the owner asked.
+- The same act twice in one request is done once.
+- Steps are checked against the account as it is now. On a real account a step that needs an earlier one to fill first is
+  refused, so it is asked for afterwards.
+- With `ANTHROPIC_API_KEY` it answers over the API (`SAY_MODEL`, default `claude-opus-5-6`, under the daily caps). Without one the
+  Claude routine does it with the same tools and limits, in minutes, not seconds (`src/ask`, kind `desk`).
+
+## An order in one sentence
+
+"TWAP into 1 BTC over 2 hours, stop 2%, target 3R" needs no Claude.
+
+1. **Read** (`grammar.ts`). Rules, no key, no wait, no cost. Every word has to be placed. If one can't be, nothing is done and
+   the odd words come back. In the desk's box the sentence then goes to the agent.
+2. **Work out** (`resolve.ts`). Finds the position, the cluster, the stop and target prices, and the most that may be lost for
    the size asked. A new trade needs a stop, a target, and a size or a risk. What is missing is asked for, never picked.
-4. **Preview, then send.** The answer is a dry run plus the call. Sending goes through the same tool or button as always, with
+3. **Preview, then send.** The answer is a dry run plus the call. Sending goes through the same tool or button as always, with
    every check, limit and mode of that account.
 
 A size asked for is a most (`max_quantity`). The account's own risk limits still cut it, and the answer says what did.
 
 ## Where it is
 
-- **Agents:** `propr_read_order` gives the reading, what it assumed, and `call`. The agent shows that and then sends `call`.
-- **The desk:** Find (Ctrl K), type the sentence, "Read it as an order". "Ask to send" makes a proposal, also on an account in
-  auto. On an account in approve, a close or a stop is only written down, as with the position's own buttons.
+- **The desk:** Find (Ctrl K), "Ask the desk", or type a sentence there. On an account in approve, a close or a stop is only
+  written down, as with the position's own buttons.
+- **Connected agents:** they have the tools themselves. `propr_read_order` gives the reading of a sentence, what it assumed, and
+  `call`. The agent shows that and then sends `call`.
 
-## What it reads
+## What the rules read
 
 - **Entries:** market, limit, TWAP, chase TWAP, VWAP, POV, chase, iceberg, swarm. A size in coins or dollars, or a risk. A wait for
   the coin's own price ("if it drops below ...").
@@ -40,5 +62,3 @@ A size asked for is a most (`max_quantity`). The account's own risk limits still
 - It happens once. On paper it acts. On a real account it sends nothing: the owner gets an alert and, on an
   account in auto, a proposal to approve. In approve and dry a close is only written down, so it is closed by hand.
 - It ends after 7 days unless `days` says otherwise (up to 30). One that is met but reached over 15 minutes late does nothing.
-
-**Smart money** has no feed here, so a sentence with it is refused. The answer names Binance's top traders as the nearest thing.

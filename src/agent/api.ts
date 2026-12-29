@@ -266,13 +266,19 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   return null;
 }
 
-export function createAgentApi(deps: AgentDeps): (req: Request, path: string) => Promise<Response | null> {
+type Via = "rest" | "mcp" | "cron" | "web";
+export type AgentApi = ((req: Request, path: string) => Promise<Response | null>) & {
+  /** One tool call with a key's checks, rate and log. For the desk's own agent (src/say/agent.ts); the caller answers for the key. */
+  invoke: (tool: Tool, args: Record<string, unknown>, key: KeyView, via: Via) => Promise<{ ok: boolean; status: number; body: unknown }>;
+};
+
+export function createAgentApi(deps: AgentDeps): AgentApi {
   const { env, kv } = deps;
   const keys = new KeyStore(kv);
   const editor = deps.editor === undefined ? claudeEditor(env, kv) : deps.editor;
   const journal = new AgentJournal(kv, editor, deps.now ?? Date.now, deps.editLater ?? null, deps.aiChoice);
 
-  async function invoke(tool: Tool, args: Record<string, unknown>, key: KeyView | null, via: "rest" | "mcp" | "cron") {
+  async function invoke(tool: Tool, args: Record<string, unknown>, key: KeyView | null, via: Via) {
     const t0 = Date.now();
     const run = async (input: Record<string, unknown>): Promise<{ status: number; out: unknown }> => {
       let status = 200;
@@ -348,7 +354,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     }
   }
 
-  return async (req, path) => {
+  const serve = async (req: Request, path: string): Promise<Response | null> => {
     if (path === "/api/cron/session-end") return sessionCron(req);
     const isMcp = path === "/api/mcp" || path === "/api/mcp/";
     if (!isMcp && !path.startsWith("/api/v1/") && path !== "/api/v1") return null;
@@ -394,4 +400,5 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const r = await invoke(toolByName(parsed.tool)!, parsed.args, key, "rest");
     return json(r.body, r.status);
   };
+  return Object.assign(serve, { invoke });
 }

@@ -775,7 +775,7 @@ const BARE_TOOLS: Tool[] = [
       "\"If X, then close or move the exits\": use the `call` propr_read_order gives. It gets out of one open position or moves its exits, once, when the condition becomes true (looked at about every 5 minutes on the watch's own data: price, funding, open interest, liquidations, a % move, Binance's top traders). On the paper account it then acts; on a real account it sends nothing: the owner is told, and on an account in auto a proposal waits for them. Ends after `days` (default 7, up to 30), or unused if the condition is already true at the first look. A new trade can't wait this way: give that a trigger price.",
     scope: "trade:execute",
     readOnly: false,
-    inputSchema: obj({ text: str("The person's own words, kept with it."), read_as: str("The plain form propr_read_order returned as `reread`, when it did."), symbol: str("The position's coin, e.g. ETH"), ...ACCOUNT, days: num("How long it waits, up to 30. Default 7.") }, ["text", "symbol"]),
+    inputSchema: obj({ text: str("The person's own words, kept with it."), read_as: str("The same in propr_read_order's plain form, when it can't read the person's own words."), symbol: str("The position's coin, e.g. ETH"), ...ACCOUNT, days: num("How long it waits, up to 30. Default 7.") }, ["text", "symbol"]),
     rate: "exit",
     run: (a, c) => onNamedAccount(trade(c), a, addStanding),
   },

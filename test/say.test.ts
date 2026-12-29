@@ -153,35 +153,6 @@ describe("propr_read_order", () => {
   });
 });
 
-describe("Claude's help with a sentence the rules can't read", () => {
-  const text = "get me long 0.02 bitcoin right now please, bail 2% lower, aim for three times that";
-  const says = (o: Row, stop = "end_turn") => () => ({ stop_reason: stop, content: [{ type: "text", text: JSON.stringify({ sentence: "", assumptions: [], problem: "", ...o }) }] });
-  test("no key: nothing is asked, and the odd words come back", async () => {
-    const n = net();
-    expect((await (await agent(n)).say(text)).body.status).toBe("unclear");
-    expect(n.asked).toEqual([]);
-  });
-  test("its sentence is read by the same rules, and shown", async () => {
-    const n = net(says({ sentence: "buy 0.02 BTC at market, stop 2%, target 3R" }));
-    const r = (await (await agent(n, { ANTHROPIC_API_KEY: "k" })).say(text)).body;
-    expect(r).toMatchObject({ status: "ready", reread: "buy 0.02 BTC at market, stop 2%, target 3R", call: { args: { max_quantity: 0.02 } } });
-    expect(JSON.stringify(n.asked[0]!.messages)).not.toContain("account");
-  });
-  test("a number it made up, a cut-off answer or a sentence the rules don't know is never used", async () => {
-    for (const c of [says({ sentence: "buy 0.5 BTC at market, stop 2%, target 3R" }), says({ sentence: "buy 0.02 BTC at market, stop 2%, target 3R" }, "max_tokens"), says({ sentence: "buy 0.02 BTC somehow" })]) {
-      const r = (await (await agent(net(c), { ANTHROPIC_API_KEY: "k" })).say(text)).body;
-      expect(r.status).toBe("unclear");
-      expect(r.call).toBeUndefined();
-    }
-  });
-  test("smart money is never put to it: it could only swap one thing for another", async () => {
-    const n = net(says({ sentence: "close my BTC" }));
-    const a = await agent(n, { ANTHROPIC_API_KEY: "k" });
-    expect((await a.say("if smart money turns net short btc, close half my long")).body.status).toBe("unclear");
-    expect(n.asked).toEqual([]);
-  });
-});
-
 describe("an instruction that waits", () => {
   const tape = (px: number | null, now = Date.now()): Tape => ({ now, coins: px == null ? {} : { ETH: { snapshot: { mark: px } } } }) as unknown as Tape;
   const set = async () => {

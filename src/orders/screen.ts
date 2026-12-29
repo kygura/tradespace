@@ -22,7 +22,9 @@ import { scrub } from "../exec/propr.ts";
 import { PLATFORM_FEE } from "../journal/firms.ts";
 import { isPaperName } from "../paper/index.ts";
 import { MARKET_SLIP_PCT } from "./sizing.ts";
-import { understand } from "../say/index.ts";
+import { plainReasons } from "../engine/words.ts";
+import type { Planned } from "../say/agent.ts";
+import { cutWords, understand } from "../say/index.ts";
 import type { Plan } from "../say/resolve.ts";
 import { addStanding, listStanding, removeStanding } from "../say/standing.ts";
 import { hlMids } from "../sources/hyperliquid.ts";
@@ -168,8 +170,9 @@ export async function closeFromScreen(ctx: TradeCtx, id: string, raw: Raw, previ
     if (preview) return { ...view, blocked: `Closing a part: ${OFF.toLowerCase()}. Close all of it, or do it at the exchange.` };
     throw new Refused(`Closing a part: ${OFF.toLowerCase()}. Close all of it, or do it at the exchange.`);
   }
-  if (preview) return view;
-  return { ...(await ask(ctx, { accountId, coin: p.symbol, side: p.side, change: { kind: "close", positionId: id, percent: share, ...(worked ? { how } : {}) }, text: `Close ${none(raw.quantity) ? (share === 100 ? "all" : `${share}%`) : String(raw.quantity)} of the ${p.symbol} ${p.side}${worked ? workedWords(how) : ""}` })), preview: view };
+  const words = `Close ${none(raw.quantity) ? (share === 100 ? "all" : `${share}%`) : String(raw.quantity)} of the ${p.symbol} ${p.side}${worked ? workedWords(how) : ""}`;
+  if (preview) return { ...view, text: words };
+  return { ...(await ask(ctx, { accountId, coin: p.symbol, side: p.side, change: { kind: "close", positionId: id, percent: share, ...(worked ? { how } : {}) }, text: words })), preview: view };
 }
 
 export async function exitsFromScreen(ctx: TradeCtx, id: string, raw: Raw, preview: boolean) {
@@ -185,9 +188,10 @@ export async function exitsFromScreen(ctx: TradeCtx, id: string, raw: Raw, previ
     ...(stop != null ? { stop: { was: p.stop, ...resultAt(p, p.qty, stop, accountId) } } : {}),
     ...(takeProfit != null ? { take_profit: { was: (p.targets as Array<{ trigger: number }>)[0]?.trigger ?? null, ...resultAt(p, p.qty, takeProfit, accountId) } } : {}),
   };
-  if (preview) return view;
   const words = [stop != null ? `stop to ${stop} (${usd(view.stop!.result)})` : "", takeProfit != null ? `target to ${takeProfit}` : ""].filter(Boolean).join(" and ");
-  return { ...(await ask(ctx, { accountId, coin: p.symbol, side: p.side, change: { kind: "exits", positionId: id, ...(stop != null ? { stop } : {}), ...(takeProfit != null ? { takeProfit } : {}) }, text: `Move the ${p.symbol} ${p.side}'s ${words}` })), preview: view };
+  const text = `Move the ${p.symbol} ${p.side}'s ${words}`;
+  if (preview) return { ...view, text };
+  return { ...(await ask(ctx, { accountId, coin: p.symbol, side: p.side, change: { kind: "exits", positionId: id, ...(stop != null ? { stop } : {}), ...(takeProfit != null ? { takeProfit } : {}) }, text })), preview: view };
 }
 
 /** A stop that follows the best price from now on. The server watches it, so without its loop there is none to set, on any
@@ -204,9 +208,9 @@ export async function trailFromScreen(ctx: TradeCtx, id: string, raw: Raw, previ
   const [on, there] = [await runnerAlive(ctx), (await activeAlgos(ctx.kv)).some((a) => a.accountId === accountId && a.coin === p.symbol && a.spec.trail && a.want !== "cancel")];
   const blocked = !on ? "A trailing stop can't be used yet: the server's order loop, which would watch the price, is off." : there ? `A trailing stop already follows ${p.symbol} on this account. Stop it under Running first.` : null;
   const view = { status: "preview", coin: p.symbol, side: p.side, size: p.qty, mode, price: r.algo.best_price, stop: p.stop, trail: resultAt(p, p.qty, at, accountId), ...(blocked ? { blocked } : {}) };
-  if (preview) return view;
-  if (blocked) throw new Refused(blocked);
   const text = `Trail the ${p.symbol} ${p.side} by ${percent != null ? `${percent}%` : `$${away}`} and close all of it at market when the price turns back that far`;
+  if (preview) return { ...view, text };
+  if (blocked) throw new Refused(blocked);
   return { ...(await ask(ctx, { accountId, coin: p.symbol, side: p.side, change: { kind: "trail", positionId: id, ...(percent != null ? { percent } : { usd: away }) }, text })), preview: view };
 }
 
@@ -299,6 +303,105 @@ export async function askForPlan(ctx: TradeCtx, p: Plan): Promise<{ outcome: "as
   const id = p.position!.position_id;
   const r = (await (p.tool === "propr_set_exits" ? exitsFromScreen(ctx, id, body, false) : p.tool === "propr_trailing_stop" ? trailFromScreen(ctx, id, body, false) : closeFromScreen(ctx, id, body, false))) as { status: string; note?: string; proposalId?: string };
   return { outcome: "asked", why: r.status === "proposed" ? "It waits for your approval." : (r.note ?? "Written down, nothing sent."), ...(r.proposalId ? { proposalId: r.proposalId } : {}) };
+}
+
+/** The fields of each acting tool that this screen's own requests can carry. Another one is refused, never dropped. */
+const CARRIES: Record<string, readonly string[]> = {
+  propr_place_order: ["symbol", "side", "type", "price", "stop", "targets", "risk_pct", "total_risk_usd", "max_quantity", "leverage", "timeframe", "post_only", "reason"],
+  propr_place_ladder: ["symbol", "side", "range_low", "range_high", "orders", "skew", "stop", "targets", "risk_pct", "total_risk_usd", "leverage", "timeframe", "post_only", "reason"],
+  propr_place_algo: ["symbol", "side", "type", "stop", "targets", "risk_pct", "total_risk_usd", "max_quantity", "leverage", "timeframe", "reason", "reduce_only", "percent", "quantity", ...ALGO_FIELDS],
+  propr_close: ["symbol", "side"],
+  propr_set_exits: ["symbol", "side", "stop", "take_profit"],
+  propr_trailing_stop: ["symbol", "side", "trail_percent", "trail_usd"],
+  propr_cancel: ["symbol", "order_id"],
+  propr_algo_action: ["id", "action"],
+  propr_standing_add: ["symbol", "text", "read_as", "days"],
+  propr_standing_remove: ["id"],
+};
+const entryWords = (a: Raw, body: Raw, qty: number | undefined): string => {
+  const at = body.type === "ladder" ? `in ${(body.rungs as unknown[]).length} orders from ${Number(a.range_low)} to ${Number(a.range_high)}` : body.type === "limit" ? `limit at ${Number(a.price)}` : body.type === "market" ? "at market" : algoName(String(body.type));
+  const targets = (body.targets as number[]).map(Number);
+  return `${a.side === "short" ? "Sell" : "Buy"} ${qty != null ? `${qty} ` : ""}${String(body.coin)} ${at}${workedWords({ ...body, type: undefined })}, stop ${Number(a.stop)}${targets.length ? `, target ${targets.join(", ")}` : ""}`;
+};
+
+/** One call of the desk's agent (src/say/agent.ts), checked here as the owner's own press would be. Sends nothing and keeps
+ * nothing: `request` is what the page sends when they press, and it is checked again then. */
+export async function planStep(ctx: TradeCtx, tool: string, a: Raw, accountId: string): Promise<Planned | { problem: string }> {
+  const account = accountOf({ account: accountId });
+  const carries = CARRIES[tool];
+  if (!carries) throw new InputError(`${tool} can't be planned from here`);
+  const odd = Object.keys(a).filter((k) => !none(a[k]) && !carries.includes(k));
+  if (odd.length) throw new Refused(`${odd.join(", ")}: not on a real account from here. The rest of the call would work without it.`);
+  const mode = await modeNow(ctx, account);
+  const symbol = text(a.symbol).toUpperCase().replace(/[-/](USDC|USDT|USD|PERP)$/, "");
+  const held = async (): Promise<Held> => {
+    const r = (await proprPositions(ctx, account)) as { positions?: Held[] };
+    const on = (r.positions ?? []).filter((p) => p.symbol === symbol && (none(a.side) || p.side === a.side));
+    if (on.length !== 1) throw new InputError(on.length ? `side: ${symbol} is open both ways, say which` : `There is no ${none(a.side) ? "" : `${String(a.side)} `}${symbol || "such"} position on this account.`);
+    return on[0]!;
+  };
+  /** A change to a position: its own preview says what it comes to. */
+  const change = async (what: string, kind: Change["kind"], body: Raw, run: (c: TradeCtx, id: string, b: Raw, preview: boolean) => Promise<unknown>): Promise<Planned | { problem: string }> => {
+    const p = await held();
+    const v = (await run(ctx, p.position_id, { account, ...body }, true)) as { text: string; result?: number; blocked?: string };
+    if (v.blocked) return { problem: v.blocked };
+    return { words: v.text, asks: goesToApproval(mode, kind), ...(v.result != null ? { notes: [`About ${usd(v.result)} at the price now, fees included.`] } : {}), request: { path: `/api/positions/${encodeURIComponent(p.position_id)}/${what}`, body: { account, ...body } } };
+  };
+
+  if (tool === "propr_close") return change("close", "close", { share: 100 }, closeFromScreen);
+  if (tool === "propr_set_exits") return change("exits", "exits", given(a, ["stop", "take_profit"]), exitsFromScreen);
+  if (tool === "propr_trailing_stop") return change("trail", "trail", none(a.trail_percent) ? { usd: a.trail_usd } : { percent: a.trail_percent }, trailFromScreen);
+  if (tool === "propr_place_algo" && a.reduce_only === true) {
+    const plain = a.type === "market" && none(a.quantity) && none(a.trigger_price);
+    const qty = none(a.quantity) ? null : Number(a.quantity);
+    const share = qty != null ? Math.max(1, Math.min(100, Math.round((qty / (await held()).qty) * 100))) : none(a.percent) ? 100 : Number(a.percent);
+    return change("close", "close", { share, ...(plain ? {} : given(a, HOW)) }, closeFromScreen);
+  }
+  if (tool === "propr_cancel") {
+    const id = text(a.order_id);
+    if (!id) throw new InputError("order_id: one order at a time on a real account (propr_orders lists them)");
+    const v = (await cancelFromScreen(ctx, id, { account }, true)) as { text: string };
+    return { words: v.text, asks: goesToApproval(mode, "cancel"), request: { path: `/api/orders/${encodeURIComponent(id)}/cancel`, body: { account } } };
+  }
+  if (tool === "propr_algo_action") {
+    const id = text(a.id);
+    const run = (await activeAlgos(ctx.kv)).find((x) => x.id === id && x.accountId === account);
+    if (!run) throw new Gone("No such order is running on this account.");
+    const act = a.action === "cancel" ? "stop" : a.action;
+    if (act !== "stop" && act !== "pause" && act !== "resume") throw new InputError("action: pause, resume or cancel");
+    return { words: `${act === "stop" ? "Stop" : act === "pause" ? "Pause" : "Go on with"} the ${run.coin} ${run.side} ${algoName(run.spec.type)}`, asks: act !== "resume" || goesToApproval(mode, "resume"), ...(act === "resume" ? {} : { notes: ["This is done as soon as you press."] }), request: { path: `/api/orders/running/${encodeURIComponent(id)}/${act}`, body: {} } };
+  }
+  if (tool === "propr_standing_remove") {
+    const s = (await listStanding(ctx, { account })).waiting.find((x) => x.id === a.id);
+    if (!s) throw new Gone("No such instruction waits on this account.");
+    return { words: `Take off: when ${s.when}, ${s.words}`, asks: true, notes: ["This is done as soon as you press."], request: { path: `/api/orders/standing/${encodeURIComponent(s.id)}/remove`, body: { account } } };
+  }
+  if (tool === "propr_standing_add") {
+    const u = await understand({ ...ctx, screen: {} }, { account, text: a.read_as ?? a.text });
+    if (u.status !== "ready") return { problem: u.problem ?? "It isn't understood." };
+    if (!u.when) return { problem: "This has nothing to wait for: plan it as an order." };
+    if (!(await runnerAlive(ctx))) return { problem: "The server's order loop is off, so nothing would carry this out." };
+    return { words: `When ${u.when}: ${u.words}`, asks: mode === "auto", notes: u.notes, request: { path: "/api/orders/standing", body: { account, ...given(a, ["symbol", "text", "read_as", "days"]) } } };
+  }
+
+  // A new trade.
+  let body: Raw = { account, coin: symbol, ...given(a, ["side", "type", "price", "stop", "risk_pct", "max_quantity", "leverage", "timeframe", "post_only", "reason", ...ALGO_FIELDS]), ...(none(a.total_risk_usd) ? {} : { risk_usd: a.total_risk_usd }), targets: Array.isArray(a.targets) ? a.targets : [] };
+  if (body.type === "market") body.max_slippage_pct = MARKET_SLIP_PCT;
+  if (tool === "propr_place_ladder") {
+    const [low, high, n, skew] = [Number(a.range_low), Number(a.range_high), Number(a.orders), none(a.skew) ? 1 : Number(a.skew)];
+    if (!(low > 0 && high > low)) throw new InputError("range_low must be under range_high");
+    if (!(Number.isInteger(n) && n >= 2 && n <= 20)) throw new InputError("orders: 2 to 20");
+    if (!(skew >= 0.1 && skew <= 10)) throw new InputError("skew: 0.1 to 10");
+    body = { ...body, type: "ladder", orders: n, rungs: Array.from({ length: n }, (_, i) => ({ price: high - ((high - low) * i) / (n - 1), weight: 1 + ((skew - 1) * i) / (n - 1) })) };
+  }
+  const v = (await placeFromScreen(ctx, body, true)) as { status?: string; reasons?: string[]; accounts?: Array<{ reasons?: string[]; decision?: { accepted?: boolean; qty?: number; notionalUsd?: number; riskUsd?: number; leverage?: number } }> };
+  const d = v.accounts?.[0]?.decision;
+  if (v.status === "refused" || !d?.accepted) return { problem: plainReasons(v.reasons?.length ? v.reasons : (v.accounts?.[0]?.reasons ?? [])).join(" ") || "The checks refused it." };
+  const cut = cutWords({ asked: none(a.max_quantity) ? undefined : Number(a.max_quantity), args: { symbol } }, v);
+  return {
+    words: entryWords(a, body, d.qty), asks: mode !== "dry", ...(cut ? { cut } : {}), gets: { quantity: d.qty!, notional_usd: d.notionalUsd!, risk_usd: d.riskUsd!, leverage: d.leverage! },
+    ...(body.max_slippage_pct != null ? { notes: [`At most ${MARKET_SLIP_PCT}% slippage, or it isn't sent.`] } : {}), request: { path: "/api/orders", body },
+  };
 }
 
 // ---------- approval ----------

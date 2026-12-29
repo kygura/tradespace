@@ -1,5 +1,5 @@
 // Who does the writing and reading Claude does for the desk (notes, reviews, plan research, the regime thesis, goal and
-// Simulate chat, screenshots, the journal's edit pass). By default the Anthropic API with ANTHROPIC_API_KEY set, and the
+// Simulate chat, the desk's agent, screenshots, the journal's edit pass). By default the Anthropic API with ANTHROPIC_API_KEY set, and the
 // Claude routine, which answers over /api/v1/asks (src/ask/service.ts), without a key or when the API refuses because the
 // account has no credits left. The setting on Agents (AI_CHOICE_KEY, read at each request) can keep it to one of the two.
 // The desk's own decider, the watch and "Ask Claude" on an idea don't read it.

@@ -2,7 +2,6 @@
 import { describe, expect, test } from "bun:test";
 import { read } from "../src/say/grammar.ts";
 import type { Say } from "../src/say/intent.ts";
-import { invented } from "../src/say/model.ts";
 
 const COINS = ["BTC", "ETH", "SOL", "XRP", "ME", "IN", "MOVE", "W"];
 const say = (text: string): Say => {
@@ -105,10 +104,4 @@ describe("it never guesses", () => {
       }
     }
   });
-});
-
-test("a number Claude made up is caught; the owner's own, in digits or in words, is not", () => {
-  expect(invented("work me into a btc over two hours", "twap 1 BTC long over 2 hours")).toEqual([]);
-  expect(invented("get long 60k worth of eth", "buy $60000 of ETH at market")).toEqual([]);
-  expect(invented("get long eth, sensible stop", "buy ETH at market, stop 3%")).toEqual([3]);
 });

@@ -22,7 +22,7 @@ const CUT_OFF_MS = 2 * 60_000;
 const nowOf = (c: TradeCtx) => (c.now ?? Date.now)();
 const view = ({ action: _a, positionId: _p, check: _c, ...s }: Standing | Ended) => s;
 
-/** Arms one. `ctx` is the account's own (paper or real); `raw.read_as` is the plain form propr_read_order gave, when it gave one. */
+/** Arms one. `ctx` is the account's own (paper or real); `raw.read_as` is the plain form the rules read, when `raw.text` is the owner's own and they can't. */
 export async function addStanding(ctx: TradeCtx, raw: Args) {
   const text = typeof raw.text === "string" ? raw.text.trim() : "";
   const symbol = typeof raw.symbol === "string" ? raw.symbol.trim().toUpperCase() : "";

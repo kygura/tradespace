@@ -20,12 +20,12 @@ import { fireText, routineRefusedForGood, routineWent } from "../watch/wake.ts";
 type Env = Record<string, string | undefined>;
 const MIN = 60_000;
 
-export const ASK_KINDS = ["note", "review", "plan", "thesis", "goal", "simulate", "screenshot", "edit"] as const;
+export const ASK_KINDS = ["note", "review", "plan", "thesis", "goal", "simulate", "screenshot", "edit", "desk"] as const;
 export type AskKind = (typeof ASK_KINDS)[number];
 export type AskState = "running" | "done" | "failed";
 
 /** How long the routine has to answer. A session takes a minute or two to start before it reads the question. */
-export const ASK_WAIT_MS: Record<AskKind, number> = { note: 30 * MIN, review: 25 * MIN, plan: 20 * MIN, thesis: 45 * MIN, goal: 15 * MIN, simulate: 15 * MIN, screenshot: 12 * MIN, edit: 20 * MIN };
+export const ASK_WAIT_MS: Record<AskKind, number> = { note: 30 * MIN, review: 25 * MIN, plan: 20 * MIN, thesis: 45 * MIN, goal: 15 * MIN, simulate: 15 * MIN, screenshot: 12 * MIN, edit: 20 * MIN, desk: 15 * MIN };
 /** Questions an hour. The routine takes 30 starts an hour, and the watch's wakes need room in them. */
 export const ASKS_PER_HOUR = 20;
 /** Of those, the journal's edit passes: an agent filing many notes must not use up the rest. */
@@ -33,6 +33,9 @@ export const EDITS_PER_HOUR = 6;
 /** Answers that didn't fit, and tool calls, before the question is given up. */
 export const MAX_BAD_ANSWERS = 5;
 export const MAX_TOOL_CALLS = 12;
+/** The desk's agent reads the market and the account before it acts. */
+export const MAX_DESK_CALLS = 30;
+const mostCalls = (k: AskKind) => (k === "desk" ? MAX_DESK_CALLS : MAX_TOOL_CALLS);
 const KEEP = 60;
 const KEEP_MS = 3 * 86_400_000;
 export const ROUTINE_MODEL = "the Claude routine";
@@ -280,7 +283,7 @@ export function askService(o: { kv: Kv; env: Env; handlers: AskHandlers; fetch?:
       const h = handlers[a.kind];
       if (!h.tool || !a.brief.tool) throw new AskClosed("This question has no tool.");
       if (name !== a.brief.tool.name) throw new InputError(`name: ${a.brief.tool.name}`);
-      if (a.toolCalls >= MAX_TOOL_CALLS) throw new AskClosed(`The tool was used ${MAX_TOOL_CALLS} times, the most for one question. Answer with what you have.`);
+      if (a.toolCalls >= mostCalls(a.kind)) throw new AskClosed(`The tool was used ${mostCalls(a.kind)} times, the most for one question. Answer with what you have.`);
       a.toolCalls++;
       await save(a);
       const r = await h.tool(a, input);

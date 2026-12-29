@@ -23,7 +23,7 @@ import { draftWords } from './plan/PlanForm'
 import { SideTag, openRows } from './plan/TradeTables'
 
 // Find: coins, pages, a few commands and a typed order from one box. It opens things and changes what this browser shows; it never
-// writes to the server: an order goes in the ticket, or to the box that reads one in words (SayOrder.tsx).
+// writes to the server: an order goes in the ticket, or to the box that takes one in words (SayOrder.tsx).
 
 /** Rest on a coin this long and its levels are read. */
 const REST_MS = 300
@@ -47,7 +47,7 @@ export function Find({ onClose, onPlan, onKeys, onSay }: { onClose: () => void; 
   const other: AcctId = account === 'propr' ? 'breakout' : 'propr'
   const commands: (FindItem & { run: () => void })[] = [
     { id: 'plan', label: 'New plan', note: 'Opens the ticket', also: 'order trade long short', run: onPlan },
-    { id: 'say', label: 'Order in words', note: 'Read first, sent only if you ask', also: 'order trade say write close stop', run: () => onSay('') },
+    { id: 'say', label: 'Ask the desk', note: 'A question, an order or a plan in words', also: 'order trade say write close stop agent claude words', run: () => onSay('') },
     ...(state && openAccounts(state).includes(other) ? [{ id: 'account', label: `Switch to ${accountName(state, other)}`, also: 'account', run: () => setAccount(other) }] : []),
     ...LOOKS.map((l) => ({ id: `look-${l.value}`, label: l.value === 'device' ? 'Follow the device' : l.label, note: 'Brightness', also: 'theme mode', run: () => setLook(l.value) })),
     ...(wide ? [{ id: 'keys', label: 'Keyboard', also: 'help shortcuts keys', run: onKeys }] : []),
@@ -66,9 +66,9 @@ export function Find({ onClose, onPlan, onKeys, onSay }: { onClose: () => void; 
     pages: ALL_PAGES.map((p) => ({ id: `page:${p.to}`, label: p.label, note: p.section })),
     commands,
   })
-  const said: FindItem | null = sayable(query) ? { id: 'said', label: 'Read it as an order', note: 'Shows what it means first' } : null
-  const orders = [order, said].filter((x) => x != null)
-  const groups = orders.length ? [{ title: 'Order', items: orders }, ...found] : found
+  const said: FindItem | null = sayable(query) ? { id: 'said', label: 'Ask the desk this', note: 'Nothing goes to an exchange without your OK' } : null
+  // Asking comes last, so Enter still opens what the words find.
+  const groups = [...(order ? [{ title: 'Order', items: [order] }] : []), ...found, ...(said ? [{ title: 'Ask', items: [said] }] : [])]
   const items = groups.flatMap((g) => g.items)
   const on = items[Math.min(at, items.length - 1)]
 

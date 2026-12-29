@@ -4,7 +4,7 @@ import { buildBoard } from '../../src/cycle/board.ts'
 import { computeHistory } from '../../src/cycle/index.ts'
 import { checkerScore } from '../../src/desk/plan.ts'
 import type { AskView } from '../src/lib/asks'
-import type { SayAnswer, Standing } from '../src/lib/say'
+import type { DeskAnswer, SayAnswer, Standing } from '../src/lib/say'
 import type { ClosePreview, ExitsPreview, RunningView, TrailPreview } from '../src/lib/orders'
 import { calibrationReport } from '../../src/verdicts/calibration.ts'
 import { computeRows, computeStats, type Trade } from '../../src/journal/engine.ts'
@@ -588,6 +588,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/propr/proposals': return { modes: { [ONE]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
     case '/api/orders/running': return running(empty)
     case '/api/orders/say': return said(body as { text: string })
+    case '/api/desk-agent': return agentSaid(body as { account: string })
     case '/api/orders/standing': return empty ? { waiting: [], ended: [] } : { waiting: [waitingOne()], ended: [] }
     case '/api/orders/types': return { types: ['Limit', 'Ladder', 'Market', 'Stop entry', 'TWAP', 'VWAP', 'POV', 'Chase', 'Iceberg', 'Swarm', 'Trailing stop'].map((label, i) => ({ id: label === 'Trailing stop' ? 'trail' : label === 'Stop entry' ? 'stop' : label.toLowerCase(), label, available: i < 3 || !old, ...(i < 2 && !old ? { post_only: true } : {}), ...(i > 2 && old ? { why: 'Not switched on yet' } : {}) })) }
     case `/api/positions/${encodeURIComponent(id('position-btc'))}/close`: return closePreview(body as { share?: number })
@@ -617,8 +618,20 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
 }
 const waitingOne = (): Standing => ({ id: id('standing'), account: ONE, coin: 'BTC', text: 'if top traders turn net short BTC, close half my long', words: 'Close 50% of the BTC long, at market', when: "Binance's top traders hold more shorts than longs in BTC", expires: ago(-6 * D), saw: '1.2 (Binance top trader long/short)', lookedAt: ago(4 * 60_000) })
 /** The reader is the server's (src/say): this page only needs one answer of each kind. */
+function agentSaid({ account }: { account: string }): DeskAnswer {
+  const [stop, target] = [Math.round(at('BTC', -4)), Math.round(at('BTC', 12))]
+  if (account === 'paper') return { reply: 'Bought on paper, and the stop now follows 3% behind the best price.', steps: [{ kind: 'done', tool: 'propr_place_order', words: `Buy 0.02 BTC at market, stop ${stop}, target ${target}`, cut: 'Asked for 0.05 BTC, and the account\'s limits allow 0.02.', status: 'placed' }, { kind: 'done', tool: 'propr_trailing_stop', words: 'Trail the BTC position by 3%', status: 'started' }] }
+  return {
+    reply: 'Your BTC long carries the most risk. This halves it over an hour, then buys back lower if the price gets there. I took the stop from the 4h low, since you left it to me.',
+    steps: [
+      { kind: 'planned', words: 'Close 50% of the BTC long, TWAP, over 60 min', notes: ['About +$412 at the price now, fees included.'], asks: false, request: { path: '/api/orders', body: {} } },
+      { kind: 'planned', words: `Buy 0.04 BTC in 3 orders from ${Math.round(at('BTC', -3))} to ${Math.round(at('BTC', -2))}, stop ${stop}, target ${target}`, gets: { quantity: 0.04, notional_usd: 0.04 * at('BTC', -2.5), risk_usd: 62, leverage: 1 }, asks: true, request: { path: '/api/orders', body: {} } },
+    ],
+  }
+}
 function said({ text }: { text: string }): SayAnswer {
   const base = { text, account: ONE, asks: true }
+  if (!/\b(btc|buy|sell|close|stop|twap)\b/i.test(text)) return { ...base, status: 'unclear', assumptions: [], problem: 'Not read.', unread: [] }
   if (/\bif\b/.test(text)) return { ...base, status: 'ready', words: waitingOne().words, when: waitingOne().when, assumptions: ['The BTC position, as that is the coin the condition is about.'], notes: ['Prices and size are worked out again when it happens.'], request: { path: '/api/orders/standing', body: {} } }
   if (!/\bstop\b/.test(text)) return { ...base, status: 'needs', words: 'Long 1 BTC, TWAP, over 120 min', assumptions: ['"Into" is read as a long.'], problem: 'It still needs a stop ("stop 2%", or a price) and a target ("target 2R", or a price).' }
   return { ...base, status: 'ready', words: `Long 1 BTC, TWAP, over 120 min, stop ${Math.round(at('BTC', -4))}, target ${Math.round(at('BTC', 12))}`, assumptions: ['"Into" is read as a long.'], cut: "Asked for 1 BTC, and this account gets 0.025. What holds it: the desk's risk for one trade.", notes: ['Up to 1x leverage, which is what that size takes. The account’s own limits still hold.'], gets: { quantity: 0.025, notional_usd: at('BTC', 0) * 0.025, risk_usd: 50, leverage: 1 }, request: { path: '/api/orders', body: {} } }
