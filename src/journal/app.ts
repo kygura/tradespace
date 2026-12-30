@@ -84,7 +84,7 @@ import { readCalibration } from "../verdicts/calibration.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 import { listSignals, QUEUE_KEY } from "../watch/queue.ts";
 import { wakeConfig } from "../watch/wake.ts";
-import { frameCadence, framesDeadline, framesVersion, readFrames, readSource } from "../desk/frames.ts";
+import { frameCadence, framesDeadline, framesVersion, readFrames } from "../desk/frames.ts";
 import { readResearch, researchDeadline, researchRules, researchViews } from "../desk/research.ts";
 import { buildId, nextAfter, notModified, queryPart, withEtag } from "./etag.ts";
 import { readBoard } from "../desk/board.ts";
@@ -1520,7 +1520,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // The shared documents (src/desk/frames.ts) and each asset's research (src/desk/research.ts); the routine writes both
     // through PUT /api/v1/frames/:frame, with /:coin for an asset's.
     // Conditional (src/journal/etag.ts): desk:frames:ver (one GET, bumped after every write), and the cadence;
-    // valid until a document comes due, a text stops counting or the source goes stale by time alone.
+    // valid until a document comes due or a text stops counting by time alone.
     if (path === "/api/frames" && method === "GET") {
       const now = Date.now();
       const cadence = frameCadence(env);
@@ -1529,9 +1529,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const tag = ["frames", ver, cadence, rules, buildId(env)];
       const hit = notModified(req, tag, now);
       if (hit) return hit;
-      const [frames, own, { looked: _, ...source }] = await Promise.all([readFrames(journal.kv, cadence, now), readResearch(journal.kv), readSource(journal.kv, now)]);
-      const until = [framesDeadline(frames, cadence, { ...source, looked: null }, now), researchDeadline(own, rules, now)].filter((t) => t != null);
-      return withEtag(json({ frames, assets: researchViews(own, rules, now), sources: [source] }), tag, until.length ? Math.min(...until) : null);
+      const [frames, own] = await Promise.all([readFrames(journal.kv, cadence, now), readResearch(journal.kv)]);
+      const until = [framesDeadline(frames, cadence, now), researchDeadline(own, rules, now)].filter((t) => t != null);
+      return withEtag(json({ frames, assets: researchViews(own, rules, now) }), tag, until.length ? Math.min(...until) : null);
     }
     // The Plans page (docs/setups.md): each coin's research and what follows from it, and the two presses on a suggestion.
     if (path === "/api/board" && method === "GET") return json(await readBoard(journal.kv, frameCadence(env), deps.agent?.now?.() ?? Date.now(), await stories(env, deps.agent?.fetch ?? fetch), researchRules(env)));

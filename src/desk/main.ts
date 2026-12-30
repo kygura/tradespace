@@ -40,7 +40,7 @@ import { hlPerp, hlRange, forcedFromKv, inboxCfg, queueInboxWake, runInbox, type
 import { createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger, type UpkeepAlert } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { earlyKeys, readResearch, researchDocs, researchRules, researchText } from "./research.ts";
-import { dueKeys, frameCadence, framesText, readFrames, readSource, sourceText } from "./frames.ts";
+import { dueKeys, frameCadence, framesText, readFrames } from "./frames.ts";
 import { chainEveryMin, chainText, readChain, type ChainDoc } from "../chain/index.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import { writeRoster } from "./roster.ts";
@@ -276,9 +276,8 @@ export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">,
   const [v, own] = await Promise.all([readFrames(d.kv, cadence, now), readResearch(d.kv)]).catch(() => [null, null] as const);
   if (!v || !own) return;
   const rules = researchRules(d.env);
-  const src = await readSource(d.kv, now);
   if (!c.chain || now - c.chain.readAt >= CHAIN_READ_EVERY_MS) c.chain = { doc: await readChain(d.kv).catch(() => c.chain?.doc ?? null), readAt: now };
-  c.text = `${researchText(own, rules, now)}\n${framesText(v)}\n${sourceText(src)}\n${chainText(c.chain.doc, now, chainEveryMin(d.env), src.doc)}`;
+  c.text = `${researchText(own, rules, now)}\n${framesText(v)}\n${chainText(c.chain.doc, now, chainEveryMin(d.env))}`;
   c.docs = researchDocs(own, rules, now);
   c.due = [...dueKeys(v, cadence, now), ...earlyKeys(own)];
 }

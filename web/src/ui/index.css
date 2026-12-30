@@ -4141,20 +4141,6 @@ button.book-row:focus-visible {
 .views > .view + .view {
   border-top: 1px solid var(--color-border-subtle);
 }
-.onchain {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 12px var(--panel-pad) 14px;
-  border-top: 1px solid var(--color-border-subtle);
-  text-wrap: pretty;
-}
-.onchain > * {
-  max-width: 90ch;
-}
-.onchain > small {
-  color: var(--color-text-secondary);
-}
 .view h3,
 .asset-view h3 {
   display: flex;

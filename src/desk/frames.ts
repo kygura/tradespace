@@ -8,13 +8,12 @@
 // both on Today and on Research, Plans (docs/setups.md). No Propr or exchange key is involved: they keep updating whatever firm keys are set.
 //
 // Store keys (Upstash): desk:frame:htf and desk:frame:ltf (the current document), desk:frame:history (the last
-// FRAME_HISTORY_MAX revisions of both, newest first), desk:frames:ver (a counter bumped after every document, Glassnode
-// read or early-rewrite write, so the page's poll of GET /api/frames asks one small number and answers 304 when it
+// FRAME_HISTORY_MAX revisions of both, newest first), desk:frames:ver (a counter bumped after every document or
+// early-rewrite write, so the page's poll of GET /api/frames asks one small number and answers 304 when it
 // did not move).
 import type { Kv } from "../journal/store.ts";
 import { InputError } from "../core/risk.ts";
 import { formatTimeframe, parseTimeframe } from "../timeframe.ts";
-import { LOOK_EVERY_MIN, parsePage, SOURCE_STALE_MIN, type GlassnodePage } from "./glassnode.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -24,7 +23,7 @@ export const FRAME_MAX_CHARS = 8000;
 export const FRAME_HISTORY_KEY = "desk:frame:history";
 export const FRAME_HISTORY_MAX = 300;
 export const frameKey = (f: Frame) => `desk:frame:${f}`;
-/** An early-rewrite request for a frame: newer than the document, it makes the frame due now (a new source report). */
+/** An early-rewrite request for a frame: newer than the document, it makes the frame due now. */
 export const earlyKey = (f: Frame) => `desk:frame:${f}:early`;
 export type EarlyRequest = { at: string; id: string; reason: string };
 
@@ -143,12 +142,11 @@ export async function writeFrame(kv: Kv, a: { data_as_of?: unknown; frame?: unkn
   return doc;
 }
 
-/** The first moment the views read differently with no write: a frame's ageMin reaching its cadence (due), the
- * Glassnode report passing SOURCE_STALE_MIN (stale). Rounding as readFrames/readSource round ageMin. Null: never by time. */
-export function framesDeadline(frames: readonly FrameView[], cadence: Record<Frame, number>, source: SourceView, now: number): number | null {
+/** The first moment the views read differently with no write: a frame's ageMin reaching its cadence (due). Rounding as
+ * readFrames rounds ageMin. Null: never by time. */
+export function framesDeadline(frames: readonly FrameView[], cadence: Record<Frame, number>, now: number): number | null {
   const times: number[] = [];
   for (const f of frames) if (f.doc && !f.due) times.push(dataAt(f.doc) + (cadence[f.frame] - 0.5) * 60_000);
-  if (source.doc && !source.stale) times.push(Date.parse(source.doc.dataAsOf) + (SOURCE_STALE_MIN + 0.5) * 60_000);
   const next = times.filter((t) => Number.isFinite(t) && t > now);
   return next.length ? Math.min(...next) : null;
 }
@@ -178,106 +176,4 @@ export function dueKeys(v: readonly FrameView[], cadence: Record<Frame, number>,
             reason: `${x.label} thesis ${x.doc ? `${x.doc.asOf ? "data from" : "last written"} ${x.ageMin}m ago` : "never written"}: rewrite due (every ${x.every})`,
           },
     );
-}
-
-// ---- The Glassnode read (glassnode.ts): the one page in Notion, as the routine last sent it ----
-//
-// Two store keys. desk:frame:source:glassnode is what the page said, replaced only when it says something else; a new report
-// asks for an early HTF rewrite and makes Bitcoin's HTF research due. desk:glassnode:look is the last try at opening it, so
-// a page that can't be reached shows as old or missing and never fails a run.
-
-export const SOURCE_KEY = "desk:frame:source:glassnode";
-export const LOOK_KEY = "desk:glassnode:look";
-
-export interface SourceDoc extends GlassnodePage {
-  source: "glassnode";
-  /** The page's last edit, as Notion gives it. */
-  edited: string;
-  /** When this report first came in. A correction to the same report keeps it. */
-  at: string;
-  by: string;
-}
-/** `why`: what went wrong, when it did; `since`: since when. */
-interface Look { at: string; why?: string; since?: string }
-
-export interface SourceView {
-  source: "glassnode";
-  doc: SourceDoc | null;
-  /** Minutes since dataAsOf; null when never read. */
-  ageMin: number | null;
-  /** True when never read or the report is older than SOURCE_STALE_MIN. */
-  stale: boolean;
-  /** When the page was last opened or tried, and why it couldn't be read when it couldn't. */
-  looked: string | null;
-  unread: { why: string; since: string } | null;
-}
-
-export async function readSource(kv: Kv, now: number): Promise<SourceView> {
-  const [v, l] = (await Promise.all([kv.get(SOURCE_KEY), kv.get(LOOK_KEY)]).catch(() => [null, null])) as [SourceDoc | null, Look | null];
-  // `call`: a copy from before the page has none, and isn't read.
-  const doc = v && typeof v.call === "string" && Array.isArray(v.levels) ? v : null;
-  const ageMin = doc ? Math.max(0, Math.round((now - Date.parse(doc.dataAsOf)) / 60_000)) : null;
-  return { source: "glassnode", doc, ageMin, stale: ageMin == null || ageMin > SOURCE_STALE_MIN, looked: l?.at ?? null, unread: l?.why ? { why: l.why, since: l.since ?? l.at } : null };
-}
-
-/** The page is opened again when nobody tried for LOOK_EVERY_MIN. A time ahead of the clock doesn't count. */
-export const lookDue = (v: SourceView, now: number): boolean => !v.looked || Date.parse(v.looked) > now + 60_000 || now - Date.parse(v.looked) >= LOOK_EVERY_MIN * 60_000;
-
-/** One answer on the page a try: `page` with `edited`, `seen` when its last edit is the stored one, or `failed` with why. */
-export async function writeSource(kv: Kv, a: Record<string, unknown>, by: string, now: number, id: string | null = null): Promise<{ changed: boolean; new_report: boolean; week: string | null; skipped?: string[] }> {
-  const was = await readSource(kv, now), at = new Date(now).toISOString();
-  const said = ["page", "seen", "failed"].filter((k) => a[k] !== undefined);
-  if (said.length !== 1) throw new InputError("send one of page (with edited), seen or failed");
-  const look = async (why?: string) => {
-    await kv.set(LOOK_KEY, { at, ...(why ? { why, since: was.unread?.since ?? at } : {}) } satisfies Look);
-    if (why !== was.unread?.why) await bumpFrames(kv);
-  };
-  const same = { changed: false, new_report: false, week: was.doc?.week ?? null };
-  if (said[0] === "failed") {
-    // The page's id stays out of the store and of every text made from it.
-    const raw = String(a.failed ?? "").trim().replace(/\s+/g, " "), dashed = id?.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
-    const why = (id ? raw.replaceAll(id, "the page").replaceAll(dashed!, "the page") : raw).slice(0, 200);
-    if (!why) throw new InputError("failed needs the reason, one line");
-    await look(why);
-    return same;
-  }
-  const t = Date.parse(String(a.seen ?? a.edited ?? ""));
-  if (!Number.isFinite(t) || t > now + 60 * 60_000) throw new InputError(`${a.seen === undefined ? "edited" : "seen"} must be the page's last edit, page_last_edited_at as Notion gives it`);
-  const edited = new Date(t).toISOString();
-  if (a.seen !== undefined) {
-    if (was.doc?.edited !== edited) throw new InputError("the stored copy is of another edit: send the page's text");
-    await look();
-    return same;
-  }
-  let p: GlassnodePage;
-  try {
-    p = parsePage(a.page, now);
-    if (was.doc && p.dataAsOf < was.doc.dataAsOf) throw new InputError(`the store already holds a newer report (${was.doc.week}, ${was.doc.dataAsOf.slice(0, 10)})`);
-  } catch (e) {
-    await look(`the text didn't read: ${(e as Error).message}`.slice(0, 200));
-    throw e;
-  }
-  const report = !was.doc || was.doc.week !== p.week || was.doc.dataAsOf !== p.dataAsOf;
-  const doc: SourceDoc = { source: "glassnode", ...p, edited, at: report ? at : was.doc!.at, by: by.slice(0, 60) };
-  const words = (d: SourceDoc | null) => d && JSON.stringify({ ...d, edited: 0, at: 0, by: 0 });
-  const changed = words(doc) !== words(was.doc);
-  await kv.set(SOURCE_KEY, changed ? doc : { ...was.doc!, edited });
-  if (changed) await kv.push(FRAME_HISTORY_KEY, { frame: "glassnode", reason: report ? `${doc.week}: ${doc.title}` : `${doc.week}: a correction`, at, by: doc.by, chars: doc.read.length }, FRAME_HISTORY_MAX);
-  if (report) await kv.set(earlyKey("htf"), { at, id: `glassnode:${doc.dataAsOf}`, reason: `new glassnode report, ${doc.week}` } satisfies EarlyRequest);
-  if (changed) await bumpFrames(kv);
-  await look();
-  return { changed, new_report: report, week: doc.week, ...(p.skipped.length ? { skipped: p.skipped } : {}) };
-}
-
-const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-
-/** The Glassnode read for a wake's snapshot: where it is from, the call, then the levels with the week each was last stated.
- * Stable between writes. */
-export function sourceText(v: SourceView, max = 1200): string {
-  const cant = v.unread ? ` The page couldn't be read since ${v.unread.since.slice(0, 16)}Z (${v.unread.why})${v.doc ? "; this is the last copy" : ""}.` : "";
-  if (!v.doc) return `glassnode: missing, never read.${cant}`;
-  const d = v.doc;
-  const levels = d.levels.map((l) => `${l.label} ${fmt(l.price)}${l.hi ? `-${fmt(l.hi)}` : ""} (wk ${l.week})`).join("; ");
-  const body = `levels: ${levels} | ${d.read.replace(/\s+/g, " ")}`;
-  return `glassnode ${d.week} (${d.url}, dated ${d.dataAsOf.slice(0, 10)}${v.stale ? ", STALE: the next report is due" : ""}): ${d.call}${cant}\n${body.length > max ? body.slice(0, max - 1) + "…" : body}`;
 }

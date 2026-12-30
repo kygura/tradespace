@@ -6,7 +6,6 @@ import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv, type Kv } from "../src/journal/store.ts";
 import { emptyQueue, QUEUE_KEY, type QueuedSignal } from "../src/watch/queue.ts";
 import { FRAMES_VER_KEY, framesDeadline, framesVersion, readFrames, writeEarly, writeFrame } from "../src/desk/frames.ts";
-import { SOURCE_STALE_MIN } from "../src/desk/glassnode.ts";
 import { PROPOSALS_KEY } from "../src/exec/approvals.ts";
 import { MIGRATED_KEY } from "../src/thesis/service.ts";
 import { setMode } from "../src/engine/modes.ts";
@@ -124,7 +123,7 @@ describe("GET /api/signals", () => {
 });
 
 describe("GET /api/frames", () => {
-  test("every frame, source or early write bumps desk:frames:ver, after the write", async () => {
+  test("every frame or early write bumps desk:frames:ver, after the write", async () => {
     const kv = new MemoryKv();
     const now = Date.now();
     expect(await framesVersion(kv)).toBe(0);
@@ -164,7 +163,7 @@ describe("GET /api/frames", () => {
     expect(((await d.json()) as { frames: Array<{ frame: string; due: boolean }> }).frames.find((f) => f.frame === "ltf")!.due).toBe(true);
   });
 
-  test("the deadline is the first time a frame comes due or a source goes stale, rounded as ageMin rounds", async () => {
+  test("the deadline is the first time a frame comes due, rounded as ageMin rounds", async () => {
     const kv = new MemoryKv();
     const t0 = Date.UTC(2026, 11, 20, 12);
     await writeFrame(kv, { frame: "ltf", markdown: DOC, reason: "x" }, "routine", t0);
@@ -172,15 +171,14 @@ describe("GET /api/frames", () => {
     const cadence = { htf: 240, ltf: 60 };
     const now = t0 + 5 * MIN;
     const frames = await readFrames(kv, cadence, now);
-    const src = { source: "glassnode" as const, doc: { dataAsOf: new Date(t0).toISOString() } as never, ageMin: 5, stale: false, looked: null, unread: null };
-    const dl = framesDeadline(frames, cadence, src, now)!;
+    const dl = framesDeadline(frames, cadence, now)!;
     expect(dl).toBe(t0 + 59.5 * MIN);
     // Just before the deadline it is not due; at the deadline it is.
     expect((await readFrames(kv, cadence, dl - 1)).find((f) => f.frame === "ltf")!.due).toBe(false);
     expect((await readFrames(kv, cadence, dl)).find((f) => f.frame === "ltf")!.due).toBe(true);
-    // With both frames due, only the source's staleness is left.
+    // With both frames due, nothing more changes by time alone.
     const late = t0 + 300 * MIN;
-    expect(framesDeadline(await readFrames(kv, cadence, late), cadence, src, late)).toBe(t0 + (SOURCE_STALE_MIN + 0.5) * MIN);
+    expect(framesDeadline(await readFrames(kv, cadence, late), cadence, late)).toBeNull();
   });
 });
 
