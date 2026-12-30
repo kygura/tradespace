@@ -224,6 +224,16 @@
       "at": "2026-12-29T19:52:00Z",
       "note": "19:45Z radar wake (move_2sigma, range_break, oi_drop): LIT 2.1898 (HL 19:49Z) after a 2.1526 low, about 22% over the 1.80 line with 28 to 52 hours left (Dec 31 out or in). The first tell has faded again: HL funding is back at +11% APR after settling at -48% at 19:00Z, and HL OI is 27.03M LIT against 27.51M at 18:03Z, so part of the drop was exits. A likely cause for the 17:40Z leg that LIT and HYPE fell in together: a New York federal judge suspended the CFTC's Nov 3 approvals of single-stock perpetuals (BeInCrypto and Bloomingbit, Dec 29); no source found names LIT, so that link is a judgement. Closer to the line, less hedging: odds unchanged.",
       "odds": 0.03
+    },
+    {
+      "at": "2026-12-30T04:32:00Z",
+      "odds": 0.05,
+      "note": "04:25Z radar wake (oi_drop, range_break, narrative_crowded): LIT 2.137 (HL 04:27Z) after a 2.1187 low, under the Dec 23 and 29 lows (2.1401, 2.1526) and about 19% over the 1.80 line. HL funding is -65% APR again against +9 to +11% on Binance and Bybit, but HL OI fell 3.7% in 4h, so the first tell is only half there: it asks for OI to hold. Trackers still disagree on the cliff: Tokenomist Dec 27, Blockworks and Coinlaunch Dec 30, Vylos Jan 28; read through search only, no Lighter source found. Odds 0.03 to 0.05: closer to the line on a new low with little time left, a judgement and not a measured number."
+    },
+    {
+      "at": "2026-12-30T06:10:00Z",
+      "odds": 0.03,
+      "note": "06:05Z radar wake: LIT 2.194 (HL 06:09Z), back over the 2.1526 low after a 2.1187 low, about 22% over the 1.80 line. The tell against the outcome shows: HL funding went from -62% APR at 05Z to the +11% baseline by 06:09Z while OI fell (-2.6% in 1h at 05:15Z). The tracker dates still disagree and no Lighter source was found. Odds 0.05 to 0.03: further from the line, less hedging and little time left; a judgement and not a measured number."
     }
   ]
 }

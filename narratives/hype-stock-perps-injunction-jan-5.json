@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The Dec 29 2026 preliminary injunction suspending the CFTC's approvals of single-stock perpetual futures (Southern District of New York, Judge Schofield) has not been stayed or lifted by the end of Jan 5 2027, New York time",
   "expectedBy": "2027-01-06",
-  "odds": 0.85,
+  "odds": 0.8,
   "assets": [
     {
       "symbol": "HYPE",
@@ -19,12 +19,17 @@
     "Kalshi, Coinbase or Bitnomial delist or halt single-stock perpetuals",
     "Intercontinental Exchange, Payward or Hyperliquid changes its US plan in public"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-12-29T19:52:00Z",
       "note": "Added as a dated catalyst inside two weeks. BeInCrypto (Yahoo Finance, Dec 29, 18:28Z) and Bloomingbit (Dec 29) report the order, the three venues and the Jan 5 deadline; the order itself was not read. HYPE fell from 68.43 to 63.602 in the 17:00Z hour (HL) and is 63.67 at 19:49Z, while BTC lost about 0.3% in that hour, so the first reaction is in the price. No appeal or stay request found. Odds 0.85 are a prior from the short time left for a stay, not a read.",
       "odds": 0.85
+    },
+    {
+      "at": "2026-12-29T23:38:00Z",
+      "note": "The first tell has begun: the CFTC says it will take the ruling to the Second Circuit (The Block, Dec 29, updated 21:30Z, quoting Chair Selig; Bloomingbit, Dec 29). Neither reports a filing or a request for a stay, and an appeal alone does not pause the order. The Block names Hyperliquid's planned US entry through Intercontinental Exchange and Bitnomial as what the ruling could complicate. HYPE 64.80 (HL 23:31Z): the 22Z 1h bar closed 65.058, back over the 17Z flush close of 64.77, still under the 67.089 low it lost. Odds 0.85 to 0.80: an appeal makes a stay before Jan 5 more likely, a judgement and not a measured number.",
+      "odds": 0.8
     }
   ]
 }

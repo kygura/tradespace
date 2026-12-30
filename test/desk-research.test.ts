@@ -158,12 +158,27 @@ describe("what is due", () => {
 });
 
 describe("one run's answer on every asset", () => {
-  test("a text in short: its bias, first sentence and levels, and whether it still counts", async () => {
+  test("a text in short: its bias, first sentence, levels and what flips it, and whether it still counts", async () => {
     const kv = new MemoryKv();
-    await put(kv, "ETH", "htf", "long", NOW, { md: `# ETH\n- Holding 1.5 above its range. More words.\n${MD}\n## Flips it\n| no | 1 |\n` });
+    await put(kv, "ETH", "htf", "long", NOW, { md: `# ETH\n- Holding 1.5 above its range. More words.\n${MD}\n## Flips it\nAn hourly close over 106.5 makes it short.\n` });
     const at = async (now: number) => researchShort(researchView((await readResearch(kv)).ETH!.htf, "htf", RULES, now)!);
-    expect(await at(NOW)).toBe("long, checked 2030-06-12T12:00Z. Holding 1.5 above its range. Levels: Low 95 bounces; High 105-106 sellers");
+    expect(await at(NOW)).toBe("long, checked 2030-06-12T12:00Z. Holding 1.5 above its range. Levels: Low 95 bounces; High 105-106 sellers. Flips it: An hourly close over 106.5 makes it short.");
     expect(await at(NOW + 365 * DAY)).toStartWith("long (too old to count), checked");
+  });
+  test("what flips a text comes whole, on both views, and a text without it adds nothing", async () => {
+    const kv = new MemoryKv();
+    const short = async (md: string, f: "htf" | "ltf" = "ltf") => {
+      await put(kv, "ETH", f, "flat", NOW, { md: `Quiet.\n${MD}\n${md}` });
+      return researchShort(researchView((await readResearch(kv)).ETH![f], f, RULES, NOW)!).split(" Flips it: ")[1];
+    };
+    // Far past where the first sentence and a level row stop: the last price and its condition are still there.
+    const long = `${"A daily close over 106.25 with open interest rising makes it long. ".repeat(12)}Two 4h closes under 94.75 make it short.`;
+    for (const f of ["htf", "ltf"] as const) expect(await short(`## Flips it\n${long}\n`, f)).toBe(long);
+    expect(await short("## Flips it\n- Long: a 1h close over 106.5\n- Short: a 1h close under 94.5\n\n## Notes\nMore 1.\n")).toBe("Long: a 1h close over 106.5; Short: a 1h close under 94.5");
+    expect(await short("## Flips it\n### Long\nA 1h close over 106.5.\n### Short\n| under | 94.5 |\n| --- | --- |\n")).toBe("Long; A 1h close over 106.5. Short; under 94.5");
+    expect(await short("## Flips it\n- A 1h close over\n  106.5 makes it long\n- A 1h close under 94.5, twice,\n  makes it short\n")).toBe("A 1h close over 106.5 makes it long; A 1h close under 94.5, twice, makes it short");
+    expect(await short("## Flips it\n\n## Notes\nMore 1.\n")).toBeUndefined();
+    expect(await short("## Plan\nNone.\n")).toBeUndefined();
   });
   test("what it left out is named, and a change needs its reason", async () => {
     const kv = new MemoryKv();

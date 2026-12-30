@@ -1,0 +1,29 @@
+{
+  "slug": "tsla-q4-deliveries-jan-4",
+  "title": "Tesla fourth-quarter deliveries against the published consensus",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Tesla first reports Q4 2026 vehicle deliveries of 481,871 or more, the analyst average it published on Dec 29 2026",
+  "expectedBy": "2027-01-04",
+  "odds": 0.5,
+  "assets": [
+    {
+      "symbol": "TSLA",
+      "ifYes": "up",
+      "note": "Its own dated number. A beat would also be close to the 483,900 needed to match the 2023 annual record. The direction is a judgement, not measured"
+    }
+  ],
+  "tells": [
+    "December registration or China wholesale figures published before the report",
+    "Banks move their estimates in the last days before the report",
+    "Tesla announces the release date"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-12-30T06:55:00Z",
+      "odds": 0.5,
+      "note": "Added as a dated catalyst inside two weeks. Tesla's own compiled average is 481,871 and the median 484,831 (28 analysts, Dec 29, read through search only); Visible Alpha is 479,600 and the banks Electrek lists run from 482,500 to 510,000 (Dec 28). No release date is announced: Electrek says the first few days of January, so Jan 4 is an estimate. No market odds found, so 0.50 is a prior, not a read."
+    }
+  ]
+}
