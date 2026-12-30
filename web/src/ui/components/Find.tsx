@@ -46,7 +46,7 @@ export function Find({ onClose, onPlan, onKeys, onSay }: { onClose: () => void; 
 
   const other: AcctId = account === 'propr' ? 'breakout' : 'propr'
   const commands: (FindItem & { run: () => void })[] = [
-    { id: 'plan', label: 'New plan', note: 'Opens the ticket', also: 'order trade long short', run: onPlan },
+    { id: 'plan', label: 'New ticket', note: 'An order to fill in on Trade', also: 'plan order trade long short', run: onPlan },
     { id: 'say', label: 'Ask the desk', note: 'A question, an order or a plan in words', also: 'order trade say write close stop agent claude words', run: () => onSay('') },
     ...(state && openAccounts(state).includes(other) ? [{ id: 'account', label: `Switch to ${accountName(state, other)}`, also: 'account', run: () => setAccount(other) }] : []),
     ...LOOKS.map((l) => ({ id: `look-${l.value}`, label: l.value === 'device' ? 'Follow the device' : l.label, note: 'Brightness', also: 'theme mode', run: () => setLook(l.value) })),
@@ -63,7 +63,7 @@ export function Find({ onClose, onPlan, onKeys, onSay }: { onClose: () => void; 
     open: state ? openRows(state).map((r) => findMarket(markets.data, r.pair)?.coin ?? r.pair) : [],
     recent,
     coins: everyCoin,
-    pages: ALL_PAGES.map((p) => ({ id: `page:${p.to}`, label: p.label, note: p.section })),
+    pages: ALL_PAGES.map((p) => ({ id: `page:${p.to}`, label: p.label, note: p.section, also: p.was })),
     commands,
   })
   const said: FindItem | null = sayable(query) ? { id: 'said', label: 'Ask the desk this', note: 'Nothing goes to an exchange without your OK' } : null

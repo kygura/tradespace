@@ -7,14 +7,14 @@ import { fmt } from './num'
 export type Kind = 'read' | 'plans' | 'trade'
 export const KINDS: Record<Kind, { label: string; does: string; scopes: AgentScope[] }> = {
   read: { label: 'Read', does: 'It reads your journal, accounts, positions and orders. It changes nothing.', scopes: ['journal:read', 'trade:read'] },
-  plans: { label: 'Write plans', does: 'It also writes in your journal and hands in plans. What a plan may do is up to the account’s mode.', scopes: ['journal:read', 'journal:write', 'trade:read'] },
+  plans: { label: 'Write tickets', does: 'It also writes in your journal and hands in tickets. What a ticket may do is up to the account’s mode.', scopes: ['journal:read', 'journal:write', 'trade:read'] },
   trade: { label: 'Trade', does: 'It asks for orders on one account. The account’s mode decides if you approve each one, and every check still runs.', scopes: ['trade:read', 'trade:execute'] },
 }
 
 /** "Reads the journal and the accounts, and places orders". */
 export function mayDo(scopes: readonly AgentScope[]): string {
   const reads = [scopes.includes('journal:read') && 'the journal', scopes.includes('trade:read') && 'the accounts'].filter(Boolean).join(' and ')
-  const does = [reads && `reads ${reads}`, scopes.includes('journal:write') && 'writes plans and notes', scopes.includes('trade:execute') && 'places orders'].filter(Boolean).join(', and ')
+  const does = [reads && `reads ${reads}`, scopes.includes('journal:write') && 'writes tickets and notes', scopes.includes('trade:execute') && 'places orders'].filter(Boolean).join(', and ')
   return does ? does.charAt(0).toUpperCase() + does.slice(1) : 'Does nothing'
 }
 /** Whether limits on a trade mean anything for this key. */

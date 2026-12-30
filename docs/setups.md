@@ -1,7 +1,8 @@
-# Setups: one schema, one page
+# Plans: one schema, one page
 
 Every coin has its own tree: the two views of it, the narratives and thesis behind them, and any number of setups and plans that
-follow. All of them can stand at once. It is all on one page: **Research, Setups**.
+follow. All of them can stand at once. It is all on one page: **Research, Plans**.
+The code and the stored records say "setup" for a plan with one step. The page calls both plans.
 
 ## The schema
 
@@ -70,7 +71,7 @@ chart's view with none named, until one is added (`setup_update`, or `update_pla
 | A plan nobody had asked for yet | A suggestion from a view, below | `desk:drafts:<view>` |
 | A waiting instruction ([say.md](say.md)) | The next step of the trade it was given for, on that plan's row. On any other trade it shows under its coin with no chart. | `say:standing` |
 | What the scan sized for the accounts | A setup with one step, already sized | the log (`desk:setups`) |
-| A ticket saved on Trade | Still a ticket. It is an order written down, not an idea. | the journal |
+| A ticket saved on Trade | Still a ticket, under "Tickets" on Trade and in the Journal. It is an order written down. | the journal |
 | A goal that isn't a plan | Still a goal. It holds no trade. | the goals |
 
 ## Suggestions
@@ -90,8 +91,8 @@ follow from that view, in the shape of [plans.md](plans.md). So nobody has to co
 
 | Page | Now |
 |---|---|
-| Plans, a long plan's page in Goals | Setups |
-| Theses | A coin's thesis is with the coin on Setups, a theme's near the end. Each has its own page as before |
+| Setups (its name until the end of December 2026), a long plan's page in Goals | Plans |
+| Theses | A coin's thesis is with the coin on Plans, a theme's near the end. Each has its own page as before |
 | Goals | Goals that aren't plans |
 | Ideas | What the scan and the radar found, and what came of earlier calls |
 | Today, Trade | As they were. Live setups and tickets there are shortcuts to act on one. |

@@ -20,7 +20,7 @@ export function PlanResearchView({ planId, plan, collapsed = false }: { planId: 
       return null
     case 'running':
       return (
-        plan?.research_until ? <AskWait doing="Claude is researching this plan." /> : <p role="status" className="m-0 text-sm text-text-secondary">Researching this plan…</p>
+        plan?.research_until ? <AskWait doing="Claude is researching this ticket." /> : <p role="status" className="m-0 text-sm text-text-secondary">Researching this ticket…</p>
       )
     case 'message':
       return <p className="m-0 text-sm text-text-secondary">{view.text}</p>
@@ -84,7 +84,7 @@ function ResearchBody({ r, className = '' }: { r: PlanResearch; className?: stri
       )}
       {sources.length > 0 && <SourceList sources={sources} />}
       <WrittenBy created={r.created} model={r.model} />
-      <p className="m-0 text-xs text-text-secondary">Advice only, written by Claude and may be wrong. It never blocks or places a plan.</p>
+      <p className="m-0 text-xs text-text-secondary">Advice only, written by Claude and may be wrong. It never blocks or places a ticket.</p>
     </div>
   )
 }

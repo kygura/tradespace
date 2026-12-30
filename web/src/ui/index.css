@@ -4101,7 +4101,7 @@ button.book-row:focus-visible {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-/* The Setups page: a view, then a row for each setup that follows from it. The whole row opens it. */
+/* The Plans page: a view, then a row for each setup that follows from it. The whole row opens it. */
 .plan-also {
   border-top: 1px solid var(--color-border-subtle);
 }

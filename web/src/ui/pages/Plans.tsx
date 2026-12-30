@@ -10,22 +10,22 @@ import { frameGlance } from '../../lib/frames'
 import { useVisiblePoll } from '../../lib/hooks'
 import { nameOf } from '../../lib/markets'
 import { ago, dayText, spaced } from '../../lib/num'
-import { SETUPS, THESES } from '../../lib/places'
+import { PLANS, THESES } from '../../lib/places'
 import { hasWarning, orderItems, STANCE_TEXT, subjectLabel, subjectPath } from '../../lib/thesis'
 import { leanOf, plainWords } from '../../lib/words'
 import { VIEW_CHARTS, viewOfChart } from '../../../../src/desk/views.ts'
 import type { FrameView } from '../../../../src/desk/frames.ts'
 
-// Setups (docs/setups.md): coin by coin, what each of the two views leads to on it, whatever store runs it, and the
-// narratives it comes from. A plan is a setup with several steps. The list says where each one stands and what it waits for;
+// Plans (docs/setups.md): coin by coin, what each of the two views leads to on it, whatever store runs it, and the
+// narratives it comes from. The code calls a plan of one step a setup; the page calls both plans. The list says where each one stands and what it waits for;
 // its own page has the rest.
 
 const TERMS: readonly Term[] = [
-  ['HTF and LTF', 'two views of the market, each on its own charts. A setup follows the view of its chart, and one view never overrules the other.'],
+  ['HTF and LTF', 'two views of the market, each on its own charts. A plan follows the view of its chart, and one view never overrules the other.'],
   ['One trade a coin', 'an account holds one trade on a coin. While one plan is in its trade, the others on that coin wait, whichever way they go.'],
-  ['From', 'the open narratives a setup comes from. They say why it exists. They never open, change or end it.'],
-  ['Waits for you', 'something only you can answer: a suggestion on a plan, or a setup the checker says to drop.'],
-  ['Waits for the checker', 'a second agent tries to kill each new or changed setup. Until it answers, the setup can’t go on.'],
+  ['From', 'the open narratives a plan comes from. They say why it exists. They never open, change or end it.'],
+  ['Waits for you', 'something only you can answer: a change to approve, or a plan the checker says to drop.'],
+  ['Waits for the checker', 'a second agent tries to kill each new or changed plan. Until it answers, the plan can’t go on.'],
   ['Kept', 'the checker found no reason to drop it. Nothing happens until you arm it.'],
   ['Suggested', 'a plan of several steps that follows from the view. It does nothing until you start it, on paper.'],
   ['Sized by the scan', 'ready to take on Trade.'],
@@ -33,7 +33,7 @@ const TERMS: readonly Term[] = [
 /** Ended ones shown; the Journal has them all. */
 const OVER_SHOWN = 30
 
-export function Setups() {
+export function Plans() {
   const { id } = useParams()
   const board = useVisiblePoll(() => boardApi.read(), 60_000)
   return id ? <One id={id} board={board} /> : <All board={board} />
@@ -46,9 +46,9 @@ function One({ id, board }: { id: string; board: BoardPoll }) {
   const named = one ?? draft?.goal.plan ?? board.data?.plans.find((p) => p.goal.id === id)?.plan
   const from = storyNames(board.data?.assets.find((a) => a.coin === named?.coin), named?.narratives)
   const crumb = (where: string) => (
-    <nav className="crumb" aria-label="Where this setup comes from">
-      <Link className="link-btn" to={SETUPS}>
-        All setups
+    <nav className="crumb" aria-label="Where this plan comes from">
+      <Link className="link-btn" to={PLANS}>
+        All plans
       </Link>
       {where && <span>{where}</span>}
       {from.length > 0 && <span>From {from.map((t) => `“${t}”`).join(' and ')}</span>}
@@ -58,7 +58,7 @@ function One({ id, board }: { id: string; board: BoardPoll }) {
   const plan = !id.startsWith('draft-') && (board.data ? board.data.plans.some((p) => p.goal.id === id) : !/^S\d/.test(id))
   const view = one && viewOfChart(one.timeframe)
   return (
-    <PageContainer title="Setup" quiet className="flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Plan" quiet className="flex flex-col gap-[var(--gutter)]">
       {plan ? (
         <LongPlan id={id} crumb={crumb} waiting={board.data?.waiting ?? []} onRemoved={board.refetch} />
       ) : draft ? (
@@ -70,7 +70,7 @@ function One({ id, board }: { id: string; board: BoardPoll }) {
             <OneStep s={one} items={board.data!.setups} reload={board.refetch} />
           ) : (
             <Panel>
-              <PanelBody>{board.data ? <EmptyBlock label={id.startsWith('draft-') ? 'This suggestion is gone: the view was rewritten, or it was started or dropped.' : 'This setup is no longer kept here. What came of it is in the Journal.'} /> : board.error ? <ErrorBlock message={`Couldn’t read the setup. ${board.error}`} onRetry={board.refetch} /> : <SkeletonRows />}</PanelBody>
+              <PanelBody>{board.data ? <EmptyBlock label={id.startsWith('draft-') ? 'This suggestion is gone: the view was rewritten, or it was started or dropped.' : 'This plan is no longer kept here. What came of it is in the Journal.'} /> : board.error ? <ErrorBlock message={`Couldn’t read the plan. ${board.error}`} onRetry={board.refetch} /> : <SkeletonRows />}</PanelBody>
             </Panel>
           )}
         </>
@@ -86,9 +86,9 @@ function All({ board }: { board: BoardPoll }) {
   const names = useNames()
   if (!board.data) {
     return (
-      <PageContainer title="Setups" quiet>
+      <PageContainer title="Plans" quiet>
         <Panel>
-          <PanelBody>{board.error ? <ErrorBlock message={board.status === 404 ? 'The server is older than this page. Setups show here once it is updated.' : `Couldn’t read the setups. ${board.error}`} onRetry={board.refetch} /> : <SkeletonRows rows={8} />}</PanelBody>
+          <PanelBody>{board.error ? <ErrorBlock message={board.status === 404 ? 'The server is older than this page. Plans show here once it is updated.' : `Couldn’t read the plans. ${board.error}`} onRetry={board.refetch} /> : <SkeletonRows rows={8} />}</PanelBody>
         </Panel>
       </PageContainer>
     )
@@ -97,7 +97,7 @@ function All({ board }: { board: BoardPoll }) {
   const account = (id: string) => names(id) ?? (/paper/.test(id) ? 'Paper' : null)
   const warned = new Set((theses.data ?? []).filter((t) => t.thesis.subject.kind === 'asset' && hasWarning(t.claims)).map((t) => t.thesis.subject.key))
   return (
-    <PageContainer title="Setups" quiet className="flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Plans" quiet className="flex flex-col gap-[var(--gutter)]">
       {board.error && <ErrorBlock since={board.readAt} message={board.error} onRetry={board.refetch} />}
       {assets.map((a) => (
         <OnCoin key={a.coin} a={a} warned={warned.has(a.coin)} account={account} onRemoved={board.refetch} />
@@ -105,7 +105,7 @@ function All({ board }: { board: BoardPoll }) {
       {assets.length === 0 && (
         <Panel>
           <PanelBody>
-            <EmptyBlock label="Nothing is set up. Ask the desk for a plan in your own words, or wait for the next read of the charts." />
+            <EmptyBlock label="No plans yet. Ask the desk for one in your own words, or wait for the next read of the charts." />
           </PanelBody>
         </Panel>
       )}
@@ -120,7 +120,7 @@ function All({ board }: { board: BoardPoll }) {
         </PanelBody>
       </Panel>
       {quiet.length > 0 && (
-        <FoldPanel title="Nothing set up" aside={<span className="text-text-secondary">{quiet.length === 1 ? '1 market' : `${quiet.length} markets`}</span>}>
+        <FoldPanel title="No plans" aside={<span className="text-text-secondary">{quiet.length === 1 ? '1 market' : `${quiet.length} markets`}</span>}>
           {quiet.map((x) => (
             <div key={x.coin} className="asset-quiet">
               <b>{nameOf(x.coin)}</b>
@@ -137,7 +137,7 @@ function All({ board }: { board: BoardPoll }) {
       <ThemeTheses q={theses} />
       {score.data && <CheckerPanel v={score.data} />}
       <HowToRead className="px-[var(--panel-pad)]" terms={TERMS}>
-        Any number of setups can stand on one coin, long and short, on any chart. The coin with something for you comes first.
+        Any number of plans can stand on one coin, long and short, on any chart. The coin with something for you comes first.
       </HowToRead>
     </PageContainer>
   )
@@ -156,7 +156,7 @@ function OnCoin({ a, warned, account, onRemoved }: { a: Asset; warned: boolean; 
           <section key={frame} className="asset-view" aria-label={`${nameOf(a.coin)}, ${VIEW_NAME[frame]}`}>
             <h3>
               {VIEW_NAME[frame]}
-              <span>{[a.info?.views[frame] && `${LEAN[a.info.views[frame]]} on ${nameOf(a.coin)}`, !rows.length && 'Nothing set up'].filter(Boolean).join('. ')}</span>
+              <span>{[a.info?.views[frame] && `${LEAN[a.info.views[frame]]} on ${nameOf(a.coin)}`, !rows.length && 'No plans'].filter(Boolean).join('. ')}</span>
             </h3>
             {rows.length > 0 && <Rows rows={rows} account={account} onRemoved={onRemoved} />}
           </section>

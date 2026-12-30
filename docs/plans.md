@@ -16,7 +16,7 @@ cycle, the page and the change log are the goals' own.
 | Steps, in order | `action` nodes with a `step`: what to do. The node's checks are what it waits for. |
 | Every change, and every step done | the goal's log: who, when, why |
 
-A plan is a setup with several steps, and shows with the others on Research, Setups ([setups.md](setups.md)). You ask for one in
+A plan is a setup with several steps, and shows with the others on Research, Plans ([setups.md](setups.md)). You ask for one in
 words, or start one that the HTF or LTF view suggests. One entry at a price you name is a setup with one step, and one exit
 within 30 days is a waiting instruction (`docs/say.md`).
 

@@ -10,7 +10,7 @@ const S: FindSources = {
     { id: 'p:goals', label: 'Goals', note: 'Journal' },
     { id: 'p:accounts', label: 'Accounts' },
   ],
-  commands: [{ id: 'c:plan', label: 'New plan', also: 'order ticket' }],
+  commands: [{ id: 'c:plan', label: 'New ticket', also: 'order ticket' }],
 }
 const flat = (q: string) => findGroups(q, S).flatMap((g) => g.items.map((i) => i.label))
 
@@ -34,7 +34,7 @@ describe('Find', () => {
   })
   test('finds pages by their section and commands by other words', () => {
     expect(flat('journal')).toEqual(['Trades', 'Goals'])
-    expect(flat('ticket')).toEqual(['New plan'])
+    expect(flat('ticket')).toEqual(['New ticket'])
   })
   test('puts the closest match first, whatever kind it is', () => {
     expect(flat('goals')[0]).toBe('Goals')

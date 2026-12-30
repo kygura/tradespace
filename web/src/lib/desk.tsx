@@ -13,7 +13,7 @@ import type { AcctId, DeskState, Side, TodayFeed } from './types'
 
 export type Session = 'checking' | 'in' | 'out' | 'unreachable'
 
-/** A plan handed to the ticket on Trade from another screen ("Write a plan"). Sizes may be blank. */
+/** A plan handed to the ticket on Trade from another screen ("Write a ticket"). Sizes may be blank. */
 export interface PlanHandoff {
   account: AcctId
   pair: string

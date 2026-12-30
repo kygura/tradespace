@@ -40,7 +40,7 @@ export function CooldownNotice({ cooldown, rows, now }: { cooldown: Cooldown | n
         {[...new Set(ids)].map((id) => (
           <LossEntry key={id} id={id} row={byId(id)} />
         ))}
-        <p className="m-0 text-xs text-text-secondary">Plans can still be written and saved. They can be placed once the rest is over.</p>
+        <p className="m-0 text-xs text-text-secondary">Tickets can still be written and saved. They can be placed once the rest is over.</p>
       </div>
     </details>
   )
