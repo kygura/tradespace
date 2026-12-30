@@ -97,7 +97,7 @@ Stocks and indices don't read them; `radar/assets.json` says which is which. Bit
 and is never shown as a conflict with it. A coin with no bias of its own has none. The page lists Bitcoin first.
 
 **What it costs.** Measured in December 2026 by replaying the research step on live prices, with 17 assets that all had research of a
-real length and one text due: about 16,100 tokens read a run (38,800 characters), where the version before it read 6,800. So about
+real length and one text due: about 16,100 tokens read a run (39,000 characters), where the version before it read 6,800. So about
 9,300 more a run, or 325,000 a day at 35 runs. About 2,800 of that is what would flip each text. The answer to the check is about 100 tokens a run, 3,500 a day. A rewritten Bitcoin view makes each crypto asset
 with something live due: with eight of those, about 3,800 more read for that view, and up to 500 written for each one that changes. No
 limit holds back texts where something happened, so a crash makes most of them due in one run.

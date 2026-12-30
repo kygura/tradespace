@@ -176,6 +176,7 @@ describe("one run's answer on every asset", () => {
     for (const f of ["htf", "ltf"] as const) expect(await short(`## Flips it\n${long}\n`, f)).toBe(long);
     expect(await short("## Flips it\n- Long: a 1h close over 106.5\n- Short: a 1h close under 94.5\n\n## Notes\nMore 1.\n")).toBe("Long: a 1h close over 106.5; Short: a 1h close under 94.5");
     expect(await short("## Flips it\n### Long\nA 1h close over 106.5.\n### Short\n| under | 94.5 |\n| --- | --- |\n")).toBe("Long; A 1h close over 106.5. Short; under 94.5");
+    expect(await short("## Flips it\n- A 1h close over\n  106.5 makes it long\n- A 1h close under 94.5, twice,\n  makes it short\n")).toBe("A 1h close over 106.5 makes it long; A 1h close under 94.5, twice, makes it short");
     expect(await short("## Flips it\n\n## Notes\nMore 1.\n")).toBeUndefined();
     expect(await short("## Plan\nNone.\n")).toBeUndefined();
   });

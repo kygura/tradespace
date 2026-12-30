@@ -218,9 +218,17 @@ const flipsOf = (lines: readonly string[]): string => {
   const from = lines.findIndex((l) => /^#+\s*flips it\b/i.test(l));
   if (from < 0) return "";
   const to = lines.findIndex((l, i) => i > from && depth(l) > 0 && depth(l) <= depth(lines[from]!));
-  return squash(lines.slice(from + 1, to < 0 ? undefined : to).filter((l) => !/^[\s|:-]+$/.test(l))
-    .map((l) => (l.startsWith("|") ? l.split("|").map((c) => c.trim()).filter(Boolean).join(" ") : l.replace(/^(?:#+|[-*])\s+/, "")))
-    .filter(Boolean).map((l) => (/[.!?:;]$/.test(l) ? l : `${l};`)).join(" ")).replace(/;$/, "");
+  const parts: string[] = [];
+  let open = false; // the last line can go on in this one: a sentence wrapped over two lines stays one
+  for (const l of lines.slice(from + 1, to < 0 ? undefined : to)) {
+    const row = l.startsWith("|"), item = /^(?:#+|[-*]|\d+[.)])\s+/.test(l);
+    if (!l || /^[\s|:-]+$/.test(l)) { open = false; continue; }
+    const words = row ? l.split("|").map((c) => c.trim()).filter(Boolean).join(" ") : l.replace(/^(?:#+|[-*])\s+/, "");
+    if (open && !row && !item) parts[parts.length - 1] += ` ${words}`;
+    else parts.push(words);
+    open = !row && !l.startsWith("#");
+  }
+  return squash(parts.map((x, i) => (i === parts.length - 1 || /[.!?:;]$/.test(x) ? x : `${x};`)).join(" "));
 };
 
 /** One text in short, for a run to hold against new data: the bias, its first sentence, its levels and what happens at each, and what
