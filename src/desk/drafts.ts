@@ -1,4 +1,4 @@
-// Plans a view suggests (docs/setups.md). The routine sends them with the HTF or LTF document; each is a whole plan in
+// Plans a view suggests (docs/setups.md). The routine sends them with the coin's HTF or LTF research; each is a whole plan in
 // plan_write's shape and does nothing until the owner starts it. Kept beside the view, not as goals, so they are never
 // watched, reviewed or carried out.
 //
@@ -28,7 +28,7 @@ export interface Draft {
 interface DraftDoc {
   at: string;
   items: Draft[];
-  /** Keys the owner dropped or started. Kept while the view repeats them, so they don't come back. */
+  /** "COIN:key" of what the owner dropped or started. Kept while the view repeats it, so it doesn't come back. */
   gone: string[];
 }
 export interface DraftView {
@@ -61,9 +61,9 @@ async function change(kv: Kv, f: Frame, fn: (d: DraftDoc) => DraftDoc | null): P
   throw new Error("the suggestions kept changing: try again");
 }
 
-/** Reads the drafts sent with a view, all or none. `tracked`: the coins the watch follows.
+/** Reads the drafts sent with one coin's research, all or none.
  * `storiesOk` throws on a narrative that isn't open on the coin. */
-export async function parseDrafts(kv: Kv, frame: Frame, raw: unknown, tracked: readonly string[], now: number, storiesOk: (slugs: readonly string[], coin: string) => Promise<void>): Promise<Draft[]> {
+export async function parseDrafts(kv: Kv, frame: Frame, raw: unknown, coin: string, now: number, storiesOk: (slugs: readonly string[], coin: string) => Promise<void>): Promise<Draft[]> {
   if (!Array.isArray(raw)) throw new InputError("drafts: a list of plans, or leave it out to keep the ones there");
   if (JSON.stringify(raw).length > DRAFTS_MAX_CHARS) throw new InputError(`drafts: at most ${DRAFTS_MAX_CHARS} characters in all`);
   const at = new Date(now).toISOString();
@@ -76,7 +76,7 @@ export async function parseDrafts(kv: Kv, frame: Frame, raw: unknown, tracked: r
     try {
       const p = (await build(kv, frame, { at, plan }, now, PAPER)).plan!;
       if (viewOfChart(p.timeframe) !== frame) throw new InputError(`timeframe: the ${frame.toUpperCase()} view covers ${VIEW_CHARTS[frame].join(", ")}`);
-      if (!tracked.includes(p.coin)) throw new InputError(`coin: the watch doesn't follow ${p.coin}. It follows ${tracked.join(", ")}`);
+      if (p.coin !== coin) throw new InputError(`coin: this is ${coin}'s research, so its plans are on ${coin}. Send ${p.coin}'s with its own`);
       await storiesOk(p.narratives ?? [], p.coin);
       const rules = (list: unknown) => (Array.isArray(list) ? list : []).map((c: Raw) => c.check);
       const steps = (plan.steps as Raw[]).map((s) => [s.do, s.wait_days ?? 0, rules(s.waits)]);
@@ -90,27 +90,31 @@ export async function parseDrafts(kv: Kv, frame: Frame, raw: unknown, tracked: r
   return out;
 }
 
+const coinOf = (d: Draft) => String(d.plan.coin ?? "").trim().toUpperCase();
 const names = (d: Draft) => JSON.stringify(d.plan.narratives ?? []);
-/** Puts the view's new list in place of the last one. The same draft stays as it was, but for the narratives it names. */
-export async function fileDrafts(kv: Kv, frame: Frame, sent: readonly Draft[], now: number): Promise<{ new: string[]; same: string[]; withdrawn: string[]; dropped: string[] }> {
+/** Puts the coin's new list in place of its last one; other coins' stay. The same draft stays as it was, but for the narratives it names. */
+export async function fileDrafts(kv: Kv, frame: Frame, coin: string, sent: readonly Draft[], now: number): Promise<{ new: string[]; same: string[]; withdrawn: string[]; dropped: string[] }> {
   let out = { new: [] as string[], same: [] as string[], withdrawn: [] as string[], dropped: [] as string[] };
   await change(kv, frame, (doc) => {
-    const was = new Map(doc.items.map((d) => [d.key, d]));
-    const gone = doc.gone.filter((k) => sent.some((d) => d.key === k));
+    const mine = doc.items.filter((d) => coinOf(d) === coin);
+    const was = new Map(mine.map((d) => [d.key, d]));
+    const isGone = (d: Draft) => doc.gone.includes(`${coin}:${d.key}`) || doc.gone.includes(d.key);
+    // One stored before drafts were kept by coin has no coin on it, so it stays.
+    const gone = doc.gone.filter((k) => !k.startsWith(`${coin}:`) || sent.some((d) => k === `${coin}:${d.key}`));
     // One whose last day has passed is new again when it comes back with a later one.
     const stands = (d: Draft | undefined) => (d && String(d.plan.until) >= day(new Date(now).toISOString()) ? d : undefined);
-    const items = sent.filter((d) => !gone.includes(d.key)).map((d) => {
+    const items = sent.filter((d) => !isGone(d)).map((d) => {
       const old = stands(was.get(d.key));
       return !old ? d : names(old) === names(d) ? old : { ...old, plan: { ...old.plan, narratives: d.plan.narratives ?? [] } };
     });
     out = {
       new: items.filter((d) => !stands(was.get(d.key))).map((d) => d.id),
       same: items.filter((d) => stands(was.get(d.key))).map((d) => d.id),
-      withdrawn: doc.items.filter((d) => !sent.some((x) => x.key === d.key)).map((d) => d.id),
-      dropped: sent.filter((d) => gone.includes(d.key)).map((d) => d.id),
+      withdrawn: mine.filter((d) => !sent.some((x) => x.key === d.key)).map((d) => d.id),
+      dropped: sent.filter(isGone).map((d) => d.id),
     };
     if (!out.new.length && !out.withdrawn.length && gone.length === doc.gone.length && items.every((d) => was.get(d.key) === d)) return null;
-    return { at: new Date(now).toISOString(), items, gone };
+    return { at: new Date(now).toISOString(), items: [...doc.items.filter((d) => coinOf(d) !== coin), ...items], gone };
   });
   return out;
 }
@@ -128,8 +132,8 @@ export async function readDrafts(kv: Kv, now: number): Promise<DraftView[]> {
     }
   return out;
 }
-/** As the routine sent them, for the view's next rewrite. */
-export const sentDrafts = async (kv: Kv, frame: Frame) => (await read(kv, frame)).doc.items.map(({ key: _k, ...d }) => d);
+/** One coin's as the routine sent them, for its next rewrite. */
+export const sentDrafts = async (kv: Kv, frame: Frame, coin: string) => (await read(kv, frame)).doc.items.filter((d) => coinOf(d) === coin).map(({ key: _k, ...d }) => d);
 
 const frameOfDraft = (id: string): Frame => {
   const f = FRAMES.find((x) => id.startsWith(`draft-${x}-`));
@@ -140,12 +144,12 @@ const frameOfDraft = (id: string): Frame => {
 export async function draftToStart(kv: Kv, id: string): Promise<{ plan: Raw; view: { frame: Frame; at: string } }> {
   const frame = frameOfDraft(id);
   const d = (await read(kv, frame)).doc.items.find((x) => x.id === id);
-  if (!d) throw new InputError("That suggestion is gone: the view was rewritten, or it was started or dropped.");
+  if (!d) throw new InputError("That suggestion is gone: its research was rewritten, or it was started or dropped.");
   return { plan: { ...d.plan, said: `Suggested by the ${frame.toUpperCase()} view on ${day(d.at)}. You started it.` }, view: { frame, at: d.at } };
 }
 /** Takes one off, started or dropped. It doesn't come back while the view repeats it. */
 export const takeOff = (kv: Kv, id: string): Promise<void> =>
   change(kv, frameOfDraft(id), (doc) => {
     const d = doc.items.find((x) => x.id === id);
-    return d ? { ...doc, items: doc.items.filter((x) => x !== d), gone: [...doc.gone, d.key] } : null;
+    return d ? { ...doc, items: doc.items.filter((x) => x !== d), gone: [...doc.gone, `${coinOf(d)}:${d.key}`] } : null;
   });

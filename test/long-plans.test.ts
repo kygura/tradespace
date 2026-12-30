@@ -433,7 +433,7 @@ describe("a plan a view suggested (docs/setups.md)", () => {
     const { said: _s, ...draft } = example();
     const write = TOOLS.find((t) => t.name === "desk_frame_write")!;
     const md = "## Read\nUp.\n\n## Levels\n| Level | ETH | What happens |\n| --- | --- | --- |\n| low | 1 | holds |\n";
-    await write.run({ frame: "htf", markdown: md, reason: "r", drafts: [draft] }, { ...w.ctx, caller: { keyId: "k", name: "routine" } } as never);
+    await write.run({ frame: "htf", coin: "ETH", bias: "long", markdown: md, reason: "r", drafts: [draft] }, { ...w.ctx, caller: { keyId: "k", name: "routine" } } as never);
     const app = createApp({ env: { APP_PASSWORD: "pw" }, journal: new Journal(w.kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: null, fetch: w.ctx.fetch!, now: () => w.st.now }, goals: { now: w.st.now } });
     const login = await app(new Request("http://x/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "pw" }) }));
     const cookie = login.headers.get("set-cookie")!.split(";")[0]!;

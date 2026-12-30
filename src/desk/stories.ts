@@ -25,13 +25,15 @@ export interface Story {
   title: string;
   /** Where this asset should go if it happens. */
   ifYes: Direction;
+  /** What it means for this asset, in the narrative's own note on it. */
+  note?: string;
   /** The date or window it should resolve by. */
   by: string | null;
   open: boolean;
 }
 export function storyOn(n: Narrative, coin: string): Story | null {
   const a = n.assets.find((x) => x.symbol === coin);
-  return a ? { slug: n.slug, title: n.title, ifYes: a.ifYes, by: n.expectedBy ?? n.window ?? null, open: n.status === "open" } : null;
+  return a ? { slug: n.slug, title: n.title, ifYes: a.ifYes, ...(a.note ? { note: a.note } : {}), by: n.expectedBy ?? n.window ?? null, open: n.status === "open" } : null;
 }
 
 /** Refuses a name that isn't an open narrative on this coin, and says which ones are. */

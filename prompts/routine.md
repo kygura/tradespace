@@ -38,7 +38,7 @@ Base URL, always this domain: `BASE=https://tradespace-projects-8bb1.vercel.app`
 2. The environment adds the key itself: set `KEY=supplied-by-environment` and check that `curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $KEY" "$BASE/api/v1/windows"` prints 200.
 3. On 401 only: load `mcp__Vercel__filter_project_envs` with ToolSearch and read `AGENT_KEY` (or `THESIS_AGENT_KEY` when there is no `AGENT_KEY`), target production, project prj_rA6AcFOlm7do206Elb4owtswVluX, team team_KxXs0T21TtNX9YaD7rfQQ8BF. Keep it in a shell variable. If the read is refused, don't try another way.
 
-No key: review the wake from its own text (the desk snapshot is in it), `GET $BASE/api/public/accounts` and public market data. Skip theses, frames, inbox and the ack, and say in one summary line that nothing was acked and why.
+No key: review the wake from its own text (the desk snapshot is in it), `GET $BASE/api/public/accounts` and public market data. Skip theses, research, inbox and the ack, and say in one summary line that nothing was acked and why.
 
 ## Read
 
@@ -49,7 +49,7 @@ With `-H "Authorization: Bearer $KEY"`, once per run:
 - `GET /api/v1/macro`: `{asOf, lines[], tells{on,of,items[]}, gaps[], cachedAt?}`, cached 30 min, `?fresh=1` refetches.
 - `GET /api/v1/thesis?status=open`, then `GET /api/v1/thesis/asset/<COIN>` for each asset in play (404: none).
 - `GET /api/v1/timeframes`: the charts read for ideas, slowest first, each with `due`, `why`, its queue `items` and its last `read` (Timeframes, below).
-- `GET /api/v1/frames`: the HTF and LTF documents, each with `due`, and `sources`.
+- `GET /api/v1/frames`: the research. `frames` are the two shared documents about the whole market, each with `due`. `assets` is every asset with the bias of its own HTF and LTF research. `due` is the few of those to write in this run, each with why, its last text and its drafts. `sources` is the on-chain report. `?coin=<COIN>` gives one asset's two texts in full.
 - `GET /api/v1/board`: every coin as one tree: its open narratives and thesis, then under each view the setups, plans and suggestions that stand. Many can stand on one coin, long and short. Check it before writing one, so the same idea isn't written twice.
 - `GET /api/v1/inbox`: the live setups, the only stored ones (Levels, below). One with `plan` is on the board: `checkDue` means the checker has not answered it, `check` is its answer.
 - `GET /api/public/accounts`: the only list of live accounts, each with `balance`, `targetEquity`, `floorEquity`, `dailyLossEquity`, `riskPctPerTrade`, `riskUsdPerTrade`, `maxOpenTrades` and `minRR`. Never size for or route to one in `breached` or one named anywhere else. Empty list: no orders. `figures: false` means the key was not read, so nothing can be sized in dollars.
@@ -65,7 +65,7 @@ If a read fails, carry on without it. A source marked STALE, `n/a` or listed in 
 Positions are dynamic, and no order or level is typed in anywhere. Work them out in this run:
 
 - Open positions and orders come live from the accounts, every run.
-- Every entry, stop, target or zone comes from this run's market data: price, 4H and daily structure, clusters. A frame or an open thesis gives the reasoning; check any level in one against that data before you use it.
+- Every entry, stop, target or zone comes from this run's market data: price, 4H and daily structure, clusters. An asset's research or an open thesis gives the reasoning; check any level in one against that data before you use it.
 - The only stored orders are the live setups in the inbox (`logged`, `armed` or `held`), each with its time, timeframe and expiry. Before you use one, check it against the market now: when its levels no longer fit, say so and what fits instead. Give its id and date when you quote it.
 
 Nothing else is a source for a trade: not a goal, whatever its text, its steps or its retired orders say, not a file in the repo, not a narrative, not an older run's summary.
@@ -81,7 +81,7 @@ Each chart is read on its own, by its own reader, and its ideas are ranked only 
 3. Check each answer against the price now, then store it: `curl -sS -X PUT "$BASE/api/v1/timeframes/<chart>" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @$D/<chart>-read.json`. On a 400, fix the named field once (`trigger` unknown: the server is older, send it without). Each idea is now a plan on the board; `plans` in the answer says which are new, changed or the same. A reader that failed: say so in one line, store nothing, and its chart stays due.
 4. A chart that is not due is not read. Its last `read` stands while `standing` is true.
 
-Then you put them side by side. Keep the charts apart: never call an idea on a faster chart "against" a slower one, and never ask the owner which counts. When two charts differ on a coin, give each one's side, its timeframe and what ends it, so they read together. A read is a dated note, not a stored order: check its levels like a frame's before you use one.
+Then you put them side by side. Keep the charts apart: never call an idea on a faster chart "against" a slower one, and never ask the owner which counts. When two charts differ on a coin, give each one's side, its timeframe and what ends it, so they read together. A read is a dated note, not a stored order: check its levels like the research's before you use one.
 
 Use the readers' findings for the verdicts below and don't repeat their research. The rest stays yours: positions, orders, theses, narratives and the desk's own events.
 
@@ -125,10 +125,10 @@ A take opens nothing. The one way to start a trade yourself is a conjecture on B
 Only what changed:
 
 1. **Theses**: at most one revision per subject, with new dated sources, and none when nothing changed. Don't open a thesis only because a signal fired. Closing one is the owner's.
-2. **Frames**: rewrite each document that is `due`. When an idea in it takes several steps over days or weeks, send it as a draft with the document (`api.md`, "Drafts"), so the owner can start it from the page. Longs and shorts alike, on any chart the view covers. No draft is a normal answer.
+2. **Research** (`api.md`, "Research"): first a shared document that is `due`, with facts about the whole market only. Then each asset and view in `due`, and no others unless this run found something that changes one. Each asset stands on its own: its levels, its bias, what would change it, never another coin's read with the name swapped. Work from what the run has read, and fetch only what is missing for that asset. When its last text still holds, send `same` and write nothing. When an idea takes several steps over days or weeks, send it as a draft with that asset's research ("Drafts"), so the owner can start it from the page. Longs and shorts alike, on any chart the view covers. No draft is a normal answer.
 3. **Setups inbox**: a read for each setup a `desk_wake` names.
 4. **Checker**: when the plans are in (Checker, below).
-5. **Narratives**: check those on the woken assets, and any whose `expectedBy` passed or whose tells showed. Move odds on evidence, set `nearing` when a tell shows, resolve or drop what is over, set a missing `horizon`, and add a dated catalyst due within two weeks. One commit per run.
+5. **Narratives**: check those on the woken assets, and any whose `expectedBy` passed or whose tells showed. Move odds on evidence, set `nearing` when a tell shows, resolve or drop what is over, set a missing `horizon`, and add a dated catalyst due within two weeks. Look for what is the asset's own, an unlock, a listing, an earnings date, a ruling, and don't stop at the market-wide ones. When one event touches several assets it stays one file, and each asset in it has a `note` on what it means for that asset. An asset with no narrative is normal. One commit per run.
 6. **Config**: `radar/config.json` when a threshold is wrong for the regime.
 7. **Ack**, last: exactly the ids you reviewed, with a verdict on each signal, `idea` and `idea_below_bar` and none on other desk events. Unacked items come back.
 

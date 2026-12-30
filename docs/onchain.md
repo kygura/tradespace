@@ -12,7 +12,7 @@ It needs only Hyperliquid, which answers from Ample's US address, so it does not
 - `record` (default): alerts are recorded and graded. Nothing wakes the desk.
 - `off`: no listener.
 - `wake`: a medium or high alert carrying a check listed in `wakeChecks` (radar/onchain.json) is queued for review, and
-  a high one against the coin's `BIAS` in the LTF document asks for an early LTF rewrite. `wakeChecks` is empty until a
+  a high one against the bias of the coin's own LTF research asks for an early rewrite of it. `wakeChecks` is empty until a
   check has earned it on its record.
 
 ## Pipeline

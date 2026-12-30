@@ -20,6 +20,7 @@ import { INBOX_KEY } from "../desk/inbox-store.ts";
 import { DESK_SETTINGS_KEY } from "../feed.ts";
 import { draftsKey } from "../desk/drafts.ts";
 import { FRAME_HISTORY_KEY, frameKey } from "../desk/frames.ts";
+import { RESEARCH_KEY } from "../desk/research.ts";
 import { AGENT_JOURNAL_KEY } from "../core/journal.ts";
 import { INTEL_KEYS } from "../intel/store.ts";
 import { RESEARCH_KEYS } from "../research/store.ts";
@@ -39,6 +40,7 @@ export const DOC_KEYS: ReadonlyArray<{ key: string; kind: DocKind }> = [
   { key: DESK_SETTINGS_KEY, kind: "plain" },
   { key: frameKey("htf"), kind: "plain" },
   { key: frameKey("ltf"), kind: "plain" },
+  { key: RESEARCH_KEY, kind: "versioned" },
   { key: draftsKey("htf"), kind: "versioned" },
   { key: draftsKey("ltf"), kind: "versioned" },
   { key: GOAL_INDEX_KEY, kind: "versioned" },

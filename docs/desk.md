@@ -337,7 +337,7 @@ account is flat; `bun run desk balance <id> <balance> [--day-start D]` does the 
 
 propr-desk was the first version of this desk. Its whole feature set now lives here, except the competition race profile. Excluded on purpose: the leaderboard and prize line (`race.ts`), the rung bonuses for being behind the prize line or inside the prize zone, the +1 index rung, the 40x target leverage, the 5 to 35% risk ladder, and "high bar trades at full size". propr-desk itself is read-only and is not run.
 
-How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.md` split by asset, with a Levels table whose columns name the markets. Here the same content lives in three documents: HTF (1d and 4h), LTF (1h and 15m) and the desk's own `THESIS.md`. Code reads all three the same way (`src/desk/levels.ts`): one BIAS line per coin, and a Levels table that names its coins as columns or in a `coin` column. The HTF/LTF split stays. It is how the routine keeps the week's view apart from today's plan. Both feed the same level reader.
+How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.md` split by asset, with a Levels table whose columns name the markets. Here each asset has its own HTF (1w, 1d, 4h) and LTF (1h, 15m) research with its bias in a field and its own Levels table (`src/desk/research.ts`, [setups.md](setups.md)), and the desk keeps its own `THESIS.md`. Code reads both through the same level reader (`src/desk/levels.ts`). The shared HTF and LTF documents hold facts about the whole market and feed neither.
 
 | propr-desk | Tradespace |
 |---|---|
@@ -384,7 +384,9 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `VOL_EVERY` | 1h | How long the daily volatility read is kept in process (a timeframe, 5m to 1d). |
 | `DESK_BREAKEVEN_R` | — | When set (0.5 to 5), every entry gets a breakeven plan this many R into profit, unless `breakeven_at` is given. |
 | `DESK_CASES_EVERY` | 1h | How often the trade record is brought up to date (a timeframe, 15m to 1d). |
-| `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the HTF / LTF documents the routine writes (a timeframe). They change at most once per frame cadence, so a re-read every 1m poll only spent store bandwidth. |
+| `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the shared documents and the research the routine writes (a timeframe). They change a few times an hour at most, so a re-read every 1m poll only spent store bandwidth. |
+| `DESK_HTF_EVERY`, `DESK_LTF_EVERY` | 1d, 4h | When the shared HTF and LTF documents are due again. |
+| `DESK_ASSET_HTF_EVERY`, `DESK_ASSET_LTF_EVERY`, `DESK_RESEARCH_PER_RUN` | 1w, 1d, 4 | When an asset's research is due though nothing moved, and how many texts one run is asked for. |
 | `DESK_CHASE_SLIP_PCT`, `DESK_CHASE_MAX_PCT`, `DESK_CHASE_MAX_TIME` | 0.05, 0.4, 20m | Chase entries: how far through the mid the limit sits, how far price may run from the first chase price, and how long a chase lasts (a timeframe such as `15m` or `1h`). |
 | `DESK_APPROACH_ATR`, `DESK_SOFT_PERSIST`, `DESK_SOFT_COOLDOWN`, `DESK_SESSION_REACT_AFTER` | 0.5, 1, 30m, 30m | Wake tuning starting points: level approaches within this many ATR, how many polls a soft trigger must hold, the gap between two soft wakes, and the delay of a session-open reaction wake. The decider may move them twice per UTC day within fixed bounds (`tune_wakes`). |
 | `PROPR_*` | — | Only for a Propr account: see above and README, "Execution engine". |

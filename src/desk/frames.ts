@@ -1,10 +1,10 @@
-// The desk's two thesis documents, like propr-desk's THESIS.md but split by timeframe: HTF (the 1d and 4h picture: the
-// bias for the week, the key levels, what would flip it) and LTF (the 1h and 15m picture: today's plan, the levels in
-// reach, the setups being worked). Each is the full markdown, overwritten on every update, with a "## Levels" table.
+// The facts about the whole market that every asset's research reads: HTF (what holds over days and weeks) and LTF (what
+// holds today). Each is the full markdown, overwritten on every update. What the desk thinks of one asset, its bias and its
+// levels are in that asset's own research (research.ts), and code reads neither out of these two.
 //
 // The desk calls no model in routine mode, so the "tradespace events" routine writes them through the agent API
 // (PUT /api/v1/frames/:frame). The desk reads them into every wake's snapshot and asks for a rewrite when one is due:
-// HTF every DESK_HTF_EVERY (default 4h), LTF every DESK_LTF_EVERY (default 1h), written as timeframes. The web app shows
+// HTF every DESK_HTF_EVERY (default 1d), LTF every DESK_LTF_EVERY (default 4h), written as timeframes. The web app shows
 // both on Today and on Research, Plans (docs/setups.md). No Propr or exchange key is involved: they keep updating whatever firm keys are set.
 //
 // Store keys (Upstash): desk:frame:htf and desk:frame:ltf (the current document), desk:frame:history (the last
@@ -21,10 +21,9 @@ export const FRAMES = ["htf", "ltf"] as const;
 export type Frame = (typeof FRAMES)[number];
 export const FRAME_MAX_CHARS = 8000;
 export const FRAME_HISTORY_KEY = "desk:frame:history";
-export const FRAME_HISTORY_MAX = 60;
+export const FRAME_HISTORY_MAX = 300;
 export const frameKey = (f: Frame) => `desk:frame:${f}`;
-/** An early-rewrite request for a frame: newer than the document, it makes the frame due now (the on-chain listener's
- * strong alert against the LTF bias, src/onchain/store.ts). */
+/** An early-rewrite request for a frame: newer than the document, it makes the frame due now (a new source report). */
 export const earlyKey = (f: Frame) => `desk:frame:${f}:early`;
 export type EarlyRequest = { at: string; id: string; reason: string };
 
@@ -33,11 +32,11 @@ export const FRAMES_VER_KEY = "desk:frames:ver";
 export const framesVersion = async (kv: Kv): Promise<number> => Number(await kv.get(FRAMES_VER_KEY)) || 0;
 /** After the write it counts, never before: a reader that sees the new number then reads the new documents. A failed
  * bump leaves the write in place; the page catches up on the next write or when a document comes due. */
-async function bumpFrames(kv: Kv): Promise<void> {
+export async function bumpFrames(kv: Kv): Promise<void> {
   await kv.incr(FRAMES_VER_KEY).catch((e: unknown) => console.warn(`desk:frames:ver not bumped: ${e instanceof Error ? e.message : e}`));
 }
 
-/** Ask for an early rewrite of a frame (the on-chain listener's strong alert against the LTF bias). */
+/** Ask for an early rewrite of a frame. */
 export async function writeEarly(kv: Kv, f: Frame, req: EarlyRequest): Promise<void> {
   await kv.set(earlyKey(f), req);
   await bumpFrames(kv);
@@ -46,9 +45,11 @@ export async function writeEarly(kv: Kv, f: Frame, req: EarlyRequest): Promise<v
 export const FRAME_LABEL: Record<Frame, string> = { htf: "HTF (1d / 4h)", ltf: "LTF (1h / 15m)" };
 
 /** The default rewrite cadence, as timeframes. */
-export const FRAME_EVERY_DEFAULT: Record<Frame, string> = { htf: "4h", ltf: "1h" };
+export const FRAME_EVERY_DEFAULT: Record<Frame, string> = { htf: "1d", ltf: "4h" };
 
 export interface FrameDoc {
+  /** When its data is from, on a text built from something older than its writing, such as a report. */
+  asOf?: string;
   frame: Frame;
   markdown: string;
   /** Why it changed, one line. */
@@ -64,7 +65,7 @@ export interface FrameView {
   doc: FrameDoc | null;
   /** The cadence, as a timeframe ("4h"). */
   every: string;
-  /** Minutes since the last write; null when never written. */
+  /** Minutes since the last write, or since the data it was built from; null when never written. */
   ageMin: number | null;
   /** True when it was never written, is older than its cadence, or an early rewrite was asked for since it was written. */
   due: boolean;
@@ -85,11 +86,11 @@ export function isFrame(x: unknown): x is Frame {
   return typeof x === "string" && (FRAMES as readonly string[]).includes(x);
 }
 
-/** A thesis document must say its levels: a "## Levels" section with at least one table row. */
-export function checkMarkdown(md: string): string | null {
+/** An asset's research must say its levels: a "## Levels" section with at least one table row. */
+export function checkMarkdown(md: string, max = FRAME_MAX_CHARS): string | null {
   const t = md.trim();
   if (!t) return "the document is empty";
-  if (t.length > FRAME_MAX_CHARS) return `the document is ${t.length} characters, over ${FRAME_MAX_CHARS}`;
+  if (t.length > max) return `the document is ${t.length} characters, over ${max}`;
   const at = t.search(/^##\s+Levels\b/im);
   if (at < 0) return 'the document needs a "## Levels" section with a table (level, kind, what happens there)';
   const rest = t.slice(at).split("\n").slice(1);
@@ -108,22 +109,33 @@ export async function readFrames(kv: Kv, cadence: Record<Frame, number>, now: nu
   return Promise.all(
     FRAMES.map(async (f) => {
       const [doc, req] = await Promise.all([readFrame(kv, f), kv.get(earlyKey(f)).catch(() => null) as Promise<EarlyRequest | null>]);
-      const ageMin = doc ? Math.max(0, Math.round((now - Date.parse(doc.at)) / 60_000)) : null;
-      const early = req && typeof req.at === "string" && typeof req.id === "string" && (!doc || Date.parse(req.at) > Date.parse(doc.at)) ? req : undefined;
+      const ageMin = doc ? Math.max(0, Math.round((now - dataAt(doc)) / 60_000)) : null;
+      const early = req && typeof req.at === "string" && typeof req.id === "string" && (!doc || Date.parse(req.at) > dataAt(doc)) ? req : undefined;
       return { frame: f, label: FRAME_LABEL[f], doc, every: formatTimeframe(cadence[f]), ageMin, due: ageMin == null || ageMin >= cadence[f] || !!early, ...(early ? { early } : {}) };
     }),
   );
 }
 
 /** Overwrite one document. Throws InputError on a bad frame or document. */
-export async function writeFrame(kv: Kv, a: { frame?: unknown; markdown?: unknown; reason?: unknown }, by: string, now: number): Promise<FrameDoc> {
+/** `data_as_of`: a past time, for a text whose data is older than its writing. Its age counts from there. */
+export function readAsOf(v: unknown, now: number): string | undefined {
+  if (v == null) return undefined;
+  const t = typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? Date.parse(v) : NaN;
+  if (!Number.isFinite(t) || t > now) throw new InputError("data_as_of must be a past time, such as <YYYY-MM-DD>T09:00:00Z");
+  return new Date(t).toISOString();
+}
+const dataAt = (d: FrameDoc) => Date.parse(d.asOf ?? d.at);
+
+export async function writeFrame(kv: Kv, a: { data_as_of?: unknown; frame?: unknown; markdown?: unknown; reason?: unknown }, by: string, now: number): Promise<FrameDoc> {
   if (!isFrame(a.frame)) throw new InputError(`frame must be one of ${FRAMES.join(", ")}`);
   if (typeof a.markdown !== "string") throw new InputError("markdown is required: the full document");
-  const bad = checkMarkdown(a.markdown);
-  if (bad) throw new InputError(bad);
+  const length = a.markdown.trim().length;
+  if (!length) throw new InputError("the document is empty");
+  if (length > FRAME_MAX_CHARS) throw new InputError(`the document is ${length} characters, over ${FRAME_MAX_CHARS}`);
   const reason = typeof a.reason === "string" ? a.reason.trim().replace(/\s+/g, " ").slice(0, 300) : "";
   if (!reason) throw new InputError("reason is required: one line on what changed");
-  const doc: FrameDoc = { frame: a.frame, markdown: a.markdown.trim() + "\n", reason, at: new Date(now).toISOString(), by: by.slice(0, 60) };
+  const asOf = readAsOf(a.data_as_of, now);
+  const doc: FrameDoc = { ...(asOf ? { asOf } : {}), frame: a.frame, markdown: a.markdown.trim() + "\n", reason, at: new Date(now).toISOString(), by: by.slice(0, 60) };
   await kv.set(frameKey(a.frame), doc);
   await kv.push(FRAME_HISTORY_KEY, { frame: doc.frame, reason: doc.reason, at: doc.at, by: doc.by, chars: doc.markdown.length }, FRAME_HISTORY_MAX);
   await bumpFrames(kv);
@@ -134,7 +146,7 @@ export async function writeFrame(kv: Kv, a: { frame?: unknown; markdown?: unknow
  * block's data passing SOURCE_STALE_MIN (stale). Rounding as readFrames/readSource round ageMin. Null: never by time. */
 export function framesDeadline(frames: readonly FrameView[], cadence: Record<Frame, number>, sources: readonly SourceView[], now: number): number | null {
   const times: number[] = [];
-  for (const f of frames) if (f.doc && !f.due) times.push(Date.parse(f.doc.at) + (cadence[f.frame] - 0.5) * 60_000);
+  for (const f of frames) if (f.doc && !f.due) times.push(dataAt(f.doc) + (cadence[f.frame] - 0.5) * 60_000);
   for (const s of sources) if (s.doc && !s.stale) times.push(Date.parse(s.doc.dataAsOf) + (SOURCE_STALE_MIN + 0.5) * 60_000);
   const next = times.filter((t) => Number.isFinite(t) && t > now);
   return next.length ? Math.min(...next) : null;
@@ -162,7 +174,7 @@ export function dueKeys(v: readonly FrameView[], cadence: Record<Frame, number>,
         : {
             frame: x.frame,
             key: `thesis:${x.frame}:${Math.floor(now / (cadence[x.frame] * 60_000))}`,
-            reason: `${x.label} thesis ${x.doc ? `last written ${x.ageMin}m ago` : "never written"}: rewrite due (every ${x.every})`,
+            reason: `${x.label} thesis ${x.doc ? `${x.doc.asOf ? "data from" : "last written"} ${x.ageMin}m ago` : "never written"}: rewrite due (every ${x.every})`,
           },
     );
 }

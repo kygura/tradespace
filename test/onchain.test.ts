@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryKv } from "../src/journal/store.ts";
-import { dueKeys, earlyKey, readFrames, writeFrame } from "../src/desk/frames.ts";
+import { checkResearch, earlyKeys, readResearch, writeResearch } from "../src/desk/research.ts";
 import { SizeHist, TakerFolder, takerOf, type WsTrade } from "../src/onchain/aggregate.ts";
 import { DEFAULT_ONCHAIN, onchainMode, parseOnchainConfig, type OnchainConfig } from "../src/onchain/config.ts";
 import { clusterOf, evaluate, excluded, usCashOpen, type Candidate, type Enrichment, type Fill, type Market } from "../src/onchain/detect.ts";
@@ -213,26 +213,22 @@ describe("record-only on the signal queue", () => {
     expect(alertItem(a, "record", earned).recordOnly).toBe(true);
     expect(alertItem({ ...a, severity: "low" }, "wake", earned).recordOnly).toBe(true);
   });
-  test("a strong alert against the LTF bias asks for an early LTF rewrite, only in wake mode", async () => {
+  test("a strong alert against the coin's own LTF bias asks for an early rewrite of it, only in wake mode", async () => {
     const kv = new MemoryKv(() => NOW);
-    const md = "# LTF\nBIAS BTC: short\n## Levels\n| level | kind | what |\n|---|---|---|\n| 92000 | resistance | fade |\n";
-    await writeFrame(kv, { frame: "ltf", markdown: md, reason: "test" }, "routine", NOW - 10 * M);
     const a = alert({ severity: "high", checks: ["whale_open", "fresh_wallet", "deposit_then_open"] });
     const earned = { ...cfg, wakeChecks: ["fresh_wallet" as const] };
+    const write = (coin: string, bias: string, at: number) => writeResearch(kv, checkResearch({ frame: "ltf", coin, bias, reason: "r", markdown: `Text ${at}.\n## Levels\n| Level | Price |\n| --- | --- |\n| high | 92000 |\n` }, [coin]), "routine", at, { px: null, atr: null });
+    // Another asset's bias, or none, asks for nothing.
+    await write("SOL", "short", NOW - 10 * M);
+    expect(await earlyLtf(kv, a, "wake", earned, NOW)).toBeNull();
+    await write(a.coin, "short", NOW - 10 * M);
     expect(await earlyLtf(kv, a, "record", earned, NOW)).toBeNull();
     expect(await earlyLtf(kv, a, "wake", cfg, NOW)).toBeNull();
     expect(await earlyLtf(kv, { ...a, side: "short" }, "wake", earned, NOW)).toBeNull();
-    const req = await earlyLtf(kv, a, "wake", earned, NOW);
-    expect(req?.reason).toMatch(/long against the short bias/);
-    const cadence = { htf: 240, ltf: 60 };
-    const v = await readFrames(kv, cadence, NOW + M);
-    const ltf = v.find((x) => x.frame === "ltf")!;
-    expect(ltf.due).toBe(true);
-    expect(dueKeys(v, cadence, NOW + M).find((x) => x.frame === "ltf")!.key).toBe(`thesis:ltf:early:${a.id}`);
-    // A rewrite after the request clears it.
-    await writeFrame(kv, { frame: "ltf", markdown: md, reason: "rewritten" }, "routine", NOW + 2 * M);
-    expect((await readFrames(kv, cadence, NOW + 3 * M)).find((x) => x.frame === "ltf")!.due).toBe(false);
-    expect(await kv.get(earlyKey("ltf"))).toMatchObject({ id: a.id });
+    expect((await earlyLtf(kv, a, "wake", earned, NOW))?.reason).toMatch(/long against the short bias/);
+    expect(earlyKeys(await readResearch(kv)).map((x) => x.key)).toEqual([`thesis:${a.coin}:ltf:early:${a.id}`]);
+    await write(a.coin, "long", NOW + 2 * M);
+    expect(earlyKeys(await readResearch(kv))).toEqual([]);
   });
 });
 

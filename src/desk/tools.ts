@@ -84,7 +84,7 @@ export interface DeskCtx {
   events?: () => Promise<CalEvent[]>;
   /** Entry quality (quality.ts): level anchoring, anti-chase, confidence and rungs. Absent: off. */
   quality?: QualityCfg | null;
-  /** The thesis documents, raw markdown: LTF, HTF, then the desk's THESIS.md. */
+  /** Each asset's research (research.ts researchDocs: LTF, then HTF), then the desk's THESIS.md. */
   thesisDocs?: () => string[];
   /** The desk journal's recent lines (BIAS lines). */
   journalTail?: () => string;

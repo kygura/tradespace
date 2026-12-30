@@ -25,7 +25,7 @@ A 4h close above 92K with OI rising.
 `;
 
 describe("thesis documents", () => {
-  test("a document needs a Levels table; empty and oversize are refused", () => {
+  test("an asset's text needs a Levels table; empty and oversize are refused", () => {
     expect(checkMarkdown(DOC)).toBeNull();
     expect(checkMarkdown("")).toContain("empty");
     expect(checkMarkdown("## Bias\nlong")).toContain("Levels");
@@ -33,15 +33,15 @@ describe("thesis documents", () => {
     expect(checkMarkdown("## Levels\n| a |\n| 1 |\n" + "x".repeat(8100))).toContain("over");
   });
 
-  test("cadence comes from timeframes; defaults 4h and 1h, a bad value keeps the default", () => {
-    expect(frameCadence({})).toEqual({ htf: 240, ltf: 60 });
+  test("cadence comes from timeframes; defaults 1d and 4h, a bad value keeps the default", () => {
+    expect(frameCadence({})).toEqual({ htf: 1440, ltf: 240 });
     expect(frameCadence({ DESK_HTF_EVERY: "1d", DESK_LTF_EVERY: "30m" })).toEqual({ htf: 1440, ltf: 30 });
-    expect(frameCadence({ DESK_LTF_EVERY: "soon" }).ltf).toBe(60);
+    expect(frameCadence({ DESK_LTF_EVERY: "soon" }).ltf).toBe(240);
   });
 
   test("written once, read back, due again after its cadence; history kept", async () => {
     const kv = new MemoryKv();
-    const cad = frameCadence({});
+    const cad = frameCadence({ DESK_HTF_EVERY: "4h", DESK_LTF_EVERY: "1h" });
     let v = await readFrames(kv, cad, NOW);
     expect(v.map((x) => [x.frame, x.due, x.doc])).toEqual([["htf", true, null], ["ltf", true, null]]);
     await writeFrame(kv, { frame: "htf", markdown: DOC, reason: "lost 92K on the 4h" }, "agent", NOW);
@@ -55,14 +55,14 @@ describe("thesis documents", () => {
   test("bad writes are input errors and change nothing", async () => {
     const kv = new MemoryKv();
     await expect(writeFrame(kv, { frame: "weekly", markdown: DOC, reason: "x" }, "agent", NOW)).rejects.toBeInstanceOf(InputError);
-    await expect(writeFrame(kv, { frame: "ltf", markdown: "## Bias\nlong", reason: "x" }, "agent", NOW)).rejects.toBeInstanceOf(InputError);
+    await expect(writeFrame(kv, { frame: "ltf", markdown: " ", reason: "x" }, "agent", NOW)).rejects.toBeInstanceOf(InputError);
     await expect(writeFrame(kv, { frame: "ltf", markdown: DOC, reason: " " }, "agent", NOW)).rejects.toBeInstanceOf(InputError);
     expect((await readFrames(kv, frameCadence({}), NOW))[1]!.doc).toBeNull();
   });
 
   test("one wake key per frame per cadence window; the snapshot text has no age, so it is stable between writes", async () => {
     const kv = new MemoryKv();
-    const cad = frameCadence({});
+    const cad = frameCadence({ DESK_HTF_EVERY: "4h", DESK_LTF_EVERY: "1h" });
     await writeFrame(kv, { frame: "htf", markdown: DOC, reason: "lost 92K" }, "agent", NOW - 300 * MIN);
     const a = await readFrames(kv, cad, NOW);
     const b = await readFrames(kv, cad, NOW + 20 * MIN);
@@ -92,7 +92,7 @@ describe("the agent routes", async () => {
     expect(((await w.json()) as { by: string }).by).toBe("agent");
     const r = (await (await call("/api/v1/frames")).json()) as { frames: Array<{ frame: string; doc: { reason: string } | null }> };
     expect(r.frames.find((x) => x.frame === "ltf")!.doc!.reason).toBe("the 1h plan after the CPI print");
-    expect((await call("/api/v1/frames/ltf", { method: "PUT", json: { markdown: "no levels", reason: "x" } })).status).toBe(400);
+    expect((await call("/api/v1/frames/ltf", { method: "PUT", json: { markdown: "", reason: "x" } })).status).toBe(400);
     expect((await call("/api/v1/frames/weekly", { method: "PUT", json: { markdown: DOC, reason: "x" } })).status).toBe(400);
   });
 });
@@ -131,7 +131,7 @@ describe("the Glassnode source block", async () => {
 
   test("a new week asks for an early HTF rewrite once; the same week again does not", async () => {
     const kv = new MemoryKv();
-    const cad = frameCadence({});
+    const cad = frameCadence({ DESK_HTF_EVERY: "4h", DESK_LTF_EVERY: "1h" });
     await writeFrame(kv, { frame: "htf", markdown: DOC, reason: "before the report" }, "agent", NOW - 10 * MIN);
     expect((await readFrames(kv, cad, NOW))[0]!.due).toBe(false);
     await writeSource(kv, WEEK, "agent", NOW);

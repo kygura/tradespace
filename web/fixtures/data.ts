@@ -154,7 +154,7 @@ const today = (old = false): TodayFeed => {
   }
 }
 
-const HTF = `**Read.** Bitcoin has spent three weeks between ${at('BTC', -5)} and ${at('BTC', 6)}. The lower half is where buyers have shown up.
+const BTC_HTF = `**Read.** Bitcoin has spent three weeks between ${at('BTC', -5)} and ${at('BTC', 6)}. The lower half is where buyers have shown up.
 
 **Up**
 - A daily close over ${at('BTC', 6)} opens the next range.
@@ -168,7 +168,7 @@ const HTF = `**Read.** Bitcoin has spent three weeks between ${at('BTC', -5)} an
 | Middle | ${at('BTC', 0.5)} | Most volume |
 | Range low | ${at('BTC', -5)} | Three bounces |
 `
-const LTF = `**Read.** BIAS flat, size down. The last day made higher lows. Longs are paying a little more than usual.
+const BTC_LTF = `**Read.** The last day made higher lows. Longs are paying a little more than usual.
 
 - Long from ${at('BTC', -1)} with the stop under ${at('BTC', -2.4)}.
 - Nothing to short until ${at('BTC', 3)}.
@@ -177,9 +177,41 @@ const LTF = `**Read.** BIAS flat, size down. The last day made higher lows. Long
 | --- | --- |
 | Invalidation below | ${at('BTC', -2.4)} |
 `
+const HTF = `Central banks are done for the year and the next jobs report is ten days out. Exchange balances fell for a third week.
+
+- Funding is close to zero on most coins.
+- Coins and US stocks have moved together since the last rate decision.
+`
+const LTF = `A quiet session, with volume a third under its monthly average. No scheduled number today.
+
+- Longs pay a little on ETH and SOL, shorts pay on HYPE.
+`
+const ETH_HTF = `Ether has led Bitcoin for two weeks and pulled back on falling volume.
+
+## Levels
+| Level | Price | What happens |
+| --- | --- | --- |
+| Pullback low | ${at('ETH', -4)} | A daily close under it ends the move |
+| Last high | ${at('ETH', 5)} | Sellers twice |
+`
+const SOL_HTF = `Solana is in the middle of its range, and neither edge is close.
+
+## Levels
+| Level | Price | What happens |
+| --- | --- | --- |
+| Range low | ${at('SOL', -9)} | Three bounces |
+| Range high | ${at('SOL', 8)} | Two rejections |
+`
+const text = (bias: 'long' | 'short' | 'flat', markdown: string, reason: string, writtenH: number, checkedH: number) => ({ bias, markdown, reason, at: ago(writtenH * H), checked: ago(checkedH * H), counts: true })
+const none = { htf: null, ltf: null }
+const RESEARCH: Record<string, AssetInfo['research']> = {
+  BTC: { htf: text('short', BTC_HTF, 'The weekly close failed at the range high.', 70, 5), ltf: text('long', BTC_LTF, 'Higher low on the 1h.', 3, 3) },
+  ETH: { htf: text('long', ETH_HTF, 'The pullback held.', 30, 8), ltf: null },
+  SOL: { htf: text('flat', SOL_HTF, 'Back to the middle of the range.', 50, 20), ltf: null },
+}
 const frames = (empty: boolean): FrameView[] => [
-  { frame: 'htf', label: 'HTF (1d / 4h)', every: '4h', due: empty, ageMin: empty ? null : 95, doc: empty ? null : { frame: 'htf', markdown: HTF, reason: 'The weekly close held the range low.', at: ago(95 * 60_000), by: 'routine' } },
-  { frame: 'ltf', label: 'LTF (1h / 15m)', every: '1h', due: true, ageMin: empty ? null : 130, doc: empty ? null : { frame: 'ltf', markdown: LTF, reason: 'Higher low on the 1h.', at: ago(130 * 60_000), by: 'routine' } },
+  { frame: 'htf', label: 'HTF (1d / 4h)', every: '1d', due: empty, ageMin: empty ? null : 95, doc: empty ? null : { frame: 'htf', markdown: HTF, reason: 'A third week of falling exchange balances.', at: ago(95 * 60_000), by: 'routine' } },
+  { frame: 'ltf', label: 'LTF (1h / 15m)', every: '4h', due: true, ageMin: empty ? null : 260, doc: empty ? null : { frame: 'ltf', markdown: LTF, reason: 'The session opened quietly.', at: ago(260 * 60_000), by: 'routine' } },
 ]
 
 const setups = (): SetupEntry[] =>
@@ -510,16 +542,16 @@ const btcPlans = (): GoalView[] => {
 const plans = () => [planView(), ...btcPlans()]
 const stories = (coin: string): AssetInfo['narratives'] =>
   [
-    { slug: 'demo-jobs', title: 'The jobs report comes in hot', ifYes: 'down' as const, by: day(-10 * D), open: true, on: ['BTC', 'ETH'] },
+    { slug: 'demo-jobs', title: 'The jobs report comes in hot', ifYes: 'down' as const, note: 'A hot number has moved it more than stocks at the last two reports.', by: day(-10 * D), open: true, on: ['BTC', 'ETH'] },
     { slug: 'demo-custody', title: 'A big custodian moves its coins', ifYes: 'up' as const, by: day(-2 * D), open: true, on: ['BTC'] },
     { slug: 'demo-expiry', title: 'The quarterly options expiry pins the price', ifYes: 'down' as const, by: day(-4 * D), open: true, on: ['BTC', 'ETH'] },
     { slug: 'demo-court', title: 'The regulator answers the injunction', ifYes: 'up' as const, by: day(-8 * D), open: true, on: ['HYPE'] },
   ].flatMap(({ on, ...n }) => (on.includes(coin) ? [n] : []))
 const assets = (): AssetInfo[] => [
-  { coin: 'BTC', views: { htf: 'short', ltf: 'long' }, narratives: stories('BTC'), thesis: 'long', trade: { side: 'long', positionId: id('p-btc'), plan: { id: id('plan-btc-long'), title: 'Buy the held low' } } },
-  { coin: 'ETH', views: { htf: 'long', ltf: null }, narratives: stories('ETH'), thesis: null, trade: { side: 'long', positionId: id('p'), plan: { id: id('plan'), title: 'Long ETH over two months' } } },
-  { coin: 'HYPE', views: { htf: null, ltf: null }, narratives: stories('HYPE'), thesis: null, trade: null },
-  { coin: 'SOL', views: { htf: 'flat', ltf: null }, narratives: [], thesis: null, trade: null },
+  { coin: 'BTC', views: { htf: 'short', ltf: 'long' }, research: RESEARCH.BTC!, narratives: stories('BTC'), thesis: 'long', trade: { side: 'long', positionId: id('p-btc'), plan: { id: id('plan-btc-long'), title: 'Buy the held low' } } },
+  { coin: 'ETH', views: { htf: 'long', ltf: null }, research: RESEARCH.ETH!, narratives: stories('ETH'), thesis: null, trade: { side: 'long', positionId: id('p'), plan: { id: id('plan'), title: 'Long ETH over two months' } } },
+  { coin: 'HYPE', views: { htf: null, ltf: null }, research: none, narratives: stories('HYPE'), thesis: null, trade: null },
+  { coin: 'SOL', views: { htf: 'flat', ltf: null }, research: RESEARCH.SOL!, narratives: [], thesis: null, trade: null },
 ]
 const board = (empty: boolean): Board => ({
   at: ago(0), views: frames(empty), assets: empty ? [] : assets(), setups: empty ? [] : inbox().items, plans: empty ? [] : plans(), drafts: empty ? [] : [draftView()],
@@ -678,7 +710,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     }
     case '/api/today': return empty ? ({ source: 'redis', runs: [], settings: null } satisfies TodayFeed) : today(old)
     case '/api/board': return old ? undefined : board(empty)
-    case '/api/frames': return { frames: frames(empty) }
+    case '/api/frames': return { frames: frames(empty), assets: empty ? {} : RESEARCH }
     case '/api/setups': {
       const items = empty ? [] : setupRows((url.searchParams.get('state') ?? 'live') as SetupState)
       return { items, live: 1, more: false }

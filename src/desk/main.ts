@@ -39,6 +39,7 @@ import { deciderFromEnv } from "./decider.ts";
 import { hlPerp, hlRange, forcedFromKv, inboxCfg, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
 import { createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger, type UpkeepAlert } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
+import { earlyKeys, readResearch, researchDocs, researchRules, researchText } from "./research.ts";
 import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText } from "./frames.ts";
 import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, type ReportCache } from "./reports.ts";
 import { chainEveryMin, chainText, readChain, type ChainDoc } from "../chain/index.ts";
@@ -262,19 +263,20 @@ export async function syncAccounts(d: Pick<Desk, "env" | "accounts" | "propr" | 
   if (d.kv && !d.inspect) await writeRoster(d.kv, d.accounts, d.ctx.now()).catch((e) => d.ctx.journal(`account roster not saved (${String((e as Error).message).slice(0, 200)})`));
 }
 
-/** The HTF / LTF thesis documents (frames.ts) as last read: the text every wake's snapshot carries and the rewrites due. */
-export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Raw markdown, LTF first. */ docs?: string[]; /** The Glassnode report files (reports.ts). */ reports?: ReportCache; /** The on-chain document (src/chain), re-read at most every CHAIN_READ_EVERY_MS. */ chain?: { doc: ChainDoc | null; readAt: number } }
+/** The shared HTF / LTF documents (frames.ts) and each asset's research (research.ts) as last read: the text every wake's snapshot carries, what the level reader reads, and what may wake the routine. */
+export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Each asset's research, LTF first. */ docs?: string[]; /** The Glassnode report files (reports.ts). */ reports?: ReportCache; /** The on-chain document (src/chain), re-read at most every CHAIN_READ_EVERY_MS. */ chain?: { doc: ChainDoc | null; readAt: number } }
 
 /** desk:chain changes every CHAIN_EVERY (4h): a 15m re-read is plenty. */
 export const CHAIN_READ_EVERY_MS = 15 * 60_000;
 
-/** Routine mode: re-read both documents from the store. A failed read keeps the last copy. */
+/** Routine mode: re-read them from the store. A failed read keeps the last copy. */
 export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">, c: FramesCache): Promise<void> {
   if (!d.kv || d.cfg.decider !== "routine") return;
   const cadence = frameCadence(d.env);
   const now = d.ctx.now();
-  const v = await readFrames(d.kv, cadence, now).catch(() => null);
-  if (!v) return;
+  const [v, own] = await Promise.all([readFrames(d.kv, cadence, now), readResearch(d.kv)]).catch(() => [null, null] as const);
+  if (!v || !own) return;
+  const rules = researchRules(d.env);
   // The Glassnode report: the newer of the stored block (PUT /api/v1/frames/glassnode) and the repo's report files.
   c.reports ??= { latest: null, checkedAt: 0 };
   const file = await latestReport(d.env, d.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now, c.reports).catch(() => null);
@@ -282,9 +284,9 @@ export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">,
   const src = newerSource(stored, reportView(file, now));
   const fileErr = file?.error ? `\nglassnode report ${file.name} skipped: ${file.error}` : "";
   if (!c.chain || now - c.chain.readAt >= CHAIN_READ_EVERY_MS) c.chain = { doc: await readChain(d.kv).catch(() => c.chain?.doc ?? null), readAt: now };
-  c.text = `${framesText(v)}\n${sourcesText([src])}${fileErr}\n${chainText(c.chain.doc, now, chainEveryMin(d.env), src.doc)}`;
-  c.docs = ["ltf", "htf"].flatMap((f) => v.find((x) => x.frame === f)?.doc?.markdown ?? []);
-  c.due = dueKeys(v, cadence, now);
+  c.text = `${researchText(own, rules, now)}\n${framesText(v)}\n${sourcesText([src])}${fileErr}\n${chainText(c.chain.doc, now, chainEveryMin(d.env), src.doc)}`;
+  c.docs = researchDocs(own, rules, now);
+  c.due = [...dueKeys(v, cadence, now), ...earlyKeys(own)];
   const early = reportEarlyKey(src, v.find((x) => x.frame === "htf")?.doc?.at ?? null);
   if (early && !c.due.some((x) => x.key.startsWith("thesis:htf:"))) c.due.push(early);
 }
@@ -590,7 +592,9 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
       Object.assign(d.cfg, { moveAtr: tuning.moveAtr, nearAtr: tuning.nearAtr, maxIdleMin: tuning.maxIdleMin });
       const held = new Set(heldCoins(states));
       const windows = (await gateFor(d.ctx, "", radar)).windows;
-      const levels = thesisLevels(d.ctx.thesisDocs?.().join("\n\n") ?? "", mids);
+      // Every asset has levels of its own now. Only these coins' may start a run: Bitcoin, what is held, and what the scan likes.
+      const near = new Set(["BTC", ...held, ...(radar?.ideas ?? []).map((x) => x.coin)]);
+      const levels = thesisLevels(d.ctx.thesisDocs?.().join("\n\n") ?? "", mids).filter((l) => near.has(l.coin));
       const w = deskWakes({ now: cur.at, windows, held, levels, mids, atr, tuning, armed, seen: d.spend.state.seen });
       const view = narrativeView(await (d.ctx.narratives?.() ?? Promise.resolve([])).catch(() => []));
       w.extra.push(...(narrativeFlips(wk.narr, view, held) as never[]));
@@ -627,7 +631,7 @@ export const deskMode = (d: Desk) =>
   : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
   : d.cfg.decider === "api" ? "rules-only (DESK_DECIDER=api but no ANTHROPIC_API_KEY)" : "rules-only";
 
-/** What a tick needs: the HTF / LTF documents the routine writes (refreshed each poll) and THESIS.md, the API
+/** What a tick needs: the documents and the research the routine writes (refreshed each poll) and THESIS.md, the API
  * decider's (update_thesis). */
 async function deskDeps(d: Desk, frames: FramesCache, once: boolean) {
   await refreshFrames(d, frames);

@@ -43,7 +43,7 @@ describe('the Plans page', () => {
     expect(keys(sortBoard(board({ setups: [setup('a')] }), sized).assets[0]!.views[1]!.rows).sort()).toEqual(['a', 'log-2'])
   })
   test('a coin with something for the owner comes first; one with only a narrative is kept apart', () => {
-    const info = (coin: string) => ({ coin, views: { htf: null, ltf: null }, narratives: [], thesis: null, trade: null })
+    const info = (coin: string) => ({ coin, views: { htf: null, ltf: null }, research: { htf: null, ltf: null }, narratives: [], thesis: null, trade: null })
     const b = sortBoard(board({ assets: ['BTC', 'ETH', 'HYPE'].map(info), setups: [setup('a')], plans: [plan('asks', {}, [{ id: 'o', text: 'Run it longer.', chosen: false }])] }))
     expect(b.assets.map((a) => a.coin)).toEqual(['ETH', 'BTC'])
     expect(b.quiet.map((a) => a.coin)).toEqual(['HYPE'])
@@ -51,7 +51,7 @@ describe('the Plans page', () => {
   test('plans that would open while another has the coin say what they wait for, whichever way they go; the one in it does not', () => {
     const opens = (id: string, over: Row = {}) => ({ ...plan(id, over), nodes: [{ id: 'n1', options: [], checks: [] }, step('n2', 'Start', { step: { do: { act: 'open' }, wait_days: 0 } })] })
     const trade = { side: 'long', positionId: 'x', plan: { id: 'in', title: 'Buy the low' } }
-    const assets = [{ coin: 'ETH', views: { htf: null, ltf: null }, narratives: [{ slug: 'hot-jobs', title: 'Jobs come in hot', ifYes: 'down', by: null, open: true }], thesis: null, trade }]
+    const assets = [{ coin: 'ETH', views: { htf: null, ltf: null }, research: { htf: null, ltf: null }, narratives: [{ slug: 'hot-jobs', title: 'Jobs come in hot', ifYes: 'down', by: null, open: true }], thesis: null, trade }]
     const { rows } = on(sortBoard(board({ assets, plans: [plan('in', { positionId: 'x' }), opens('up'), opens('down', { side: 'short', narratives: ['hot-jobs', 'gone-one'] })] })), 'ETH').views[0]!
     expect(rows.map((r) => [r.key, r.held]).sort()).toEqual([['down', 'Waits for “Buy the low” to be out of its trade.'], ['in', undefined], ['up', 'Waits for “Buy the low” to be out of its trade.']])
     expect(rows.find((r) => r.key === 'down')!.from).toEqual(['Jobs come in hot', 'gone one'])

@@ -7,6 +7,7 @@ import type { CycleHistory } from '../../../src/cycle/history.ts'
 import type { VerdictsView } from '../../../src/verdicts/read.ts'
 import type { CalibrationReport, ForcedView, ManualSetup } from './timing'
 import type { FrameView } from '../../../src/desk/frames.ts'
+import type { AssetResearch } from '../../../src/desk/research.ts'
 import type { SetupEntry } from '../../../src/desk/setups.ts'
 import type { CheckerScore } from '../../../src/desk/plan.ts'
 import type { CasesView, CaseView } from '../../../src/desk/cases.ts'
@@ -297,10 +298,11 @@ export const levelsApi = {
   get: (coin: string) => api<ChartLevelsView>(`/api/levels?coin=${encodeURIComponent(coin)}`),
 }
 
-/** The desk's HTF and LTF thesis documents (src/desk/frames.ts), written by the routine. */
+/** The shared HTF and LTF documents (src/desk/frames.ts) and each asset's research (src/desk/research.ts; an older server sends
+ * none), written by the routine. */
 export type { FrameView }
 export const framesApi = {
-  read: () => api<{ frames: FrameView[] }>('/api/frames'),
+  read: () => api<{ frames: FrameView[]; assets?: Record<string, AssetResearch> }>('/api/frames'),
 }
 
 export const research = {
