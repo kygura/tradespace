@@ -103,6 +103,22 @@ const sizedRow = (s: SetupRow): Row => ({
 
 const order = (a: Row, b: Row) => a.rank - b.rank || SLOWEST.indexOf(a.chart ?? '15m') - SLOWEST.indexOf(b.chart ?? '15m') || (a.at < b.at ? 1 : -1)
 
+const TREND = { up: 'Up', down: 'Down', sideways: 'Sideways' } as const
+const spot = (at: number) => (at >= 80 ? 'near the top of' : at >= 60 ? 'in the upper half of' : at > 40 ? 'in the middle of' : at > 20 ? 'in the lower half of' : 'near the bottom of')
+/** What the last run measured on a coin, in words: price, trend, funding and open interest, and where each side is forced out. */
+export function dataWords(d: NonNullable<AssetInfo['data']>): string {
+  const { px: now, range: r, trend: t, forced: f } = d
+  const month = now != null && r ? (now - r.month.lo) / (r.month.hi - r.month.lo || 1) : null
+  const out = [f?.longs != null && `longs near ${px(f.longs)}`, f?.shorts != null && `shorts near ${px(f.shorts)}`].filter(Boolean).join(', ')
+  return [
+    now != null && `Price ${px(now)}${month == null ? '' : `, ${spot(month * 100)} its 30-day range`}.`,
+    t && (t['1d'] === t['4h'] ? `${TREND[t['1d']]} on the daily and the 4h.` : `${TREND[t['1d']]} on the daily, ${t['4h']} on the 4h.`),
+    d.funding != null && (Math.abs(d.funding) < 0.05 ? 'Funding is flat.' : `${d.funding > 0 ? 'Longs' : 'Shorts'} pay ${Math.abs(d.funding).toFixed(1)}% a year.`),
+    d.oiDay != null && (Math.abs(d.oiDay) < 0.05 ? 'Open positions are unchanged in a day.' : `Open positions ${d.oiDay > 0 ? 'up' : 'down'} ${Math.abs(d.oiDay).toFixed(1)}% in a day.`),
+    out && `Estimated liquidations: ${out}.`,
+  ].filter(Boolean).join(' ')
+}
+
 export interface Asset {
   coin: string
   info?: AssetInfo
@@ -114,7 +130,7 @@ export interface Asset {
   alone: WaitingRow[]
 }
 export interface Sorted {
-  /** The coins with something live, the ones that need the owner first. */
+  /** The coins with something live: Bitcoin, then the ones that need the owner. */
   assets: Asset[]
   /** The coins the desk only has a narrative or a thesis on. */
   quiet: AssetInfo[]
@@ -129,8 +145,9 @@ export function sortBoard(b: Board, sized: readonly SetupRow[] = []): Sorted {
   const live = rows.filter((r) => r.rank < 4)
   const taken = new Set(plans.filter((r) => r.rank < 4).flatMap((r) => r.waiting.map((w) => w.id)))
   const alone = b.waiting.filter((w) => !taken.has(w.id))
-  // `live` is in the page's order, so a coin comes where its first row does.
-  const coins = [...new Set([...live.map((r) => r.coin), ...alone.map((w) => w.coin)])]
+  // Bitcoin first, since every other coin is read beside it. Then `live` is in the page's order: a coin comes where its first row does.
+  const first = (a: string, c: string) => Number(c === 'BTC') - Number(a === 'BTC')
+  const coins = [...new Set([...live.map((r) => r.coin), ...alone.map((w) => w.coin)])].sort(first)
   return {
     assets: coins.map((coin) => ({
       coin, info: infos.get(coin),
@@ -138,7 +155,7 @@ export function sortBoard(b: Board, sized: readonly SetupRow[] = []): Sorted {
       loose: live.filter((r) => r.coin === coin && !r.chart),
       alone: alone.filter((w) => w.coin === coin),
     })),
-    quiet: b.assets.filter((a) => !coins.includes(a.coin)),
+    quiet: b.assets.filter((a) => !coins.includes(a.coin)).sort((x, y) => first(x.coin, y.coin)),
     over: rows.filter((r) => r.rank === 4).sort((x, y) => (x.at < y.at ? 1 : -1)),
   }
 }

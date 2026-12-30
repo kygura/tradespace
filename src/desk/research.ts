@@ -36,7 +36,7 @@ export type ResearchDoc = Record<string, Partial<Record<Frame, Research>>>;
 /** One text as the page and the models read it. `counts`: it is young enough for its bias to be used. */
 export type ResearchView = Pick<Research, "bias" | "markdown" | "reason" | "at" | "checked" | "asOf"> & { counts: boolean };
 
-/** Minutes after which a text is due again though nothing moved, and how many come due in one run. */
+/** Minutes after which a text is due again though nothing moved, and how many of those that are only old or never written one run takes. */
 export interface ResearchRules { every: Record<Frame, number>; perRun: number }
 /** The chart whose ATR measures a move, and how many of them make a text due. Checked on 30 days of candles for 15 of the
  * watch's markets (docs/setups.md): about two texts a market a day, both views together. */
@@ -138,6 +138,8 @@ export interface DueIn {
   /** Live prices; one that couldn't be read is null and says nothing. */
   marks: Readonly<Record<string, number | null>>;
   narratives: readonly Narrative[];
+  /** The crypto assets. Bitcoin's view is an input to theirs, and to no stock's or index's. */
+  crypto?: ReadonlySet<string>;
   /** When the newest on-chain report was stored. It is about BTC. */
   report?: string | null;
   rules: ResearchRules;
@@ -145,13 +147,22 @@ export interface DueIn {
 }
 export interface Due { coin: string; frame: Frame; why: string; live: boolean; was: Research | null }
 
-const REPORT_COIN = "BTC";
+/** The asset the on-chain report is about, and whose view the other crypto assets' research reads. */
+export const LEAD = "BTC";
 const later = (iso: string | null | undefined, than: string) => !!iso && Date.parse(iso) > Date.parse(than);
 
-/** Why one text is due, or null while nothing has changed since it was last checked. */
-function reasonFor(i: DueIn, coin: string, f: Frame): string | null {
+/** Why one text is due, or null while nothing has changed since it was last checked. `changed`: something happened, so it
+ * doesn't wait for a later run. */
+function reasonFor(i: DueIn, coin: string, f: Frame): { why: string; changed: boolean } | null {
+  const why = changeOn(i, coin, f);
+  if (why) return { why, changed: true };
   const r = i.doc[coin]?.[f];
-  if (!r) return "never written";
+  if (!r) return { why: "never written", changed: false };
+  return minutesSince(r.checked, i.now) >= i.rules.every[f] ? { why: `last checked ${Math.floor(minutesSince(r.checked, i.now) / 60)} hours ago`, changed: false } : null;
+}
+function changeOn(i: DueIn, coin: string, f: Frame): string | null {
+  const r = i.doc[coin]?.[f];
+  if (!r) return null;
   if (r.early && later(r.early.at, r.checked)) return r.early.reason;
   const px = i.marks[coin];
   if (px && r.px && r.atr && Math.abs(px - r.px) >= MOVE[f].atrs * r.atr) return `price ${px > r.px ? "up" : "down"} ${(Math.abs(px / r.px - 1) * 100).toFixed(1)}% since it was checked, ${(Math.abs(px - r.px) / r.atr).toFixed(1)} normal ${MOVE[f].chart} bars`;
@@ -159,22 +170,25 @@ function reasonFor(i: DueIn, coin: string, f: Frame): string | null {
     if (!n.assets.some((a) => a.symbol === coin)) continue;
     if (n.status === "open" ? later(n.history[0]?.at, r.checked) : later(n.resolvedAt ?? n.history.at(-1)?.at, r.checked)) return `the narrative ${n.slug} ${n.status === "open" ? "opened" : "is over"}`;
   }
-  if (f === "htf" && coin === REPORT_COIN && later(i.report, r.checked)) return "a new on-chain report";
-  if (minutesSince(r.checked, i.now) >= i.rules.every[f]) return `last checked ${Math.floor(minutesSince(r.checked, i.now) / 60)} hours ago`;
+  if (f === "htf" && coin === LEAD && later(i.report, r.checked)) return "a new on-chain report";
+  if (coin !== LEAD && i.crypto?.has(coin) && i.live.has(coin) && later(i.doc[LEAD]?.[f]?.at, r.checked)) return `Bitcoin's ${f.toUpperCase()} view was rewritten`;
   return null;
 }
 
-/** The texts this run should write, and how many wait for the next one. Asked for early first, then assets with something
- * live, then the ones never written, then the oldest. */
+/** The texts this run should look at in full, and how many wait for the next one. Every one where something happened, and
+ * `perRun` of those that are only old or never written. Asked for early first, then Bitcoin, since the others read it, then
+ * assets with something live, then the ones never written, then the oldest. */
 export function researchDue(i: DueIn): { due: Due[]; waiting: number } {
-  const all = i.coins.flatMap((coin) => FRAMES.flatMap((frame): Due[] => {
-    const why = reasonFor(i, coin, frame);
-    return why ? [{ coin, frame, why, live: i.live.has(coin), was: i.doc[coin]?.[frame] ?? null }] : [];
+  const all = i.coins.flatMap((coin) => FRAMES.flatMap((frame): Array<Due & { changed: boolean }> => {
+    const r = reasonFor(i, coin, frame);
+    return r ? [{ coin, frame, ...r, live: i.live.has(coin), was: i.doc[coin]?.[frame] ?? null }] : [];
   }));
-  const rank = (d: Due) => (d.was?.early && later(d.was.early.at, d.was.checked) ? 0 : d.live ? 1 : 2);
+  const rank = (d: Due) => (d.was?.early && later(d.was.early.at, d.was.checked) ? 0 : d.coin === LEAD ? 1 : d.live ? 2 : 3);
   const age = (d: Due) => (d.was ? Date.parse(d.was.checked) : 0);
   all.sort((a, b) => rank(a) - rank(b) || age(a) - age(b));
-  return { due: all.slice(0, i.rules.perRun), waiting: Math.max(0, all.length - i.rules.perRun) };
+  let room = i.rules.perRun;
+  const due = all.filter((d) => d.changed || room-- > 0);
+  return { due: due.map(({ changed: _c, ...d }) => d), waiting: all.length - due.length };
 }
 
 /** Early requests wake the routine, each once. Everything else rides with the next run. */
@@ -197,6 +211,62 @@ const named = (coin: string, md: string) => {
 /** The texts that count, as the desk's code reads levels and the bias: LTF first, the bias from its field. */
 export const researchDocs = (d: ResearchDoc, rules: ResearchRules, now: number): string[] =>
   (["ltf", "htf"] as const).flatMap((f) => Object.entries(d).flatMap(([coin, x]) => (x[f] && counts(x[f], f, rules, now) ? [`${coin}: BIAS ${x[f].bias}\n${named(coin, x[f].markdown)}`] : [])));
+
+/** What would change the bias, from the text's own `Flips it` section. All of its words, on one line: a condition is never cut. */
+const flipsOf = (lines: readonly string[]): string => {
+  const depth = (l: string) => /^#+/.exec(l)?.[0].length ?? 0;
+  const from = lines.findIndex((l) => /^#+\s*flips it\b/i.test(l));
+  if (from < 0) return "";
+  const to = lines.findIndex((l, i) => i > from && depth(l) > 0 && depth(l) <= depth(lines[from]!));
+  const parts: string[] = [];
+  let open = false; // the last line can go on in this one: a sentence wrapped over two lines stays one
+  for (const l of lines.slice(from + 1, to < 0 ? undefined : to)) {
+    const row = l.startsWith("|"), item = /^(?:#+|[-*]|\d+[.)])\s+/.test(l);
+    if (!l || /^[\s|:-]+$/.test(l)) { open = false; continue; }
+    const words = row ? l.split("|").map((c) => c.trim()).filter(Boolean).join(" ") : l.replace(/^(?:#+|[-*])\s+/, "");
+    if (open && !row && !item) parts[parts.length - 1] += ` ${words}`;
+    else parts.push(words);
+    open = !row && !l.startsWith("#");
+  }
+  return squash(parts.map((x, i) => (i === parts.length - 1 || /[.!?:;]$/.test(x) ? x : `${x};`)).join(" "));
+};
+
+/** One text in short, for a run to hold against new data: the bias, its first sentence, its levels and what happens at each, and what
+ * would flip it. */
+export function researchShort(r: ResearchView): string {
+  const lines = r.markdown.split("\n").map((l) => l.trim());
+  const first = lines.find((l) => l && !/^[#|>]/.test(l))?.replace(/^[-*]\s+/, "") ?? "";
+  const says = /^.{1,240}?[.!?](?=\s|$)/.exec(first)?.[0] ?? first.slice(0, 240);
+  const from = lines.findIndex((l) => /^#+\s*levels\b/i.test(l));
+  const to = lines.findIndex((l, i) => i > from && l.startsWith("#"));
+  const rows = from < 0 ? [] : lines.slice(from + 1, to < 0 ? undefined : to).filter((l) => l.startsWith("|") && !/^[\s|:-]+$/.test(l)).slice(1);
+  const levels = rows.map((l) => l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()).filter(Boolean).join(" ").slice(0, 120));
+  const flips = flipsOf(lines);
+  return `${r.bias}${r.counts ? "" : " (too old to count)"}, checked ${r.checked.slice(0, 16)}Z. ${says}${levels.length ? ` Levels: ${levels.join("; ")}` : ""}${flips ? `${levels.length ? "." : ""} Flips it: ${flips}` : ""}`;
+}
+
+export interface CheckInput { same?: unknown; changed?: unknown }
+/** A run's answer on every asset at once: the ones its data leaves as they are, and the texts it changes, with why. Assets it
+ * says nothing about come back as `missing`. */
+export function checkAnswer(a: CheckInput, coins: readonly string[], d: ResearchDoc): { same: string[]; changed: Array<{ coin: string; frame: Frame; why: string }>; missing: string[] } {
+  const known = (v: unknown, where: string) => {
+    const c = String(v ?? "").trim().toUpperCase();
+    if (!coins.includes(c)) throw new InputError(`${where}: ${c || "none"} gets no research. These do: ${coins.join(", ")}`);
+    return c;
+  };
+  if (a.same !== undefined && !Array.isArray(a.same)) throw new InputError("same must be a list of coins");
+  if (a.changed !== undefined && !Array.isArray(a.changed)) throw new InputError("changed must be a list of {coin, frame, why}");
+  const changed = (a.changed ?? []).map((x: unknown, i: number) => {
+    const o = (x ?? {}) as Record<string, unknown>, coin = known(o.coin, `changed[${i}]`);
+    if (!isFrame(o.frame)) throw new InputError(`changed[${i}].frame must be one of ${FRAMES.join(", ")}`);
+    const why = typeof o.why === "string" ? squash(o.why).slice(0, 300) : "";
+    if (!why) throw new InputError(`changed[${i}].why is required: one line on what in the data changes it`);
+    return { coin, frame: o.frame, why };
+  });
+  const same = [...new Set((a.same ?? []).map((c: unknown) => known(c, "same")))];
+  const said = new Set([...same, ...changed.map((x) => x.coin)]);
+  return { same, changed, missing: coins.filter((c) => !said.has(c) && d[c]) };
+}
 
 /** One line for a wake's snapshot: every asset's bias. No age in it, so it only changes when a text does. */
 export function researchText(d: ResearchDoc, rules: ResearchRules, now: number): string {

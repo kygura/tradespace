@@ -13,6 +13,7 @@ import { PAPER_ID, paperKv } from "../paper/kv.ts";
 import { standing, type Standing } from "../say/waiting.ts";
 import { readDrafts, type DraftView } from "./drafts.ts";
 import { FRAMES, readFrames, type Frame, type FrameView } from "./frames.ts";
+import { readData, readLooked, type AssetData } from "./hydrate.ts";
 import type { Bias } from "./levels.ts";
 import { biasOf, readResearch, researchRules, researchView, type ResearchView } from "./research.ts";
 import { storyOn, type Story } from "./stories.ts";
@@ -29,6 +30,9 @@ export interface AssetInfo {
   /** The bias of the coin's own research on each view; null when it has none, or none young enough to count. */
   views: Record<Frame, Bias | null>;
   research: Record<Frame, ResearchView | null>;
+  /** What the last run measured on it, and when it last held the research against that. */
+  data?: (AssetData & { at: string }) | null;
+  looked?: string | null;
   /** The open ones on it, and any over since that a live setup says it comes from. */
   narratives: Story[];
   thesis: ThesisStance | null;
@@ -48,7 +52,7 @@ export interface Board {
 
 export async function readBoard(kv: Kv, cadence: Record<Frame, number>, now: number, narratives: readonly Narrative[] = [], rules = researchRules({})): Promise<Board> {
   const goals = goalService(kv, () => now);
-  const [views, own, inbox, rows, drafts, real, paper, book, theses] = await Promise.all([readFrames(kv, cadence, now), readResearch(kv), readInbox(kv), goals.list(), readDrafts(kv, now), standing(kv), standing(paperKv(kv, PAPER_ID)), paperKv(kv, PAPER_ID).get(BOOK_KEY) as Promise<PaperBook | null>, listTheses(new ThesisStore(kv), { status: "open", limit: 500 }).then((r) => r.items)]);
+  const [views, own, data, looked, inbox, rows, drafts, real, paper, book, theses] = await Promise.all([readFrames(kv, cadence, now), readResearch(kv), readData(kv), readLooked(kv), readInbox(kv), goals.list(), readDrafts(kv, now), standing(kv), standing(paperKv(kv, PAPER_ID)), paperKv(kv, PAPER_ID).get(BOOK_KEY) as Promise<PaperBook | null>, listTheses(new ThesisStore(kv), { status: "open", limit: 500 }).then((r) => r.items)]);
   const docs = await Promise.all(rows.filter((r) => r.plan).map((r) => goals.store.read(r.id)));
   const setups = listInbox(inbox, { state: "all", limit: 300 }).items;
   const waiting = [...paper, ...real];
@@ -69,6 +73,8 @@ export async function readBoard(kv: Kv, cadence: Record<Frame, number>, now: num
       coin,
       views: Object.fromEntries(FRAMES.map((f) => [f, biasOf(own, coin, f, rules, now)])) as AssetInfo["views"],
       research: Object.fromEntries(FRAMES.map((f) => [f, researchView(own[coin]?.[f], f, rules, now)])) as AssetInfo["research"],
+      data: data?.coins[coin] ? { ...data.coins[coin], at: data.at } : null,
+      looked: looked[coin] ?? null,
       narratives: narratives.flatMap((n) => {
         const s = storyOn(n, coin);
         return s && (s.open || named.has(`${coin} ${s.slug}`)) ? [s] : [];
