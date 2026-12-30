@@ -133,13 +133,13 @@ const GLASSNODE_MATCH: Record<LevelId, (label: string) => boolean> = {
 
 export interface GlassnodeCheck { id: LevelId; ours: number; theirs: number; diffPct: number; agree: boolean; label: string }
 
-/** Our levels against the newest Glassnode report's, where the report names the same level. */
+/** Our levels against the ones the newest Glassnode report states. One last stated by an older report is left out: ours moved on. */
 export function glassnodeCheck(levels: readonly Level[], report: SourceDoc | null | undefined): GlassnodeCheck[] {
   if (!report) return [];
   const out: GlassnodeCheck[] = [];
   for (const l of levels) {
     if (!l.primary) continue;
-    const g = report.levels.find((x) => GLASSNODE_MATCH[l.id](x.label) && x.hi == null);
+    const g = report.levels.find((x) => GLASSNODE_MATCH[l.id](x.label) && x.hi == null && x.date === report.dataAsOf.slice(0, 10));
     if (!g) continue;
     const d = pct(l.primary.value, g.price);
     out.push({ id: l.id, ours: l.primary.value, theirs: g.price, diffPct: r1(d), agree: Math.abs(d) <= RULES.crossPct, label: g.label });

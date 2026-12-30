@@ -105,6 +105,13 @@ const order = (a: Row, b: Row) => a.rank - b.rank || SLOWEST.indexOf(a.chart ?? 
 
 const TREND = { up: 'Up', down: 'Down', sideways: 'Sideways' } as const
 const spot = (at: number) => (at >= 80 ? 'near the top of' : at >= 60 ? 'in the upper half of' : at > 40 ? 'in the middle of' : at > 20 ? 'in the lower half of' : 'near the bottom of')
+/** The Glassnode read in words: what it says, its age, and since when its page couldn't be read. */
+export function glassnodeWords(g: NonNullable<Board['glassnode']>, day: (iso: string) => string, ago: (iso: string) => string): { read: string; note: string | null } {
+  const cant = g.unread && `The Notion page couldn’t be read, starting ${ago(g.unread.since)}.`
+  if (!g.doc) return { read: 'No report read yet.', note: cant }
+  return { read: g.doc.call, note: [`${g.doc.week.split(',')[0]}, ${day(g.doc.dataAsOf)}.`, g.stale && 'The next report is due.', cant, cant && 'This is the last copy.'].filter(Boolean).join(' ') }
+}
+
 /** What the last run measured on a coin, in words: price, trend, funding and open interest, and where each side is forced out. */
 export function dataWords(d: NonNullable<AssetInfo['data']>): string {
   const { px: now, range: r, trend: t, forced: f } = d

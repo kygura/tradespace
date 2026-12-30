@@ -8,12 +8,13 @@
 // both on Today and on Research, Plans (docs/setups.md). No Propr or exchange key is involved: they keep updating whatever firm keys are set.
 //
 // Store keys (Upstash): desk:frame:htf and desk:frame:ltf (the current document), desk:frame:history (the last
-// FRAME_HISTORY_MAX revisions of both, newest first), desk:frames:ver (a counter bumped after every document, source
-// block or early-rewrite write, so the page's poll of GET /api/frames asks one small number and answers 304 when it
+// FRAME_HISTORY_MAX revisions of both, newest first), desk:frames:ver (a counter bumped after every document, Glassnode
+// read or early-rewrite write, so the page's poll of GET /api/frames asks one small number and answers 304 when it
 // did not move).
 import type { Kv } from "../journal/store.ts";
 import { InputError } from "../core/risk.ts";
 import { formatTimeframe, parseTimeframe } from "../timeframe.ts";
+import { LOOK_EVERY_MIN, parsePage, SOURCE_STALE_MIN, type GlassnodePage } from "./glassnode.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -142,12 +143,12 @@ export async function writeFrame(kv: Kv, a: { data_as_of?: unknown; frame?: unkn
   return doc;
 }
 
-/** The first moment the views read differently with no write: a frame's ageMin reaching its cadence (due), a source
- * block's data passing SOURCE_STALE_MIN (stale). Rounding as readFrames/readSource round ageMin. Null: never by time. */
-export function framesDeadline(frames: readonly FrameView[], cadence: Record<Frame, number>, sources: readonly SourceView[], now: number): number | null {
+/** The first moment the views read differently with no write: a frame's ageMin reaching its cadence (due), the
+ * Glassnode report passing SOURCE_STALE_MIN (stale). Rounding as readFrames/readSource round ageMin. Null: never by time. */
+export function framesDeadline(frames: readonly FrameView[], cadence: Record<Frame, number>, source: SourceView, now: number): number | null {
   const times: number[] = [];
   for (const f of frames) if (f.doc && !f.due) times.push(dataAt(f.doc) + (cadence[f.frame] - 0.5) * 60_000);
-  for (const s of sources) if (s.doc && !s.stale) times.push(Date.parse(s.doc.dataAsOf) + (SOURCE_STALE_MIN + 0.5) * 60_000);
+  if (source.doc && !source.stale) times.push(Date.parse(source.doc.dataAsOf) + (SOURCE_STALE_MIN + 0.5) * 60_000);
   const next = times.filter((t) => Number.isFinite(t) && t > now);
   return next.length ? Math.min(...next) : null;
 }
@@ -179,164 +180,104 @@ export function dueKeys(v: readonly FrameView[], cadence: Record<Frame, number>,
     );
 }
 
-// ---- Source blocks: dated, sourced reads that feed the frames ----
+// ---- The Glassnode read (glassnode.ts): the one page in Notion, as the routine last sent it ----
 //
-// A source block is one outside report the frames are written from, kept with its provenance so every level and flow in
-// it traces back to the report it came from. The first is Glassnode's weekly on-chain report ("The Week On-chain"): the
-// routine that reads the email PUTs it to /api/v1/frames/glassnode, the desk carries it in every wake's snapshot under the
-// two documents, and a new week asks for an early HTF rewrite so the 1d and 4h picture is rebuilt on it. Code decides
-// whether it is valid and whether it is stale; the model only reads it.
-//
-// Store key: desk:frame:source:glassnode (the latest week only). Each write is also logged on desk:frame:history.
+// Two store keys. desk:frame:source:glassnode is what the page said, replaced only when it says something else; a new report
+// asks for an early HTF rewrite and makes Bitcoin's HTF research due. desk:glassnode:look is the last try at opening it, so
+// a page that can't be reached shows as old or missing and never fails a run.
 
-export const SOURCES = ["glassnode"] as const;
-export type Source = (typeof SOURCES)[number];
-export const sourceKey = (s: Source) => `desk:frame:source:${s}`;
-/** A weekly report older than this, by its data date, is marked stale in the snapshot: the next week is due. */
-export const SOURCE_STALE_MIN = 8 * 24 * 60;
-/** Glassnode publishes the report on its research site and its insights newsletter. */
-const GLASSNODE_HOSTS = ["research.glassnode.com", "insights.glassnode.com"];
-const READS = ["full", "condensed", "teaser"] as const;
-const STANCES = ["bullish", "neutral", "bearish"] as const;
-const LEVEL_KINDS = ["support", "resistance", "cost basis", "liquidity", "range", "invalidation"] as const;
-const SOURCE_MAX_LEVELS = 12;
-const SOURCE_MAX_FLOWS = 12;
+export const SOURCE_KEY = "desk:frame:source:glassnode";
+export const LOOK_KEY = "desk:glassnode:look";
 
-export interface SourceLevel {
-  label: string;
-  /** The price, or the low of a zone. */
-  price: number;
-  /** The high of a zone, when it is one. */
-  hi?: number;
-  kind: (typeof LEVEL_KINDS)[number];
-}
-
-export interface SourceDoc {
-  source: Source;
-  /** The report's week, as it names itself ("Week 49, 2026"). */
-  week: string;
-  title: string;
-  /** The report page it was read from (https, on a Glassnode host). */
-  url: string;
-  /** The email's message id, so a watch can skip a report already written. */
-  messageId?: string;
-  /** When the email arrived, and the time its data is as of (ISO). */
-  emailAt: string;
-  dataAsOf: string;
-  /** How much of the report was read: the whole page, a condensed read of it, or the email's teaser only. */
-  read: (typeof READS)[number];
-  stance: (typeof STANCES)[number];
-  levels: SourceLevel[];
-  /** Flow reads, each a label and the value as the report gives it ("exchange net flow": "+67K BTC in"). */
-  flows: Array<{ label: string; value: string }>;
-  /** Two or three lines in the writer's own words. */
-  summary: string;
+export interface SourceDoc extends GlassnodePage {
+  source: "glassnode";
+  /** The page's last edit, as Notion gives it. */
+  edited: string;
+  /** When this report first came in. A correction to the same report keeps it. */
   at: string;
   by: string;
 }
+/** `why`: what went wrong, when it did; `since`: since when. */
+interface Look { at: string; why?: string; since?: string }
 
 export interface SourceView {
-  source: Source;
+  source: "glassnode";
   doc: SourceDoc | null;
-  /** Minutes since dataAsOf; null when never written. */
+  /** Minutes since dataAsOf; null when never read. */
   ageMin: number | null;
-  /** True when never written or the data is older than SOURCE_STALE_MIN. */
+  /** True when never read or the report is older than SOURCE_STALE_MIN. */
   stale: boolean;
+  /** When the page was last opened or tried, and why it couldn't be read when it couldn't. */
+  looked: string | null;
+  unread: { why: string; since: string } | null;
 }
 
-export function isSource(x: unknown): x is Source {
-  return typeof x === "string" && (SOURCES as readonly string[]).includes(x);
-}
-
-const line = (x: unknown, max: number) => (typeof x === "string" ? x.trim().replace(/\s+/g, " ").slice(0, max) : "");
-const iso = (x: unknown) => (typeof x === "string" && Number.isFinite(Date.parse(x)) ? new Date(Date.parse(x)).toISOString() : null);
-
-/** Check and normalise a source block. Throws InputError naming the first problem. */
-export function checkSource(a: Record<string, unknown>, by: string, now: number): SourceDoc {
-  if (!isSource(a.source)) throw new InputError(`source must be one of ${SOURCES.join(", ")}`);
-  const week = line(a.week, 40);
-  const title = line(a.title, 200);
-  if (!week) throw new InputError('week is required: the report\'s own week ("Week 49, 2026")');
-  if (!title) throw new InputError("title is required: the report's title");
-  let url: URL;
-  try {
-    url = new URL(String(a.url ?? ""));
-  } catch {
-    throw new InputError("url is required: the report page it was read from");
-  }
-  if (url.protocol !== "https:" || !GLASSNODE_HOSTS.includes(url.hostname)) throw new InputError(`url must be an https page on ${GLASSNODE_HOSTS.join(" or ")}`);
-  const emailAt = iso(a.emailAt);
-  const dataAsOf = iso(a.dataAsOf);
-  if (!emailAt) throw new InputError("emailAt is required: when the email arrived (ISO)");
-  if (!dataAsOf) throw new InputError("dataAsOf is required: the time the report's data is as of (ISO)");
-  if (Date.parse(dataAsOf) > now + 60 * 60_000 || Date.parse(emailAt) > now + 60 * 60_000) throw new InputError("emailAt and dataAsOf cannot be in the future");
-  if (!(READS as readonly unknown[]).includes(a.read)) throw new InputError(`read must be one of ${READS.join(", ")}`);
-  if (!(STANCES as readonly unknown[]).includes(a.stance)) throw new InputError(`stance must be one of ${STANCES.join(", ")}`);
-  if (!Array.isArray(a.levels) || !a.levels.length) throw new InputError("levels is required: at least one level the report names, each {label, price, kind}");
-  if (a.levels.length > SOURCE_MAX_LEVELS) throw new InputError(`at most ${SOURCE_MAX_LEVELS} levels`);
-  const levels = a.levels.map((l, i): SourceLevel => {
-    const o = (l ?? {}) as Record<string, unknown>;
-    const label = line(o.label, 80);
-    const price = Number(o.price);
-    const hi = o.hi == null ? undefined : Number(o.hi);
-    if (!label) throw new InputError(`levels[${i}] needs a label`);
-    if (!Number.isFinite(price) || price <= 0) throw new InputError(`levels[${i}] needs a price above 0`);
-    if (hi !== undefined && (!Number.isFinite(hi) || hi <= price)) throw new InputError(`levels[${i}].hi must be above its price`);
-    if (!(LEVEL_KINDS as readonly unknown[]).includes(o.kind)) throw new InputError(`levels[${i}].kind must be one of ${LEVEL_KINDS.join(", ")}`);
-    return { label, price, ...(hi !== undefined ? { hi } : {}), kind: o.kind as SourceLevel["kind"] };
-  });
-  const rawFlows = a.flows ?? [];
-  if (!Array.isArray(rawFlows) || rawFlows.length > SOURCE_MAX_FLOWS) throw new InputError(`flows must be a list of at most ${SOURCE_MAX_FLOWS} {label, value}`);
-  const flows = rawFlows.map((f, i) => {
-    const o = (f ?? {}) as Record<string, unknown>;
-    const label = line(o.label, 80);
-    const value = line(o.value, 120);
-    if (!label || !value) throw new InputError(`flows[${i}] needs a label and a value`);
-    return { label, value };
-  });
-  const summary = line(a.summary, 600);
-  if (!summary) throw new InputError("summary is required: two or three lines on what the report says");
-  const messageId = line(a.messageId, 100) || undefined;
-  return { source: a.source, week, title, url: url.toString(), ...(messageId ? { messageId } : {}), emailAt, dataAsOf, read: a.read as SourceDoc["read"], stance: a.stance as SourceDoc["stance"], levels, flows, summary, at: new Date(now).toISOString(), by: by.slice(0, 60) };
-}
-
-export async function readSource(kv: Kv, s: Source, now: number): Promise<SourceView> {
-  const v = (await kv.get(sourceKey(s)).catch(() => null)) as SourceDoc | null;
-  const doc = v && typeof v.dataAsOf === "string" && Array.isArray(v.levels) ? v : null;
+export async function readSource(kv: Kv, now: number): Promise<SourceView> {
+  const [v, l] = (await Promise.all([kv.get(SOURCE_KEY), kv.get(LOOK_KEY)]).catch(() => [null, null])) as [SourceDoc | null, Look | null];
+  // `call`: a copy from before the page has none, and isn't read.
+  const doc = v && typeof v.call === "string" && Array.isArray(v.levels) ? v : null;
   const ageMin = doc ? Math.max(0, Math.round((now - Date.parse(doc.dataAsOf)) / 60_000)) : null;
-  return { source: s, doc, ageMin, stale: ageMin == null || ageMin > SOURCE_STALE_MIN };
+  return { source: "glassnode", doc, ageMin, stale: ageMin == null || ageMin > SOURCE_STALE_MIN, looked: l?.at ?? null, unread: l?.why ? { why: l.why, since: l.since ?? l.at } : null };
 }
 
-export async function readSources(kv: Kv, now: number): Promise<SourceView[]> {
-  return Promise.all(SOURCES.map((s) => readSource(kv, s, now)));
+/** The page is opened again when nobody tried for LOOK_EVERY_MIN. A time ahead of the clock doesn't count. */
+export const lookDue = (v: SourceView, now: number): boolean => !v.looked || Date.parse(v.looked) > now + 60_000 || now - Date.parse(v.looked) >= LOOK_EVERY_MIN * 60_000;
+
+/** One answer on the page a try: `page` with `edited`, `seen` when its last edit is the stored one, or `failed` with why. */
+export async function writeSource(kv: Kv, a: Record<string, unknown>, by: string, now: number, id: string | null = null): Promise<{ changed: boolean; new_report: boolean; week: string | null; skipped?: string[] }> {
+  const was = await readSource(kv, now), at = new Date(now).toISOString();
+  const said = ["page", "seen", "failed"].filter((k) => a[k] !== undefined);
+  if (said.length !== 1) throw new InputError("send one of page (with edited), seen or failed");
+  const look = async (why?: string) => {
+    await kv.set(LOOK_KEY, { at, ...(why ? { why, since: was.unread?.since ?? at } : {}) } satisfies Look);
+    if (why !== was.unread?.why) await bumpFrames(kv);
+  };
+  const same = { changed: false, new_report: false, week: was.doc?.week ?? null };
+  if (said[0] === "failed") {
+    // The page's id stays out of the store and of every text made from it.
+    const raw = String(a.failed ?? "").trim().replace(/\s+/g, " "), dashed = id?.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+    const why = (id ? raw.replaceAll(id, "the page").replaceAll(dashed!, "the page") : raw).slice(0, 200);
+    if (!why) throw new InputError("failed needs the reason, one line");
+    await look(why);
+    return same;
+  }
+  const t = Date.parse(String(a.seen ?? a.edited ?? ""));
+  if (!Number.isFinite(t) || t > now + 60 * 60_000) throw new InputError(`${a.seen === undefined ? "edited" : "seen"} must be the page's last edit, page_last_edited_at as Notion gives it`);
+  const edited = new Date(t).toISOString();
+  if (a.seen !== undefined) {
+    if (was.doc?.edited !== edited) throw new InputError("the stored copy is of another edit: send the page's text");
+    await look();
+    return same;
+  }
+  let p: GlassnodePage;
+  try {
+    p = parsePage(a.page, now);
+    if (was.doc && p.dataAsOf < was.doc.dataAsOf) throw new InputError(`the store already holds a newer report (${was.doc.week}, ${was.doc.dataAsOf.slice(0, 10)})`);
+  } catch (e) {
+    await look(`the text didn't read: ${(e as Error).message}`.slice(0, 200));
+    throw e;
+  }
+  const report = !was.doc || was.doc.week !== p.week || was.doc.dataAsOf !== p.dataAsOf;
+  const doc: SourceDoc = { source: "glassnode", ...p, edited, at: report ? at : was.doc!.at, by: by.slice(0, 60) };
+  const words = (d: SourceDoc | null) => d && JSON.stringify({ ...d, edited: 0, at: 0, by: 0 });
+  const changed = words(doc) !== words(was.doc);
+  await kv.set(SOURCE_KEY, changed ? doc : { ...was.doc!, edited });
+  if (changed) await kv.push(FRAME_HISTORY_KEY, { frame: "glassnode", reason: report ? `${doc.week}: ${doc.title}` : `${doc.week}: a correction`, at, by: doc.by, chars: doc.read.length }, FRAME_HISTORY_MAX);
+  if (report) await kv.set(earlyKey("htf"), { at, id: `glassnode:${doc.dataAsOf}`, reason: `new glassnode report, ${doc.week}` } satisfies EarlyRequest);
+  if (changed) await bumpFrames(kv);
+  await look();
+  return { changed, new_report: report, week: doc.week, ...(p.skipped.length ? { skipped: p.skipped } : {}) };
 }
 
-/** Store a source block. A new report (a week or data date the store does not have yet) asks for an early HTF rewrite. */
-export async function writeSource(kv: Kv, a: Record<string, unknown>, by: string, now: number): Promise<SourceDoc & { earlyHtf: boolean }> {
-  const doc = checkSource(a, by, now);
-  const prev = (await readSource(kv, doc.source, now)).doc;
-  if (prev && Date.parse(doc.dataAsOf) < Date.parse(prev.dataAsOf)) throw new InputError(`the store already holds a newer report (${prev.week}, data as of ${prev.dataAsOf})`);
-  const isNew = !prev || prev.week !== doc.week || prev.dataAsOf !== doc.dataAsOf;
-  await kv.set(sourceKey(doc.source), doc);
-  await kv.push(FRAME_HISTORY_KEY, { frame: doc.source, reason: `${doc.week}: ${doc.read} read, ${doc.stance}`, at: doc.at, by: doc.by, chars: doc.summary.length }, FRAME_HISTORY_MAX);
-  if (isNew) await kv.set(earlyKey("htf"), { at: doc.at, id: `${doc.source}:${doc.dataAsOf}`, reason: `new ${doc.source} report, ${doc.week}` } satisfies EarlyRequest);
-  await bumpFrames(kv);
-  return { ...doc, earlyHtf: isNew };
-}
+const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
-
-/** The source blocks for a wake's snapshot: provenance first, then stance, levels and flows. Stable between writes. */
-export function sourcesText(v: readonly SourceView[], max = 900): string {
-  return v
-    .map((x) => {
-      if (!x.doc) return `${x.source}: no report written`;
-      const d = x.doc;
-      const head = `${x.source} ${d.week} (${d.read} read of ${d.url}, data as of ${d.dataAsOf.slice(0, 16)}Z${x.stale ? ", STALE: the next week is due" : ""}): ${d.stance}`;
-      const levels = d.levels.map((l) => `${l.label} ${fmt(l.price)}${l.hi ? `-${fmt(l.hi)}` : ""} (${l.kind})`).join("; ");
-      const flows = d.flows.map((f) => `${f.label} ${f.value}`).join("; ");
-      const body = [`levels: ${levels}`, flows && `flows: ${flows}`, d.summary].filter(Boolean).join(" | ");
-      return `${head}\n${body.length > max ? body.slice(0, max - 1) + "…" : body}`;
-    })
-    .join("\n");
+/** The Glassnode read for a wake's snapshot: where it is from, the call, then the levels with the week each was last stated.
+ * Stable between writes. */
+export function sourceText(v: SourceView, max = 1200): string {
+  const cant = v.unread ? ` The page couldn't be read since ${v.unread.since.slice(0, 16)}Z (${v.unread.why})${v.doc ? "; this is the last copy" : ""}.` : "";
+  if (!v.doc) return `glassnode: missing, never read.${cant}`;
+  const d = v.doc;
+  const levels = d.levels.map((l) => `${l.label} ${fmt(l.price)}${l.hi ? `-${fmt(l.hi)}` : ""} (wk ${l.week})`).join("; ");
+  const body = `levels: ${levels} | ${d.read.replace(/\s+/g, " ")}`;
+  return `glassnode ${d.week} (${d.url}, dated ${d.dataAsOf.slice(0, 10)}${v.stale ? ", STALE: the next report is due" : ""}): ${d.call}${cant}\n${body.length > max ? body.slice(0, max - 1) + "…" : body}`;
 }

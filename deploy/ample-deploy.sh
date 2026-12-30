@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Deploys this checkout to the live Ample app and checks it answers (.github/workflows/ample-deploy.yml runs it).
 # Ample rolls a failed release back by itself. It does NOT stop on a missing secret: it deploys with that variable
-# unset. So every secret ample.toml declares must be here, or nothing is deployed.
+# unset. So every secret ample.toml declares must be here, or nothing is deployed, except the ones in OPTIONAL.
 set -euo pipefail
 
 APP=tradespace
 API=https://api.ample.computer
+# Without it the desk runs and shows the Glassnode read as old or missing.
+OPTIONAL=GLASSNODE_NOTION_PAGE
 # The Ample CLI this deploy runs, held to one build: it sees the secrets. To move up, take the version and the
 # ample-linux-amd64 hash from https://get.ample.computer/releases/<version>/release.json.
 CLI_VERSION=0.1.47
@@ -16,12 +18,15 @@ declared=$(grep -oE '^[A-Z][A-Z0-9_]* *= *\{ *secret *= *true *\}' ample.toml | 
 [ -n "$declared" ] || { echo "::error::no secrets found in ample.toml: has its format changed?"; exit 1; }
 missing=()
 env_args=()
-for k in AMPLE_CLIENT_ID AMPLE_CLIENT_SECRET $declared; do [ -n "${!k:-}" ] || missing+=("$k"); done
+for k in AMPLE_CLIENT_ID AMPLE_CLIENT_SECRET $declared; do
+  [ -n "${!k:-}" ] && continue
+  if [ "$k" = "$OPTIONAL" ]; then echo "::warning::$k is not set: the Glassnode page won't be read"; else missing+=("$k"); fi
+done
 if [ ${#missing[@]} -gt 0 ]; then
   echo "::error::Not deployed. Missing secrets: ${missing[*]} (docs/server.md, Ample runbook)"
   exit 1
 fi
-for k in $declared; do env_args+=(--env "$k=${!k}"); done
+for k in $declared; do [ -z "${!k:-}" ] || env_args+=(--env "$k=${!k}"); done
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

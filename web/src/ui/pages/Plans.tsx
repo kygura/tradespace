@@ -6,7 +6,7 @@ import { LongPlan, SuggestedPlan } from '../components/setups/LongPlan'
 import { Waiting } from '../components/setups/Waiting'
 import { useNames } from '../components/trade/Running'
 import { boardApi, setupsApi, thesisApi } from '../../lib/api'
-import { CHART_NAME, dataWords, sortBoard, storyNames, VIEW_NAME, type Asset, type AssetInfo, type Row } from '../../lib/board'
+import { CHART_NAME, dataWords, glassnodeWords, sortBoard, storyNames, VIEW_NAME, type Asset, type AssetInfo, type Board, type Row } from '../../lib/board'
 import { frameGlance } from '../../lib/frames'
 import { useVisiblePoll } from '../../lib/hooks'
 import { nameOf } from '../../lib/markets'
@@ -119,6 +119,7 @@ function All({ board }: { board: BoardPoll }) {
               <View key={v.frame} v={v} />
             ))}
           </div>
+          {board.data.glassnode && <OnChain g={board.data.glassnode} />}
         </PanelBody>
       </Panel>
       {quiet.length > 0 && (
@@ -287,6 +288,18 @@ function View({ v }: { v: FrameView }) {
         </details>
       )}
     </section>
+  )
+}
+
+/** The Glassnode report the HTF facts lean on. Old or missing, it says so. */
+function OnChain({ g }: { g: NonNullable<Board['glassnode']> }) {
+  const { read, note } = glassnodeWords(g, dayText, ago)
+  return (
+    <p className="onchain">
+      <b>{g.doc ? <a href={g.doc.url} target="_blank" rel="noreferrer">Glassnode</a> : 'Glassnode'}</b>
+      <span>{read}</span>
+      {note && <small>{note}</small>}
+    </p>
   )
 }
 

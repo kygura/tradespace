@@ -1,3 +1,5 @@
+Retired December 29, 2026. No job reads this folder. The Glassnode read now comes from one page in Notion (docs/setups.md).
+
 # Glassnode weekly reports
 
 One file per Glassnode "Week On-chain" report, named `YYYY-wWW.md` (`2026-w49.md`), written by the "Glassnode tape watch" routine as a merged PR. The desk reads the newest one into every wake's snapshot under the HTF and LTF documents, and a new file asks for an early HTF rewrite (`src/desk/reports.ts`). The "tradespace routine" reads the newest file from its checkout when it rewrites HTF.

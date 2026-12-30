@@ -3,10 +3,8 @@
 // is left alone, a pass where every source failed never overwrites a good one, and the snapshot sets Glassnode's levels
 // beside ours. The fixtures' latest values are the live answers of Dec 8, 2026.
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { MemoryKv } from "../src/journal/store.ts";
-import { parseReport, REPORTS_DIR } from "../src/desk/reports.ts";
+import type { SourceDoc } from "../src/desk/frames.ts";
 import { CEX_FEED_1H_KEY } from "../src/watch/cexfeed.ts";
 import { parseBgLast, parseBitview, parseCoinMetrics } from "../src/chain/sources.ts";
 import { chainSignals, glassnodeCheck, realizedVol, RULES } from "../src/chain/signals.ts";
@@ -188,8 +186,9 @@ describe("signals and the snapshot", () => {
     expect(realizedVol([100, 110, 100, 110, 100], 4)).toBeGreaterThan(RULES.volExtremePct);
   });
 
-  test("Glassnode's Week 49 levels beside ours, and a stale or disagreeing reading is called out", async () => {
-    const report = parseReport(await readFile(join(REPORTS_DIR, "2026-w49.md"), "utf8"), NOW);
+  test("the levels a Glassnode report states beside ours, one from an older report left out, and a stale or disagreeing reading is called out", async () => {
+    const on = (label: string, price: number, date = "2026-12-08") => ({ label, price, week: 49, date });
+    const report = { week: "Week 49, 2026", dataAsOf: "2026-12-08T00:00:00.000Z", levels: [on("Realized Price, now overhead", 51700), on("Long-term holders' cost", 47700), on("Balanced Price", 36700), on("Short-term holders' cost", 61000, "2026-11-11")] } as unknown as SourceDoc;
     const doc = await collectChain({ now: NOW, by: "server:ample", kv: await withFeed(), f: fakeFetch() });
     const g = Object.fromEntries(glassnodeCheck(doc.levels, report).map((x) => [x.id, x]));
     expect(Object.keys(g).sort()).toEqual(["balanced", "lth", "realized"]);
