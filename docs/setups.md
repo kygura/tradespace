@@ -52,7 +52,7 @@ words and their date stay, and only "checked" moves. A text comes due when
 
 - it was never written, or a strong on-chain alert went against its bias;
 - the price has moved 3 hourly ATRs (LTF) or 1 daily ATR (HTF) since it was last checked;
-- a narrative on the coin opened or ended, or a new on-chain report came in (Bitcoin's HTF);
+- a narrative on the coin opened or ended, or a new Glassnode report came in (Bitcoin's HTF);
 - Bitcoin's text on the same view was rewritten, for a crypto asset with a trade, a setup or a plan;
 - a day (LTF) or a week (HTF) has passed.
 
@@ -102,24 +102,27 @@ real length and one text due: about 13,300 tokens read a run, where the version 
 with something live due: with eight of those, about 3,800 more read for that view, and up to 500 written for each one that changes. No
 limit holds back texts where something happened, so a crash makes most of them due in one run.
 
-## Proposed: one Glassnode source, in Notion (not built)
+## One Glassnode source, in Notion
 
 The owner, December 29, 2026: "they should all be folded into a single source of truth, which we
-can store in Notion and have it update across all the places where it's used." Proposed:
+can store in Notion and have it update across all the places where it's used."
 
-- One short Notion page holds the running read, with one writer, once a week when a report comes out. TradeSpace only reads it.
-- The routine opens the page at most every 4 hours and sends its text to the server. Code reads the week, data date, levels and flows out
-  of it with the checks the report files get now, so the model copies no numbers. The same week and text again changes nothing. A new one
-  replaces the stored copy and makes Bitcoin's HTF research and the shared HTF document due.
-- The stored copy keeps the report's own week and data date and reads as old after 8 days, as now. If the page can't be opened, the last
-  copy stays and the run says so.
-- **Missing:** the "tradespace execution" routine has only the Vercel connector. It needs Notion added, in its settings on claude.ai. No key.
-- **Also needed:** the page carries the report in the layout of `glassnode-reports/README.md`, inside one code block, because Notion
-  changes the shape of tables. The running read needs a field of its own: the stored summary stops at 600 characters.
-- **Retiring `glassnode-reports/`**, in the same PR that starts reading the page: the file and GitHub readers in `src/desk/reports.ts` and
-  their use in `src/desk/main.ts`, `src/journal/app.ts` and `src/agent/tools.ts`; the `GLASSNODE_REPORTS_*` settings; the lines in
-  `prompts/routine/api.md`, `docs/data-sources.md` and the deploy workflow's comment; two test files. The folder's files say "retired" on line 1.
-  The switched-off "Glassnode reports" routine still has the old steps in its prompt and must stay off.
+One Notion page holds the read, and one weekly routine is its only writer. TradeSpace only reads it (`src/desk/glassnode.ts`).
+
+- **The page** has a callout ("Week N, Title, date: call"), `## The newest report` with a link to it, `## Levels` (Level, Price, Week,
+  Date), `## What has held` and `## What changed`. Its table of every report is for people and isn't read.
+- **Opening it.** `GET /api/v1/frames` gives the routine the page's id when nobody tried for 4 hours. The routine opens it with its Notion
+  connector. If the last edit is the one the store has, it says so in one line. Otherwise it sends the text, and code reads the week,
+  date, call and levels out of it. A level that doesn't read is left out and named. A callout, date or link that doesn't read refuses the whole text.
+- **What changes.** The same words again change nothing. A correction replaces the copy. A new report also makes the shared HTF document and
+  Bitcoin's HTF research due.
+- **Old or missing.** The report is old 8 days after its own date. With no connector, or a page that can't be read, the last copy stays and
+  Plans says since when. The run goes on.
+- **The page's id** is the setting `GLASSNODE_NOTION_PAGE`, a secret of the GitHub environment `production` that the next deploy passes on. It isn't in the repo, in a stored text or on a page.
+- **By hand:** the "tradespace execution" routine needs the Notion connector, in its settings on claude.ai.
+- **What it costs.** Measured the same way as the refresh above: about 1,100 more tokens read a run, about 6,000 each time the page is
+  opened (up to six times a day), and about 1,800 written when its text changed. Close to 75,000 more read a day at 35 runs.
+- **Retired:** `glassnode-reports/`. The switched-off "Glassnode reports" routine still has the old steps in its prompt and must stay off.
 
 ## Several at once: one worked example
 

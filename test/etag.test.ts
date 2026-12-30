@@ -5,7 +5,8 @@ import { etag, nextAfter, notModified, queryPart, tagHash, withEtag } from "../s
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv, type Kv } from "../src/journal/store.ts";
 import { emptyQueue, QUEUE_KEY, type QueuedSignal } from "../src/watch/queue.ts";
-import { FRAMES_VER_KEY, framesDeadline, framesVersion, readFrames, SOURCE_STALE_MIN, writeEarly, writeFrame } from "../src/desk/frames.ts";
+import { FRAMES_VER_KEY, framesDeadline, framesVersion, readFrames, writeEarly, writeFrame } from "../src/desk/frames.ts";
+import { SOURCE_STALE_MIN } from "../src/desk/glassnode.ts";
 import { PROPOSALS_KEY } from "../src/exec/approvals.ts";
 import { MIGRATED_KEY } from "../src/thesis/service.ts";
 import { setMode } from "../src/engine/modes.ts";
@@ -73,7 +74,7 @@ function counted() {
   return { kv, reads };
 }
 
-const ENV = { APP_PASSWORD: "pw", GLASSNODE_REPORTS_DIR: "/nonexistent-reports-dir" };
+const ENV = { APP_PASSWORD: "pw" };
 const AUTH = "Basic " + Buffer.from("desk:pw").toString("base64");
 const get = (app: ReturnType<typeof createApp>, path: string, tag?: string | null) =>
   app(new Request(`https://desk.example${path}`, { headers: { authorization: AUTH, ...(tag ? { "if-none-match": tag } : {}) } }));
@@ -171,7 +172,7 @@ describe("GET /api/frames", () => {
     const cadence = { htf: 240, ltf: 60 };
     const now = t0 + 5 * MIN;
     const frames = await readFrames(kv, cadence, now);
-    const src = [{ source: "glassnode" as const, doc: { dataAsOf: new Date(t0).toISOString() } as never, ageMin: 5, stale: false }];
+    const src = { source: "glassnode" as const, doc: { dataAsOf: new Date(t0).toISOString() } as never, ageMin: 5, stale: false, looked: null, unread: null };
     const dl = framesDeadline(frames, cadence, src, now)!;
     expect(dl).toBe(t0 + 59.5 * MIN);
     // Just before the deadline it is not due; at the deadline it is.

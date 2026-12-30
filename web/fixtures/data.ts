@@ -551,6 +551,11 @@ const measured = (coin: string, day: 'up' | 'down' | 'sideways', funding: number
   data: { px: at(coin, 0), range: { day: { lo: at(coin, -1), hi: at(coin, 1) }, week: { lo: at(coin, -4), hi: at(coin, 3) }, month: { lo: at(coin, -9), hi: at(coin, 8) } }, trend: { '4h': 'up', '1d': day }, funding, oi: 1000, oiDay, forced: { longs: at(coin, -4), shorts: at(coin, 3), at: ago(14 * 60_000) }, gaps: [], at: ago(12 * 60_000) },
   looked: ago(9 * 60_000),
 })
+// A made-up report. `empty`: never read, and the page can't be opened either.
+const glassnode = (empty: boolean): Board['glassnode'] => ({
+  source: 'glassnode', looked: ago(2 * H), ageMin: empty ? null : 3 * 24 * 60, stale: empty, unread: empty ? { why: 'no Notion connector', since: ago(5 * H) } : null,
+  doc: empty ? null : { source: 'glassnode', week: 'Week 7, 2030', title: 'A Made-Up Week', url: 'https://research.glassnode.com/', dataAsOf: ago(3 * D), call: 'Neutral inside the range. Buyers came back at the low, on thin volume.', levels: [{ label: 'Range low', price: at('BTC', -5), week: 7, date: '2030-02-12' }], read: 'A made-up read.', held: '', changed: '', skipped: [], edited: ago(3 * D), at: ago(3 * D), by: 'agent' },
+})
 const assets = (): AssetInfo[] => [
   { ...measured('BTC', 'down', 4.1, 1.8), coin: 'BTC', views: { htf: 'short', ltf: 'long' }, research: RESEARCH.BTC!, narratives: stories('BTC'), thesis: 'long', trade: { side: 'long', positionId: id('p-btc'), plan: { id: id('plan-btc-long'), title: 'Buy the held low' } } },
   { ...measured('ETH', 'up', -2.3, -3.4), coin: 'ETH', views: { htf: 'long', ltf: null }, research: RESEARCH.ETH!, narratives: stories('ETH'), thesis: null, trade: { side: 'long', positionId: id('p'), plan: { id: id('plan'), title: 'Long ETH over two months' } } },
@@ -558,7 +563,7 @@ const assets = (): AssetInfo[] => [
   { ...measured('SOL', 'sideways', 0, null), coin: 'SOL', views: { htf: 'flat', ltf: null }, research: RESEARCH.SOL!, narratives: [], thesis: null, trade: null },
 ]
 const board = (empty: boolean): Board => ({
-  at: ago(0), views: frames(empty), assets: empty ? [] : assets(), setups: empty ? [] : inbox().items, plans: empty ? [] : plans(), drafts: empty ? [] : [draftView()],
+  at: ago(0), views: frames(empty), glassnode: glassnode(empty), assets: empty ? [] : assets(), setups: empty ? [] : inbox().items, plans: empty ? [] : plans(), drafts: empty ? [] : [draftView()],
   waiting: empty ? [] : [
     { id: id('wait-plan'), created: ago(2 * D), expires: ahead(12 * D), account: 'propr-paper', text: 'if ETH funding goes over 40% a year, close half of it', words: 'Close 50% of the ETH long, at market', when: 'ETH funding is over 40% a year', coin: 'ETH', saw: '9% a year', positionId: id('p') },
     { ...waitingOne(), created: ago(D), positionId: id('position-btc'), saw: waitingOne().saw ?? null },

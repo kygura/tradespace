@@ -38,14 +38,14 @@ import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { chartPacket, readCharts, READ_MAX_CHARS, settingsOf, writeRead } from "../charts/store.ts";
 import { filePlans } from "../desk/plan-store.ts";
-import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource, type Frame } from "../desk/frames.ts";
+import { FRAMES, FRAME_MAX_CHARS, frameCadence, lookDue, readFrames, readSource, writeFrame, writeSource, type Frame } from "../desk/frames.ts";
 import { dataLine, markLooked, refreshData } from "../desk/hydrate.ts";
 import { checkAnswer, checkResearch, LEAD, MOVE, readResearch, type Research, RESEARCH_MAX_CHARS, researchDue, researchRules, researchShort, researchView, writeResearch } from "../desk/research.ts";
 import { hlCandles } from "../sources/hyperliquid.ts";
 import { atr } from "../stats.ts";
 import { fileDrafts, parseDrafts, sentDrafts } from "../desk/drafts.ts";
 import { VIEW_CHARTS } from "../desk/views.ts";
-import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
+import { pageId, PAGE_ENV } from "../desk/glassnode.ts";
 import type { RateClass } from "./limits.ts";
 import { listAlgos, placeAlgo, setExits, steerAlgo, trailingStop } from "../algo/api.ts";
 import { ALGO_TYPES } from "../algo/plan.ts";
@@ -285,9 +285,7 @@ const BARE_TOOLS: Tool[] = [
         const one = async (v: Frame) => ({ research: researchView(doc[coin]?.[v], v, rules, now), drafts: await sentDrafts(c.kv, v, coin) });
         return { coin, htf: await one("htf"), ltf: await one("ltf") };
       }
-      const stored = (await readSources(c.kv, now))[0];
-      const file = (await readReportDir(c.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
-      const report = newerSource(stored, reportView(file, now));
+      const report = await readSource(c.kv, now), page = pageId(c.env);
       const { coins, live, crypto, board, markets, narratives } = await researchCoins(c);
       const data = await refreshData(c.kv, coins, markets, f, now);
       const marks = Object.fromEntries(coins.map((x) => [x, data.coins[x]?.px ?? null]));
@@ -311,6 +309,8 @@ const BARE_TOOLS: Tool[] = [
         due: await Promise.all(d.due.map((x) => inFull(c.kv, x))),
         waiting: d.waiting,
         sources: [report],
+        // The page's id is a setting. It is given only when the page is to be opened.
+        glassnode: page ? (lookDue(report, now) ? { open: page, edited: report.doc?.edited ?? null } : { open: null }) : { open: null, why: `${PAGE_ENV} holds no page id` },
       };
     },
   },
@@ -401,29 +401,18 @@ const BARE_TOOLS: Tool[] = [
   },
   {
     name: "desk_source_write",
-    title: "Store a dated source report for the thesis documents",
+    title: "Send what the Glassnode page in Notion says",
     description:
-      "Stores the latest Glassnode weekly on-chain report as a source block with its provenance: week, title, url (the https report page on research.glassnode.com or insights.glassnode.com), messageId (the email's id), emailAt and dataAsOf (ISO), read (full, condensed or teaser), stance (bullish, neutral or bearish), levels (each {label, price, hi?, kind}: support, resistance, cost basis, liquidity, range or invalidation), flows (each {label, value} as the report gives it) and a two or three line summary. Every number must come from the report. A new week asks the desk for an early HTF rewrite. Nothing here places an order.",
+      "One answer each time desk_frames_read gives a page to open. `seen`: the page's last edit, when it is the one the store has; nothing else is needed. `page` with `edited`: the page's text as Notion gives it, from its callout to the end of What changed, without the table of every report; code reads the week, date, call and levels out of it, and names the levels that didn't read (`skipped`). `failed`: why the page couldn't be opened, one line; the last copy stays and shows as old or missing. `new_report` in the answer: the shared HTF document and Bitcoin's HTF research are due on it now. Nothing here places an order.",
     scope: "journal:write",
     readOnly: false,
-    inputSchema: obj(
-      {
-        source: { type: "string", enum: ["glassnode"] },
-        week: str("The report's own week, e.g. Week 49, 2026."),
-        title: str("The report's title."),
-        url: str("The report page it was read from."),
-        messageId: str("The email's message id."),
-        emailAt: str("When the email arrived, ISO."),
-        dataAsOf: str("The time the report's data is as of, ISO."),
-        read: { type: "string", enum: ["full", "condensed", "teaser"] },
-        stance: { type: "string", enum: ["bullish", "neutral", "bearish"] },
-        levels: { type: "array", items: { type: "object" } },
-        flows: { type: "array", items: { type: "object" } },
-        summary: str("Two or three lines on what the report says."),
-      },
-      ["source", "week", "title", "url", "emailAt", "dataAsOf", "read", "stance", "levels", "summary"],
-    ),
-    run: (a, c) => writeSource(c.kv, a as Record<string, unknown>, "agent", (c.now ?? Date.now)()),
+    inputSchema: obj({
+      seen: str("The page's last edit, ISO, when the store already has that edit."),
+      page: str("The page's text, unchanged."),
+      edited: str("The page's last edit, ISO, sent with page."),
+      failed: str("Why the page couldn't be opened, one line."),
+    }),
+    run: (a, c) => writeSource(c.kv, a as Record<string, unknown>, "agent", (c.now ?? Date.now)(), pageId(c.env)),
   },
   {
     name: "signals_ack",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { dataWords, sortBoard, type Board, type Sorted } from './board'
+import { dataWords, glassnodeWords, sortBoard, type Board, type Sorted } from './board'
 
 type Row = Record<string, unknown>
 const step = (id: string, title: string, over: Row = {}) => ({ id, title, status: 'active', step: { do: {}, wait_days: 0 }, checks: [{ id: 'c1', text: 'raw' }], options: [], ...over })
@@ -64,4 +64,13 @@ test('the measurements in words: longs and shorts alike, and only what was read'
   expect(dataWords(d({ px: null }))).toBe('')
   expect(dataWords(d({ px: 90, range: { day: month, week: month, month }, trend: { '4h': 'up', '1d': 'up' }, funding: 4, oiDay: 2, forced: { longs: 80, shorts: null, at: '' } }))).toBe('Price 90, near the top of its 30-day range. Up on the daily and the 4h. Longs pay 4.0% a year. Open positions up 2.0% in a day. Estimated liquidations: longs near 80.')
   expect(dataWords(d({ px: 10, range: { day: month, week: month, month }, trend: { '4h': 'sideways', '1d': 'down' }, funding: -4, oiDay: -2, forced: { longs: null, shorts: 20, at: '' } }))).toBe('Price 10, near the bottom of its 30-day range. Down on the daily, sideways on the 4h. Shorts pay 4.0% a year. Open positions down 2.0% in a day. Estimated liquidations: shorts near 20.')
+})
+
+test('the Glassnode read: current, old, and when its page can’t be read', () => {
+  const g = (o: Row) => ({ source: 'glassnode', doc: { week: 'Week 7, 2030', dataAsOf: 'd', call: 'Neutral.' }, ageMin: 1, stale: false, looked: null, unread: null, ...o }) as unknown as Parameters<typeof glassnodeWords>[0]
+  const say = (o: Row) => glassnodeWords(g(o), () => 'Feb 12', () => '5 h ago')
+  const unread = { why: 'x', since: 's' }
+  expect(say({})).toEqual({ read: 'Neutral.', note: 'Week 7, Feb 12.' })
+  expect(say({ stale: true, unread }).note).toBe('Week 7, Feb 12. The next report is due. The Notion page couldn’t be read, starting 5 h ago. This is the last copy.')
+  expect([say({ doc: null, stale: true }), say({ doc: null, stale: true, unread })]).toEqual([{ read: 'No report read yet.', note: null }, { read: 'No report read yet.', note: 'The Notion page couldn’t be read, starting 5 h ago.' }])
 })

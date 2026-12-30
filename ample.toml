@@ -110,6 +110,9 @@ CLAUDE_ROUTINE_TOKEN = { secret = true }
 # It was THESIS_AGENT_KEY until Dec 2026; the server still reads a value stored under that name when AGENT_KEY is empty.
 # RADAR_READ_KEY is retired: no routine reads GET /api/radar/today any more, and without the key it answers 503.
 AGENT_KEY = { secret = true }
+# The id of the Glassnode page in Notion (docs/setups.md). Here as a secret because this file is public. The one secret a
+# deploy may go without: the read then shows as old or missing.
+GLASSNODE_NOTION_PAGE = { secret = true }
 
 # The radar watch: fixed-code measurement every 5 minutes, Hyperliquid first, signals on the queue, the routine woken
 # through its API trigger (CLAUDE_ROUTINE_TOKEN). The desk's server runs it (SERVER_LOOPS above); the Fly copy

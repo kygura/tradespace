@@ -12,7 +12,7 @@ import type { Kv } from "../journal/store.ts";
 import { PAPER_ID, paperKv } from "../paper/kv.ts";
 import { standing, type Standing } from "../say/waiting.ts";
 import { readDrafts, type DraftView } from "./drafts.ts";
-import { FRAMES, readFrames, type Frame, type FrameView } from "./frames.ts";
+import { FRAMES, readFrames, readSource, type Frame, type FrameView, type SourceView } from "./frames.ts";
 import { readData, readLooked, type AssetData } from "./hydrate.ts";
 import type { Bias } from "./levels.ts";
 import { biasOf, readResearch, researchRules, researchView, type ResearchView } from "./research.ts";
@@ -43,6 +43,8 @@ export interface Board {
   at: string;
   /** The facts every coin's research reads. */
   views: FrameView[];
+  /** The Glassnode read those facts lean on, or why there is none. */
+  glassnode?: SourceView;
   assets: AssetInfo[];
   setups: ManualSetup[];
   plans: PlanRow[];
@@ -52,7 +54,7 @@ export interface Board {
 
 export async function readBoard(kv: Kv, cadence: Record<Frame, number>, now: number, narratives: readonly Narrative[] = [], rules = researchRules({})): Promise<Board> {
   const goals = goalService(kv, () => now);
-  const [views, own, data, looked, inbox, rows, drafts, real, paper, book, theses] = await Promise.all([readFrames(kv, cadence, now), readResearch(kv), readData(kv), readLooked(kv), readInbox(kv), goals.list(), readDrafts(kv, now), standing(kv), standing(paperKv(kv, PAPER_ID)), paperKv(kv, PAPER_ID).get(BOOK_KEY) as Promise<PaperBook | null>, listTheses(new ThesisStore(kv), { status: "open", limit: 500 }).then((r) => r.items)]);
+  const [views, glassnode, own, data, looked, inbox, rows, drafts, real, paper, book, theses] = await Promise.all([readFrames(kv, cadence, now), readSource(kv, now), readResearch(kv), readData(kv), readLooked(kv), readInbox(kv), goals.list(), readDrafts(kv, now), standing(kv), standing(paperKv(kv, PAPER_ID)), paperKv(kv, PAPER_ID).get(BOOK_KEY) as Promise<PaperBook | null>, listTheses(new ThesisStore(kv), { status: "open", limit: 500 }).then((r) => r.items)]);
   const docs = await Promise.all(rows.filter((r) => r.plan).map((r) => goals.store.read(r.id)));
   const setups = listInbox(inbox, { state: "all", limit: 300 }).items;
   const waiting = [...paper, ...real];
@@ -86,6 +88,7 @@ export async function readBoard(kv: Kv, cadence: Record<Frame, number>, now: num
   return {
     at: new Date(now).toISOString(),
     views,
+    glassnode,
     assets,
     setups,
     plans: docs.filter((d) => d?.plan).map((d) => {
