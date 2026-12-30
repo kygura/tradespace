@@ -212,7 +212,19 @@ const named = (coin: string, md: string) => {
 export const researchDocs = (d: ResearchDoc, rules: ResearchRules, now: number): string[] =>
   (["ltf", "htf"] as const).flatMap((f) => Object.entries(d).flatMap(([coin, x]) => (x[f] && counts(x[f], f, rules, now) ? [`${coin}: BIAS ${x[f].bias}\n${named(coin, x[f].markdown)}`] : [])));
 
-/** One text in short, for a run to hold against new data: the bias, its first sentence, its levels and what happens at each. */
+/** What would change the bias, from the text's own `Flips it` section. All of its words, on one line: a condition is never cut. */
+const flipsOf = (lines: readonly string[]): string => {
+  const depth = (l: string) => /^#+/.exec(l)?.[0].length ?? 0;
+  const from = lines.findIndex((l) => /^#+\s*flips it\b/i.test(l));
+  if (from < 0) return "";
+  const to = lines.findIndex((l, i) => i > from && depth(l) > 0 && depth(l) <= depth(lines[from]!));
+  return squash(lines.slice(from + 1, to < 0 ? undefined : to).filter((l) => !/^[\s|:-]+$/.test(l))
+    .map((l) => (l.startsWith("|") ? l.split("|").map((c) => c.trim()).filter(Boolean).join(" ") : l.replace(/^(?:#+|[-*])\s+/, "")))
+    .filter(Boolean).map((l) => (/[.!?:;]$/.test(l) ? l : `${l};`)).join(" ")).replace(/;$/, "");
+};
+
+/** One text in short, for a run to hold against new data: the bias, its first sentence, its levels and what happens at each, and what
+ * would flip it. */
 export function researchShort(r: ResearchView): string {
   const lines = r.markdown.split("\n").map((l) => l.trim());
   const first = lines.find((l) => l && !/^[#|>]/.test(l))?.replace(/^[-*]\s+/, "") ?? "";
@@ -221,7 +233,8 @@ export function researchShort(r: ResearchView): string {
   const to = lines.findIndex((l, i) => i > from && l.startsWith("#"));
   const rows = from < 0 ? [] : lines.slice(from + 1, to < 0 ? undefined : to).filter((l) => l.startsWith("|") && !/^[\s|:-]+$/.test(l)).slice(1);
   const levels = rows.map((l) => l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()).filter(Boolean).join(" ").slice(0, 120));
-  return `${r.bias}${r.counts ? "" : " (too old to count)"}, checked ${r.checked.slice(0, 16)}Z. ${says}${levels.length ? ` Levels: ${levels.join("; ")}` : ""}`;
+  const flips = flipsOf(lines);
+  return `${r.bias}${r.counts ? "" : " (too old to count)"}, checked ${r.checked.slice(0, 16)}Z. ${says}${levels.length ? ` Levels: ${levels.join("; ")}` : ""}${flips ? `${levels.length ? "." : ""} Flips it: ${flips}` : ""}`;
 }
 
 export interface CheckInput { same?: unknown; changed?: unknown }
