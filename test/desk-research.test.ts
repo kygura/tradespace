@@ -118,14 +118,13 @@ describe("what is due", () => {
     await same(kv, "ETH", "htf", NOW + H, 103);
     expect(which(await due(kv, { marks: { BTC: 100, ETH: 103, SOL: 100 } }))).toEqual(["ETH ltf"]);
   });
-  test("a narrative that opened or ended on it, a new report for Bitcoin, an alert, and time", async () => {
+  test("a narrative that opened or ended on it, an alert, and time", async () => {
     const kv = await full(), after = new Date(NOW + 1000).toISOString(), before = new Date(NOW - DAY).toISOString();
     expect(which(await due(kv, { narratives: [story({ history: [{ at: after, odds: 0.5, note: "" }] })] }))).toEqual(["ETH htf", "ETH ltf"]);
     expect(which(await due(kv, { narratives: [story({ history: [{ at: before, odds: 0.5, note: "" }, { at: after, odds: 0.6, note: "" }] })] }))).toEqual([]);
     expect(which(await due(kv, { narratives: [story({ status: "resolved", resolvedAt: after, history: [{ at: before, odds: 0.5, note: "" }] })] }))).toEqual(["ETH htf", "ETH ltf"]);
-    expect(which(await due(kv, { report: after }))).toEqual(["BTC htf"]);
     await askEarly(kv, "SOL", "ltf", { at: after, id: "x", reason: "an alert" });
-    expect((await due(kv, { report: after })).due.map((d) => [d.coin, d.why])).toEqual([["SOL", "an alert"], ["BTC", "a new on-chain report"]]);
+    expect((await due(kv, {})).due.map((d) => [d.coin, d.why])).toEqual([["SOL", "an alert"]]);
     expect(which(await due(await full(), { now: NOW + DAY }))).toEqual(["BTC ltf", "ETH ltf", "SOL ltf"]);
     expect(which(await due(await full(), { now: NOW + 365 * DAY }))).toHaveLength(6);
   });

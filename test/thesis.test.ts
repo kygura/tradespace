@@ -666,7 +666,7 @@ describe("routes", () => {
     expect((await call(`/api/v1/frames?feed=${inboxFeedToken("x".repeat(40), NOW)}`)).status).toBe(401);
     expect((await (await setup()).call(`/api/v1/frames?feed=${tok}`)).status).toBe(401);
     // Writes to the frames stay behind the key.
-    for (const [method, path] of [["PUT", "/api/v1/frames/htf"], ["PUT", "/api/v1/frames/glassnode"], ["POST", "/api/v1/frames"], ["GET", "/api/v1/frames/htf"]] as const) {
+    for (const [method, path] of [["PUT", "/api/v1/frames/htf"], ["POST", "/api/v1/frames"], ["GET", "/api/v1/frames/htf"]] as const) {
       r = await call(`${path}?feed=${tok}`, { method, json: method === "GET" ? undefined : { markdown: "x", reason: "x" } });
       expect([method, path, r.status]).toEqual([method, path, 401]);
     }

@@ -38,14 +38,13 @@ import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { chartPacket, readCharts, READ_MAX_CHARS, settingsOf, writeRead } from "../charts/store.ts";
 import { filePlans } from "../desk/plan-store.ts";
-import { FRAMES, FRAME_MAX_CHARS, frameCadence, lookDue, readFrames, readSource, writeFrame, writeSource, type Frame } from "../desk/frames.ts";
+import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, writeFrame, type Frame } from "../desk/frames.ts";
 import { dataLine, markLooked, refreshData } from "../desk/hydrate.ts";
 import { checkAnswer, checkResearch, LEAD, MOVE, readResearch, type Research, RESEARCH_MAX_CHARS, researchDue, researchRules, researchShort, researchView, writeResearch } from "../desk/research.ts";
 import { hlCandles } from "../sources/hyperliquid.ts";
 import { atr } from "../stats.ts";
 import { fileDrafts, parseDrafts, sentDrafts } from "../desk/drafts.ts";
 import { VIEW_CHARTS } from "../desk/views.ts";
-import { pageId, PAGE_ENV } from "../desk/glassnode.ts";
 import type { RateClass } from "./limits.ts";
 import { listAlgos, placeAlgo, setExits, steerAlgo, trailingStop } from "../algo/api.ts";
 import { ALGO_TYPES } from "../algo/plan.ts";
@@ -273,7 +272,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "desk_frames_read",
     title: "Read the research: the whole market, and each asset's own",
-    description: `Research on two views, HTF (${VIEW_CHARTS.htf.join(", ")}) and LTF (${VIEW_CHARTS.ltf.join(", ")}). \`frames\`: the two shared documents, facts about the whole market that every asset's research reads, each with when and why it was last written and whether it is \`due\`. \`bitcoin\`: its two texts in full, which every crypto asset's research reads. \`assets\`: every asset that gets research, Bitcoin first, each with \`data\` (measured now by code: price and where it sits in its 1, 7 and 30-day range, trend, funding, open interest, where each side is forced out, and what couldn't be read), its open narratives and thesis, and each view's research in short: bias, first sentence, levels and what would flip it. null: it has none, so no bias. \`reads_bitcoin: false\`: a stock or an index. \`data\` at the top says where the readings come from and when. \`due\`: the texts to look at in full in this run, each with \`why\`, its last text (\`was\`) and the drafts that stand on it; \`waiting\`: how many more come due in later runs. \`sources\`: the dated outside report (Glassnode's weekly on-chain report), with its provenance and whether it is stale. With \`coin\`: only that asset's two texts in full, with their drafts.`,
+    description: `Research on two views, HTF (${VIEW_CHARTS.htf.join(", ")}) and LTF (${VIEW_CHARTS.ltf.join(", ")}). \`frames\`: the two shared documents, facts about the whole market that every asset's research reads, each with when and why it was last written and whether it is \`due\`. \`bitcoin\`: its two texts in full, which every crypto asset's research reads. \`assets\`: every asset that gets research, Bitcoin first, each with \`data\` (measured now by code: price and where it sits in its 1, 7 and 30-day range, trend, funding, open interest, where each side is forced out, and what couldn't be read), its open narratives and thesis, and each view's research in short: bias, first sentence, levels and what would flip it. null: it has none, so no bias. \`reads_bitcoin: false\`: a stock or an index. \`data\` at the top says where the readings come from and when. \`due\`: the texts to look at in full in this run, each with \`why\`, its last text (\`was\`) and the drafts that stand on it; \`waiting\`: how many more come due in later runs. With \`coin\`: only that asset's two texts in full, with their drafts.`,
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ coin: str("One asset, its research in full.") }),
@@ -285,11 +284,10 @@ const BARE_TOOLS: Tool[] = [
         const one = async (v: Frame) => ({ research: researchView(doc[coin]?.[v], v, rules, now), drafts: await sentDrafts(c.kv, v, coin) });
         return { coin, htf: await one("htf"), ltf: await one("ltf") };
       }
-      const report = await readSource(c.kv, now), page = pageId(c.env);
       const { coins, live, crypto, board, markets, narratives } = await researchCoins(c);
       const data = await refreshData(c.kv, coins, markets, f, now);
       const marks = Object.fromEntries(coins.map((x) => [x, data.coins[x]?.px ?? null]));
-      const d = researchDue({ doc, coins, live, crypto, marks, narratives, report: report.doc?.at, rules, now });
+      const d = researchDue({ doc, coins, live, crypto, marks, narratives, rules, now });
       const short = (coin: string, v: Frame) => {
         const r = researchView(doc[coin]?.[v], v, rules, now);
         return r && researchShort(r);
@@ -308,9 +306,6 @@ const BARE_TOOLS: Tool[] = [
         }),
         due: await Promise.all(d.due.map((x) => inFull(c.kv, x))),
         waiting: d.waiting,
-        sources: [report],
-        // The page's id is a setting. It is given only when the page is to be opened.
-        glassnode: page ? (lookDue(report, now) ? { open: page, edited: report.doc?.edited ?? null } : { open: null }) : { open: null, why: `${PAGE_ENV} holds no page id` },
       };
     },
   },
@@ -398,21 +393,6 @@ const BARE_TOOLS: Tool[] = [
       const plans = await filePlans(c.kv, read, await settingsOf(c.kv, read.tf), { now, by: `${read.tf} reader`, key: c.caller.keyId });
       return { ...read, plans };
     },
-  },
-  {
-    name: "desk_source_write",
-    title: "Send what the Glassnode page in Notion says",
-    description:
-      "One answer each time desk_frames_read gives a page to open. `seen`: the page's last edit, when it is the one the store has; nothing else is needed. `page` with `edited`: the page's text as Notion gives it, from its callout to the end of What changed, without the table of every report; code reads the week, date, call and levels out of it, and names the levels that didn't read (`skipped`). `failed`: why the page couldn't be opened, one line; the last copy stays and shows as old or missing. `new_report` in the answer: the shared HTF document and Bitcoin's HTF research are due on it now. Nothing here places an order.",
-    scope: "journal:write",
-    readOnly: false,
-    inputSchema: obj({
-      seen: str("The page's last edit, ISO, when the store already has that edit."),
-      page: str("The page's text, unchanged."),
-      edited: str("The page's last edit, ISO, sent with page."),
-      failed: str("Why the page couldn't be opened, one line."),
-    }),
-    run: (a, c) => writeSource(c.kv, a as Record<string, unknown>, "agent", (c.now ?? Date.now)(), pageId(c.env)),
   },
   {
     name: "signals_ack",

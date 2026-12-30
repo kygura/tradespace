@@ -53,5 +53,5 @@ exchange net flow (±10K BTC), leverage (OI ±3%, "rebuilt into the drop" when p
 
 ## Reading it
 
-`refreshFrames` (src/desk/main.ts) adds the document to every wake's snapshot, under the Glassnode block, re-read at
+`refreshFrames` (src/desk/main.ts) adds the document to every wake's snapshot, under the research, re-read at
 most every 15m. By hand: `bun run chain` (prints, writes nothing) or `bun run chain --json`.

@@ -2,7 +2,6 @@
 // their source, never from the model (his rule, Dec 8: "We need to enforce deterministic action from deterministic
 // code signals"). The model reads the states in the wake snapshot; it does not decide them.
 import type { Src } from "../provenance.ts";
-import type { SourceDoc } from "../desk/frames.ts";
 
 export type Reading = { value: number; /** The time the data is as of (the bar or day it belongs to), ISO. */ asOf: string; src: Src };
 
@@ -56,7 +55,7 @@ export const RULES = {
   /** One-week realized volatility, annualised %. */
   volExtremePct: 100,
   volHighPct: 60,
-  /** Two sources, or our level and Glassnode's, further apart than this % disagree. */
+  /** Two sources further apart than this % disagree. */
   crossPct: 2,
 } as const;
 
@@ -119,30 +118,6 @@ export function chainSignals(price: Reading | null, levels: Level[], flows: Part
   if (f.vol1w) {
     const v = f.vol1w.value;
     out.push({ id: "realized_vol", label: "realized volatility, 1 week", state: v >= RULES.volExtremePct ? "extreme" : v >= RULES.volHighPct ? "high" : "normal", value: Math.round(v), unit: "%", rule: `annualised from 4h closes; ≥${RULES.volExtremePct}% extreme, ≥${RULES.volHighPct}% high`, src: [f.vol1w.src] });
-  }
-  return out;
-}
-
-/** Which of a Glassnode report's levels is which of ours, by its label. */
-const GLASSNODE_MATCH: Record<LevelId, (label: string) => boolean> = {
-  realized: (s) => /\brealized price\b/i.test(s) && !/holder|\b[ls]th\b|short|long/i.test(s),
-  lth: (s) => /long-term holder|\blth\b/i.test(s),
-  sth: (s) => /short-term holder|\bsth\b/i.test(s),
-  balanced: (s) => /balanced price/i.test(s),
-};
-
-export interface GlassnodeCheck { id: LevelId; ours: number; theirs: number; diffPct: number; agree: boolean; label: string }
-
-/** Our levels against the ones the newest Glassnode report states. One last stated by an older report is left out: ours moved on. */
-export function glassnodeCheck(levels: readonly Level[], report: SourceDoc | null | undefined): GlassnodeCheck[] {
-  if (!report) return [];
-  const out: GlassnodeCheck[] = [];
-  for (const l of levels) {
-    if (!l.primary) continue;
-    const g = report.levels.find((x) => GLASSNODE_MATCH[l.id](x.label) && x.hi == null && x.date === report.dataAsOf.slice(0, 10));
-    if (!g) continue;
-    const d = pct(l.primary.value, g.price);
-    out.push({ id: l.id, ours: l.primary.value, theirs: g.price, diffPct: r1(d), agree: Math.abs(d) <= RULES.crossPct, label: g.label });
   }
   return out;
 }

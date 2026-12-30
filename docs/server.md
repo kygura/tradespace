@@ -172,9 +172,8 @@ The server is one Ample app (`tradespace`, service `desk`, deployed from `ample.
    - `AMPLE_CLIENT_ID`, `AMPLE_CLIENT_SECRET`: from `ample auth agent create --name github-deploy --scope
      servers:read,servers:write` (`ample auth agent revoke` ends it).
    - `APP_PASSWORD`, `CLAUDE_ROUTINE_TOKEN`, `AGENT_KEY`: what `ample.toml` declares. A deploy builds the env
-     from the manifest and Ample unsets any secret it isn't given, so a deploy from anywhere else must pass all of them
-     with `--name tradespace`. `GLASSNODE_NOTION_PAGE`, the id of the Glassnode page in Notion, is the optional one: a deploy
-     without it goes ahead and the page isn't read. To rotate one, change the environment secret and run the workflow (`AGENT_KEY` also
+     from the manifest and Ample unsets any secret it isn't given, so a deploy from anywhere else must pass all three
+     with `--name tradespace`. To rotate one, change the environment secret and run the workflow (`AGENT_KEY` also
      in the Vercel project).
 
    `PROPR_API_KEY` and the Turso pair live in the owner secrets file on the volume (`/setup/turso`), not in the deploy.

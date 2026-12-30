@@ -12,9 +12,8 @@ import type { Kv } from "../journal/store.ts";
 import { src } from "../provenance.ts";
 import { tfEnv } from "../timeframe.ts";
 import { CEX_FEED_1H_KEY, isCexFeedHourly } from "../watch/cexfeed.ts";
-import type { SourceDoc } from "../desk/frames.ts";
 import { BITVIEW, bitcoinDataLast, bitviewBulk, coinMetricsDays, CM_URL, BG_URL, type Points } from "./sources.ts";
-import { chainSignals, glassnodeCheck, LEVEL_IDS, LEVEL_LABEL, median, realizedVol, RULES, type FlowId, type Level, type LevelId, type Reading, type Signal } from "./signals.ts";
+import { chainSignals, LEVEL_IDS, LEVEL_LABEL, median, realizedVol, RULES, type FlowId, type Level, type LevelId, type Reading, type Signal } from "./signals.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -215,8 +214,8 @@ export async function chainTick(kv: Kv, o: Omit<CollectOpts, "prev" | "kv"> & { 
 const n0 = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 0 });
 const signed = (x: number, unit: string) => `${x > 0 ? "+" : ""}${unit === "%" ? x.toFixed(1) : n0(x)}${unit === "%" ? "%" : ` ${unit}`}`;
 
-/** The document for a wake's snapshot: provenance, levels with their second source, the signals, Glassnode's levels beside ours. */
-export function chainText(doc: ChainDoc | null, now: number, everyMin: number, report?: SourceDoc | null, max = 1400): string {
+/** The document for a wake's snapshot: provenance, levels with their second source, the signals. */
+export function chainText(doc: ChainDoc | null, now: number, everyMin: number, max = 1400): string {
   if (!doc) return "on-chain (desk:chain): not collected yet";
   const age = chainAgeMin(doc, now)!;
   const stale = age > 2 * everyMin;
@@ -232,9 +231,7 @@ export function chainText(doc: ChainDoc | null, now: number, everyMin: number, r
   const price = doc.price ? `price ${n0(doc.price.value)} (${doc.price.asOf.slice(5, 16)}Z)` : "price missing";
   const sig = doc.signals.filter((s) => !s.id.startsWith("price_vs_")).map((s) => `${s.label}: ${s.state} (${signed(s.value, s.unit)})`).join("; ");
   const vs = doc.signals.filter((s) => s.id.startsWith("price_vs_")).map((s) => `${s.state} ${s.id.slice(9)} ${signed(s.value, "%")}`).join(", ");
-  const gl = glassnodeCheck(doc.levels, report);
-  const glLine = gl.length ? `glassnode ${report!.week} beside ours: ${gl.map((g) => `${LEVEL_LABEL[g.id]} ${n0(g.theirs)} vs ${n0(g.ours)} ${g.agree ? "agrees" : "DISAGREES"} (${g.diffPct > 0 ? "+" : ""}${g.diffPct}%)`).join("; ")}` : "";
   const errs = doc.errors.length ? `missing: ${doc.errors.join("; ")}` : "";
-  const body = [`${price}; ${vs}`, `levels: ${lv}`, `signals: ${sig}`, glLine, errs].filter(Boolean).join("\n");
+  const body = [`${price}; ${vs}`, `levels: ${lv}`, `signals: ${sig}`, errs].filter(Boolean).join("\n");
   return `${head}\n${body.length > max ? body.slice(0, max - 1) + "…" : body}`;
 }

@@ -140,14 +140,12 @@ export interface DueIn {
   narratives: readonly Narrative[];
   /** The crypto assets. Bitcoin's view is an input to theirs, and to no stock's or index's. */
   crypto?: ReadonlySet<string>;
-  /** When the newest on-chain report was stored. It is about BTC. */
-  report?: string | null;
   rules: ResearchRules;
   now: number;
 }
 export interface Due { coin: string; frame: Frame; why: string; live: boolean; was: Research | null }
 
-/** The asset the on-chain report is about, and whose view the other crypto assets' research reads. */
+/** The asset whose view the other crypto assets' research reads. */
 export const LEAD = "BTC";
 const later = (iso: string | null | undefined, than: string) => !!iso && Date.parse(iso) > Date.parse(than);
 
@@ -170,7 +168,6 @@ function changeOn(i: DueIn, coin: string, f: Frame): string | null {
     if (!n.assets.some((a) => a.symbol === coin)) continue;
     if (n.status === "open" ? later(n.history[0]?.at, r.checked) : later(n.resolvedAt ?? n.history.at(-1)?.at, r.checked)) return `the narrative ${n.slug} ${n.status === "open" ? "opened" : "is over"}`;
   }
-  if (f === "htf" && coin === LEAD && later(i.report, r.checked)) return "a new on-chain report";
   if (coin !== LEAD && i.crypto?.has(coin) && i.live.has(coin) && later(i.doc[LEAD]?.[f]?.at, r.checked)) return `Bitcoin's ${f.toUpperCase()} view was rewritten`;
   return null;
 }

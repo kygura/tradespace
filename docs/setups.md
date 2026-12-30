@@ -52,7 +52,7 @@ words and their date stay, and only "checked" moves. A text comes due when
 
 - it was never written, or a strong on-chain alert went against its bias;
 - the price has moved 3 hourly ATRs (LTF) or 1 daily ATR (HTF) since it was last checked;
-- a narrative on the coin opened or ended, or a new Glassnode report came in (Bitcoin's HTF);
+- a narrative on the coin opened or ended;
 - Bitcoin's text on the same view was rewritten, for a crypto asset with a trade, a setup or a plan;
 - a day (LTF) or a week (HTF) has passed.
 
@@ -102,27 +102,15 @@ real length and one text due: about 16,100 tokens read a run (39,000 characters)
 with something live due: with eight of those, about 3,800 more read for that view, and up to 500 written for each one that changes. No
 limit holds back texts where something happened, so a crash makes most of them due in one run.
 
-## One Glassnode source, in Notion
+## Glassnode, for context
 
-The owner, December 29, 2026: "they should all be folded into a single source of truth, which we
-can store in Notion and have it update across all the places where it's used."
+The owner, December 30, 2026: "we derive our view from the agent's own research, Glassnode's reports serve to hydrate context. It cannot be
+a blocking issue."
 
-One Notion page holds the read, and one weekly routine is its only writer. TradeSpace only reads it (`src/desk/glassnode.ts`).
-
-- **The page** has a callout ("Week N, Title, date: call"), `## The newest report` with a link to it, `## Levels` (Level, Price, Week,
-  Date), `## What has held` and `## What changed`. Its table of every report is for people and isn't read.
-- **Opening it.** `GET /api/v1/frames` gives the routine the page's id when nobody tried for 4 hours. The routine opens it with its Notion
-  connector. If the last edit is the one the store has, it says so in one line. Otherwise it sends the text, and code reads the week,
-  date, call and levels out of it. A level that doesn't read is left out and named. A callout, date or link that doesn't read refuses the whole text.
-- **What changes.** The same words again change nothing. A correction replaces the copy. A new report also makes the shared HTF document and
-  Bitcoin's HTF research due.
-- **Old or missing.** The report is old 8 days after its own date. With no connector, or a page that can't be read, the last copy stays and
-  Plans says since when. The run goes on.
-- **The page's id** is the setting `GLASSNODE_NOTION_PAGE`, a secret of the GitHub environment `production` that the next deploy passes on. It isn't in the repo, in a stored text or on a page.
-- **By hand:** the "tradespace execution" routine needs the Notion connector, in its settings on claude.ai.
-- **What it costs.** Measured the same way as the refresh above: about 1,100 more tokens read a run, about 6,000 each time the page is
-  opened (up to six times a day), and about 1,800 written when its text changed. Close to 75,000 more read a day at 35 runs.
-- **Retired:** `glassnode-reports/`. The switched-off "Glassnode reports" routine still has the old steps in its prompt and must stay off.
+The weekly report lives on one page in Notion, "Glassnode Read", and one weekly routine is its only writer. When the "tradespace execution"
+routine writes the shared HTF document or Bitcoin's HTF research, it opens that page with its Notion connector and reads it beside its own
+research (`prompts/routine/api.md`). Without the connector or the page it writes the text anyway. No code reads the report, nothing waits
+for it, and there is no setting. `glassnode-reports/` is retired.
 
 ## Several at once: one worked example
 
