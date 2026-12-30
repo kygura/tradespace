@@ -1,0 +1,29 @@
+{
+  "slug": "zec-sapling-pause-jan-12",
+  "title": "Zcash pauses withdrawals from its old Sapling pool on Jan 12",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "The coordinated soft fork that pauses Sapling withdrawals is in force on Zcash mainnet by the end of Jan 12 2027 UTC",
+  "expectedBy": "2027-01-13",
+  "odds": 0.6,
+  "assets": [
+    {
+      "symbol": "ZEC",
+      "ifYes": "up",
+      "note": "Its own dated event, part of the move to quantum-resistant privacy that the late December rise is tied to. Sapling holds under 1.5% of ZEC. The direction is a judgement, not measured"
+    }
+  ],
+  "tells": [
+    "The coinholder, ZCAP and miner polls close on Jan 5 with a majority for the Jan 12 date",
+    "Node releases that carry the pause are published and large mining pools say they run them",
+    "Against it: the polls favour no fixed date, or the proposers move the date"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-12-30T08:06:00Z",
+      "odds": 0.6,
+      "note": "Added as a dated catalyst inside two weeks. The proposal is on the Zcash Community Forum (Dec 22, ten teams, the Zcash Foundation among them); the coinholder and ZCAP polls run to Jan 5 UTC and do not bind, and miners would have to adopt the fork. One report has the first 45 miner ballots all in favour, a small early sample. Separately, the Zakura team announced on Dec 29 that its Hinoki proof system is planned for the NU9 upgrade, with no activation date. No market odds found, so 0.60 is a judgement."
+    }
+  ]
+}
