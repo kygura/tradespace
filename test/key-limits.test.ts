@@ -111,6 +111,35 @@ describe("limits per key", () => {
   });
 });
 
+describe("the last day", () => {
+  const KEY = { limits: { until: "2026-12-31" } };
+  const LAST = Date.UTC(2026, 11, 31, 23, 59), AFTER = Date.UTC(2027, 0, 1);
+  const go = (limits: { until?: string } | undefined, name: string, args: Row, now: number) => narrow(new MemoryKv(), { limits }, toolByName(name)!, args, now);
+  const OPENS: Array<[string, Row]> = [["propr_place_order", { dry_run: false }], ["propr_place_ladder", { dry_run: false }], ["propr_place_algo", { dry_run: false }], ["setup_submit", {}], ["setup_arm", { id: "S1" }], ["setup_release", { id: "S1" }], ["setup_update", { id: "S1" }], ["conjecture_submit", { coin: "BTC" }], ["plan_write", { coin: "BTC" }]];
+  test("the clock passes it: what opens risk is refused, and a key without one is not", async () => {
+    for (const [name, args] of OPENS) {
+      expect(await go(KEY.limits, name, args, LAST)).toHaveProperty("args");
+      expect(await go(KEY.limits, name, args, AFTER)).toEqual({ error: "This key ended on 2026-12-31, so it can't open anything new. It can still close, cancel and read." });
+      expect(await go(undefined, name, args, AFTER + 365 * 86_400_000)).toEqual({ args });
+    }
+  });
+  test("ways out, previews and reads still go through after it", async () => {
+    for (const [name, args] of [["propr_close", { dry_run: false }], ["propr_cancel", { dry_run: false }], ["propr_set_exits", { stop: 1 }], ["propr_trailing_stop", {}], ["propr_standing_add", {}], ["propr_algo_action", { id: "x", action: "cancel" }], ["propr_place_algo", { dry_run: false, reduce_only: true }], ["propr_place_order", {}], ["setup_cancel", { id: "S1" }], ["setup_hold", { id: "S1" }], ["setup_submit", { arm: false }], ["propr_positions", {}], ["goals_list", {}]] as Array<[string, Row]>)
+      expect(await go(KEY.limits, name, args, AFTER)).toHaveProperty("args");
+  });
+  test("the owner sets a real day that isn't past", async () => {
+    expect(cleanLimits({ until: "2026-12-26" }, NOW)).toEqual({ until: "2026-12-26" });
+    for (const until of ["2026-12-25", "2027-02-30", "soon", "2027-1-1", 5]) expect(() => cleanLimits({ until }, NOW)).toThrow("Last day");
+    const d = await desk();
+    expect((await d.own(`/api/agent-keys/${d.id}/limits`, { limits: { until: "2026-12-25" } })).status).toBe(400);
+    expect((await d.own(`/api/agent-keys/${d.id}/limits`, { limits: { until: "2026-12-26" } })).body.keys[0].limits).toEqual({ until: "2026-12-26" });
+  });
+  test("its refusal reads as it is in the activity", async () => {
+    const { error } = (await go(KEY.limits, "setup_arm", { id: "S1" }, AFTER)) as { error: string };
+    expect(whyNot({ status: 403, result: { error } })).toBe(error);
+  });
+});
+
 const row = (i: number, x: Partial<AuditRow> = {}): AuditRow => ({ at: new Date(NOW - i * 60_000).toISOString(), key_id: "a", key_name: "claude", via: "mcp", tool: "goals_list", args: { i }, ok: true, status: 200, result: null, ms: 1, ...x });
 
 describe("activity", () => {

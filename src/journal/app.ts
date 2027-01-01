@@ -832,7 +832,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (method === "POST" && one) {
         const act = one[2]!;
         try {
-          const rec = act === "limits" ? await keys.setLimits(one[1]!, cleanLimits(((await req.json().catch(() => null)) as { limits?: unknown } | null)?.limits)) : await keys.pause(one[1]!, act === "pause");
+          const rec = act === "limits" ? await keys.setLimits(one[1]!, cleanLimits(((await req.json().catch(() => null)) as { limits?: unknown } | null)?.limits, deps.agent?.now?.())) : await keys.pause(one[1]!, act === "pause");
           await auditKeyChange(journal.kv, "web", act === "limits" ? "key_limits" : act === "pause" ? "key_pause" : "key_resume", rec);
         } catch (e) {
           return bad(e instanceof Error ? e.message : String(e));

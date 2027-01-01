@@ -401,6 +401,8 @@ export interface KeyLimits {
   coins?: string[]
   maxRiskPct?: number
   entriesPerDay?: number
+  /** The last day it may open anything, YYYY-MM-DD in UTC. */
+  until?: string
 }
 
 /** `paused` and `routine` are missing on a server from before the pause. */

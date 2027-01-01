@@ -1,5 +1,5 @@
 import type { AgentKeyView, AgentScope, KeyLimits, ProprProposal } from './api'
-import { fmt } from './num'
+import { dayText, fmt } from './num'
 
 // The words and the small sums of the Agents page.
 
@@ -20,6 +20,9 @@ export function mayDo(scopes: readonly AgentScope[]): string {
 /** Whether limits on a trade mean anything for this key. */
 export const canAct = (k: Pick<AgentKeyView, 'scopes'>) => k.scopes.includes('trade:execute') || k.scopes.includes('journal:write')
 
+/** Past its last day (UTC): it opens nothing more. */
+export const isOver = (l: KeyLimits | undefined, now = Date.now()) => l?.until != null && now >= Date.parse(l.until) + 86_400_000
+
 /** "Only BTC and ETH, up to 0.25% at risk, 3 entries a day", or null without any. */
 export function limitsText(l: KeyLimits | undefined): string | null {
   if (!l) return null
@@ -27,19 +30,21 @@ export function limitsText(l: KeyLimits | undefined): string | null {
     l.coins?.length ? `only ${l.coins.length < 2 ? l.coins[0] : `${l.coins.slice(0, -1).join(', ')} and ${l.coins.at(-1)}`}` : null,
     l.maxRiskPct != null ? `up to ${fmt(l.maxRiskPct)}% at risk on a trade` : null,
     l.entriesPerDay != null ? (l.entriesPerDay === 0 ? 'no new trades' : `${l.entriesPerDay} ${l.entriesPerDay === 1 ? 'entry' : 'entries'} a day`) : null,
+    l.until ? `new trades until ${dayText(l.until)}` : null,
   ].filter((x): x is string => x != null)
   if (!said.length) return null
   const text = said.join(', ')
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-export type LimitsForm = { coins: string; risk: string; entries: string }
-export const limitsForm = (l: KeyLimits | undefined): LimitsForm => ({ coins: (l?.coins ?? []).join(', '), risk: l?.maxRiskPct == null ? '' : String(l.maxRiskPct), entries: l?.entriesPerDay == null ? '' : String(l.entriesPerDay) })
+export type LimitsForm = { coins: string; risk: string; entries: string; until: string }
+export const limitsForm = (l: KeyLimits | undefined): LimitsForm => ({ coins: (l?.coins ?? []).join(', '), risk: l?.maxRiskPct == null ? '' : String(l.maxRiskPct), entries: l?.entriesPerDay == null ? '' : String(l.entriesPerDay), until: l?.until ?? '' })
 /** The form as the server takes it; an empty box is no limit. */
 export const limitsBody = (f: LimitsForm): KeyLimits => ({
   ...(f.coins.trim() ? { coins: f.coins.split(/[\s,;]+/).map((c) => c.trim().toUpperCase()).filter(Boolean) } : {}),
   ...(f.risk.trim() ? { maxRiskPct: Number(f.risk.replace(',', '.').replace('%', '')) } : {}),
   ...(f.entries.trim() ? { entriesPerDay: Number(f.entries) } : {}),
+  ...(f.until ? { until: f.until } : {}),
 })
 /** What is wrong with the form, or null. */
 export function limitsWrong(f: LimitsForm): string | null {
@@ -47,6 +52,7 @@ export function limitsWrong(f: LimitsForm): string | null {
   if (b.coins?.some((c) => !/^[A-Z0-9:]{1,20}$/.test(c))) return 'Write the coins like BTC, ETH.'
   if (b.maxRiskPct != null && !(b.maxRiskPct > 0 && b.maxRiskPct <= 10)) return 'The most at risk is above 0 and up to 10%.'
   if (b.entriesPerDay != null && !(Number.isInteger(b.entriesPerDay) && b.entriesPerDay >= 0 && b.entriesPerDay <= 50)) return 'Entries a day is a whole number from 0 to 50.'
+  if (isOver(b)) return 'The last day is today or later.'
   return null
 }
 

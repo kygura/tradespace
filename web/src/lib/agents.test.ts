@@ -8,13 +8,13 @@ test('what a key may do reads as a sentence, and only the trading one trades', (
   expect(Object.values(KINDS).filter((k) => k.scopes.includes('trade:execute')).map((k) => k.label)).toEqual(['Trade'])
 })
 test('limits go through the form and back, and an empty box is no limit', () => {
-  const l = { coins: ['BTC', 'ETH'], maxRiskPct: 0.25, entriesPerDay: 3 }
+  const l = { coins: ['BTC', 'ETH'], maxRiskPct: 0.25, entriesPerDay: 3, until: '2099-01-31' }
   expect(limitsBody(limitsForm(l))).toEqual(l)
   expect(limitsBody(limitsForm(undefined))).toEqual({})
-  expect(limitsBody({ coins: 'btc eth', risk: '0,5%', entries: '0' })).toEqual({ coins: ['BTC', 'ETH'], maxRiskPct: 0.5, entriesPerDay: 0 })
-  expect(limitsText(l)).toBe('Only BTC and ETH, up to 0.25% at risk on a trade, 3 entries a day')
+  expect(limitsBody({ coins: 'btc eth', risk: '0,5%', entries: '0', until: '' })).toEqual({ coins: ['BTC', 'ETH'], maxRiskPct: 0.5, entriesPerDay: 0 })
+  expect(limitsText(l)).toBe('Only BTC and ETH, up to 0.25% at risk on a trade, 3 entries a day, new trades until Jan 31, 2099')
   expect([limitsText(undefined), limitsText({})]).toEqual([null, null])
-  for (const bad of [{ risk: '0' }, { risk: 'x' }, { entries: '1.5' }, { coins: 'B$' }]) expect(limitsWrong({ coins: '', risk: '', entries: '', ...bad })).toBeString()
+  for (const bad of [{ risk: '0' }, { risk: 'x' }, { entries: '1.5' }, { coins: 'B$' }, { until: '2020-01-31' }]) expect(limitsWrong({ coins: '', risk: '', entries: '', until: '', ...bad })).toBeString()
 })
 test('the days of a list', () => {
   const now = new Date(2026, 11, 26, 9).getTime()

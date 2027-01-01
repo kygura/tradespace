@@ -611,7 +611,7 @@ const cases = (): CasesView => {
 }
 
 const keys = (): AgentKeyView[] => [
-  { id: id('key-1'), name: 'Demo agent', scopes: ['journal:read', 'trade:read', 'trade:execute'], created_at: ago(30 * D), revoked_at: null, last_used_at: ago(14 * 60_000), limits: { coins: ['BTC', 'ETH'], maxRiskPct: 0.25, entriesPerDay: 3 } },
+  { id: id('key-1'), name: 'Demo agent', scopes: ['journal:read', 'trade:read', 'trade:execute'], created_at: ago(30 * D), revoked_at: null, last_used_at: ago(14 * 60_000), limits: { coins: ['BTC', 'ETH'], maxRiskPct: 0.25, entriesPerDay: 3, until: ago(-30 * D).slice(0, 10) } },
   { id: id('key-3'), name: 'Paper bot', scopes: ['trade:read', 'trade:execute'], created_at: ago(3 * D), revoked_at: null, last_used_at: null, account: 'propr-paper', paused_at: ago(2 * H) },
   { id: id('key-2'), name: 'Old laptop', scopes: ['journal:read'], created_at: ago(90 * D), revoked_at: ago(40 * D), last_used_at: null },
 ]

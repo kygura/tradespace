@@ -325,7 +325,7 @@ export function createAgentApi(deps: AgentDeps): AgentApi {
         out = { error: to.error };
       } else {
         args = to.args;
-        const may = key ? await narrow(kv, key, tool, args) : { args };
+        const may = key ? await narrow(kv, key, tool, args, (deps.now ?? Date.now)()) : { args };
         if ("error" in may) {
           status = 403;
           out = { error: may.error };

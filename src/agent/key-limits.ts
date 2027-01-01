@@ -9,7 +9,14 @@ import { GUARD_KEY, cleanGuard } from "../guard/propr-guard.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Tool } from "./tools.ts";
 
-export type KeyLimits = { coins?: string[]; maxRiskPct?: number; entriesPerDay?: number };
+export type KeyLimits = {
+  coins?: string[]; maxRiskPct?: number; entriesPerDay?: number;
+  /** The last day it may open anything, YYYY-MM-DD, to the end of that day in UTC. */
+  until?: string;
+};
+
+/** Is the key's end date past? */
+export const isOver = (l: KeyLimits | undefined, now: number): boolean => l?.until != null && !(now < Date.parse(l.until) + DAY);
 
 /** Where a tool names its coin. Every tool that writes is listed (test/key-limits.test.ts); one that isn't is refused. */
 export const COIN_AT: Record<string, "symbol" | "coin" | "setup" | "algo" | "review" | "none"> = {
@@ -25,7 +32,7 @@ const PLACES = new Set(["propr_place_ladder", "propr_place_order", "propr_place_
 const DAY = 86_400_000;
 
 /** Limits as sent by the page, or an error that says which one is wrong. Nothing set is no limits. */
-export function cleanLimits(raw: unknown): KeyLimits | undefined {
+export function cleanLimits(raw: unknown, now = Date.now()): KeyLimits | undefined {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const out: KeyLimits = {};
   if (r.coins != null) {
@@ -44,6 +51,13 @@ export function cleanLimits(raw: unknown): KeyLimits | undefined {
     if (!Number.isInteger(n) || n < 0 || n > 50) throw new Error("Entries a day: a whole number from 0 to 50.");
     out.entriesPerDay = n;
   }
+  if (r.until != null && r.until !== "") {
+    const day = String(r.until), t = Date.parse(day);
+    // The round trip turns away a day that doesn't exist, such as February 30.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== day) throw new Error("Last day: a date such as YYYY-MM-DD.");
+    if (isOver({ until: day }, now)) throw new Error("Last day: today or later.");
+    out.until = day;
+  }
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -56,12 +70,19 @@ const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" &
 export const isEntry = (tool: string, a: Args): boolean =>
   PLACES.has(tool) ? live(a) && a.reduce_only !== true : tool === "setup_submit" ? a.arm !== false : tool === "setup_arm" || tool === "setup_release" || tool === "conjecture_submit";
 
+/** Does this call add risk in any way, counted towards the day or not? Ways out, previews, notes and reads don't. */
+const addsRisk = async (kv: Kv, tool: string, a: Args): Promise<boolean> => {
+  if (isEntry(tool, a) || tool === "setup_update" || tool === "plan_write" || tool === "plan_revise") return true;
+  return tool === "propr_algo_action" && a.action === "resume" && (await activeAlgos(kv)).some((x) => x.id === String(a.id ?? "").trim() && !x.reduce);
+};
+
 /** The call as this key may make it, or why it may not. */
-export async function narrow(kv: Kv, key: Pick<KeyView, "limits">, tool: Tool, args: Args): Promise<{ args: Args } | { error: string }> {
+export async function narrow(kv: Kv, key: Pick<KeyView, "limits">, tool: Tool, args: Args, now = Date.now()): Promise<{ args: Args } | { error: string }> {
   const lim = key.limits;
   if (!lim || (tool.readOnly && !COIN_AT[tool.name])) return { args };
   const at = COIN_AT[tool.name];
   if (!at) return { error: `This key has limits, and ${tool.name} isn't open to one that has.` };
+  if (isOver(lim, now) && (await addsRisk(kv, tool.name, args))) return { error: `This key ended on ${lim.until}, so it can't open anything new. It can still close, cancel and read.` };
   let setups: ManualSetup[] | null = null;
   const setup = async (id: unknown) => (setups ??= (await readInbox(kv)).items).find((s) => s.id === upper(id)) ?? null;
 

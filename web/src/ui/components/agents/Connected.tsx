@@ -1,6 +1,6 @@
 // The agents that hold a key: what each may do, its limits, and the buttons that stop it.
 import { useState } from 'react'
-import { canAct, limitsBody, limitsForm, limitsText, limitsWrong, mayDo } from '../../../lib/agents'
+import { canAct, isOver, limitsBody, limitsForm, limitsText, limitsWrong, mayDo } from '../../../lib/agents'
 import { agentKeys, type AgentKeyView, type AgentKeysView } from '../../../lib/api'
 import { ago } from '../../../lib/num'
 import { say } from '../../../lib/said'
@@ -112,7 +112,7 @@ function Agent({ k, accounts, canPause, onChange }: { k: AgentKeyView; accounts:
     <div className="agent">
       <div className="agent-what">
         <p className="agent-name">
-          {k.name} {k.paused_at && <Tag tone="amber">Paused</Tag>}
+          {k.name} {k.paused_at && <Tag tone="amber">Paused</Tag>} {isOver(k.limits) && <Tag tone="amber">Ended</Tag>}
         </p>
         <p>
           {mayDo(k.scopes)}, on {k.account ? (accounts.find((a) => a.id === k.account)?.label ?? 'one account') : 'every account'}.
@@ -161,6 +161,10 @@ function Limits({ k, onSaved }: { k: AgentKeyView; onSaved: (v: Partial<AgentKey
       {box('coins', 'Coins', 'Every coin')}
       {box('risk', 'Most at risk on a trade', 'No limit', '%')}
       {box('entries', 'Entries a day', 'No limit')}
+      <label className="field-in">
+        <span>Last day for new trades (UTC)</span>
+        <input type="date" value={f.until} onChange={(e) => setF({ ...f, until: e.target.value })} />
+      </label>
       <p>These only tighten what the account allows. The account’s own limits always count.</p>
       <PressButton
         key={JSON.stringify(f)}
