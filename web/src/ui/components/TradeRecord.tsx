@@ -6,7 +6,7 @@ import { useVisiblePoll } from '../../lib/hooks'
 import { ago, px, rMult, signClass, when } from '../../lib/num'
 import { DataTable, type Column } from './DataTable'
 import { Tag, type Tone } from './Tag'
-import { EmptyBlock, SkeletonRows } from './state'
+import { AsyncBody } from './state'
 import { HowToRead, type Term } from './HowToRead'
 import { Panel, PanelBody, PanelHeader } from './Panel'
 import { Segmented } from './Segmented'
@@ -72,7 +72,7 @@ export function TradeRecord() {
   const q = useVisiblePoll(() => casesApi.list({ taken, limit: 30 }), 300_000, [taken])
   const n = q.data?.counts, t = n?.[taken]
   // Nothing of any kind yet: the Journal says what will come, so an empty table adds nothing.
-  if (!q.data ? q.error : !n!.real.ideas && !n!.paper.ideas && !n!.passed.ideas) return null
+  if (n && !n.real.ideas && !n.paper.ideas && !n.passed.ideas) return null
   const label = (k: Taken, name: string) => `${name}${n ? ` ${n[k].ideas}` : ''}`
   return (
     <Panel>
@@ -85,13 +85,9 @@ export function TradeRecord() {
             {taken === 'passed' ? 'If they had been placed: ' : ''}{t.made_money} made money · {t.lost} lost ({t.stopped_out} stopped out) · {t.not_filled} never filled · {t.running} running
           </p>
         )}
-        {!q.data ? (
-          <SkeletonRows rows={3} />
-        ) : !q.data.items.length ? (
-          <EmptyBlock label={taken === 'real' ? 'No trade on a firm’s account yet.' : 'Nothing here yet.'} />
-        ) : (
-          <DataTable columns={COLS} rows={q.data.items} rowKey={(x) => x.id} sortable openLabel={(x) => `${x.coin} ${x.inputs.side} idea`} renderOpen={(x) => <CaseDetail x={x} />} />
-        )}
+        <AsyncBody loading={q.loading} data={q.data?.items} error={q.error} onRetry={q.refetch} rows={3} empty={{ label: taken === 'real' ? 'No trade on a firm’s account yet.' : 'Nothing here yet.' }}>
+          {(items) => <DataTable columns={COLS} rows={items} rowKey={(x) => x.id} sortable openLabel={(x) => `${x.coin} ${x.inputs.side} idea`} renderOpen={(x) => <CaseDetail x={x} />} />}
+        </AsyncBody>
         <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={TERMS}>
           Every trade idea and what came of it. Before a new trade the model is shown the closest past ideas, winners and losers. They inform it: nothing here blocks, sizes or ranks a trade.
         </HowToRead>
