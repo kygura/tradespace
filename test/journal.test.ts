@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ACCOUNT_DEFAULT } from "../src/journal/firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type Trade } from "../src/journal/engine.ts";
 import { GATE_DOC_DEFAULT, LIMITS_DEFAULT, limitsNow, saveLimits } from "../src/journal/limits.ts";
-import { mergePositions } from "../src/journal/propr-sync.ts";
+import { fillsSince, mergePositions } from "../src/journal/propr-sync.ts";
 import { parseLine, parseNum } from "../src/journal/util.ts";
 import { cleanFields, readScreenshot } from "../src/journal/vision.ts";
 import { createApp, proprSyncMs, type AppDeps } from "../src/journal/app.ts";
@@ -161,6 +161,79 @@ describe("propr sync", () => {
     expect(r.closed).toEqual(["ETH"]);
     expect(trades[0]!.exit).toBe(1940);
     expect(trades[0]!.result_pct).toBe(1.77);
+  });
+
+  const H = 3_600_000;
+  const at = (h: number) => iso(NOW - h * H);
+  /** A fill of position `id` as Propr gives it. */
+  const fill = (id: string | null, h: number, side: "buy" | "sell", positionSide: "long" | "short", quantity: number, price: number, realizedPnl = 0, fee = 1) => ({ ...(id ? { positionId: id } : {}), base: "ETH", side, positionSide, quantity: String(quantity), price: String(price), realizedPnl: String(realizedPnl), fee: String(fee), executedAt: at(h) });
+  const sync = (trades: Trade[], live: Parameters<typeof mergePositions>[1], oldestFirst: Array<Record<string, unknown>>) => mergePositions(trades, live, [...oldestFirst].reverse(), 10_000, NOW, stamp);
+  const held = () => trade({ propr_key: "p1", source: "propr", opened: at(5) });
+
+  test("the entry's fee is in the result", () => {
+    const trades = [held()];
+    sync(trades, [], [fill("p1", 5, "buy", "long", 1, 1850), fill("p1", 1, "sell", "long", 1, 1860, 10)]);
+    expect(trades[0]!.result_pct).toBe(0.08);
+  });
+  test("an exit at the entry price still has its exit and its fees", () => {
+    const trades = [held()];
+    sync(trades, [], [fill("p1", 5, "buy", "long", 1, 1850), fill("p1", 1, "sell", "long", 1, 1850)]);
+    expect(trades[0]).toMatchObject({ exit: 1850, result_pct: -0.02 });
+  });
+  test("partial closes: nothing while it is open, then every fee once, and a second sync changes nothing", () => {
+    const trades = [held()];
+    const fills = [fill("p1", 5, "buy", "long", 2, 1850, 0, 4), fill("p1", 3, "sell", "long", 1, 1860, 10)];
+    sync(trades, [{ ...pos, qty: 1, opened: at(5) }], fills);
+    expect(trades[0]).toMatchObject({ status: "open", result_pct: null });
+    fills.push(fill("p1", 1, "sell", "long", 1, 1870, 20));
+    sync(trades, [], fills);
+    expect(trades[0]).toMatchObject({ status: "closed", exit: 1865, result_pct: 0.24 });
+    const before = structuredClone(trades);
+    expect(sync(trades, [], fills)).toEqual({ added: [], updated: [], closed: [] });
+    expect(trades).toEqual(before);
+  });
+  test("two round trips between syncs are two rows, with or without position ids", () => {
+    for (const [a, b] of [["p1", "p2"], ["p1", "p1"], [null, null]] as const) {
+      const trades = [held()];
+      const fills = [fill(a, 5, "buy", "long", 1, 1850), fill(a, 4, "sell", "long", 1, 1860, 10), fill(b, 3, "buy", "long", 1, 1900), fill(b, 2, "sell", "long", 1, 1880, -20)];
+      sync(trades, [], fills);
+      expect(trades.map((t) => [t.entry, t.exit, t.result_pct, t.closed])).toEqual([[1850, 1860, 0.08, at(4)], [1900, 1880, -0.22, at(2)]]);
+      expect(trades[1]).toMatchObject({ opened: at(3), stop: null, gate: null, source: "propr" });
+      expect(sync(trades, [], fills).added).toEqual([]);
+      expect(trades).toHaveLength(2);
+    }
+  });
+  test("a second position still open keeps its own fills out of the first one's row", () => {
+    const trades = [held()];
+    const fills = [fill("p1", 5, "buy", "long", 1, 1850), fill("p1", 4, "sell", "long", 1, 1860, 10), fill("p2", 3, "buy", "long", 2, 1900), fill("p2", 2, "sell", "long", 1, 1880, -20)];
+    sync(trades, [{ ...pos, key: "p2", qty: 1, entry: 1900, opened: at(3) }], fills);
+    expect(trades.map((t) => [t.status, t.exit, t.result_pct])).toEqual([["closed", 1860, 0.08], ["open", null, null]]);
+  });
+  test("a flip splits its fee between the side it closes and the side it opens", () => {
+    // Long 1, then sell 3: one closes the long, two open a short.
+    const flip = [fill("p1", 5, "buy", "long", 1, 1850), fill("p1", 4, "sell", "long", 3, 1860, 10, 3)];
+    const out = fill("p2", 2, "buy", "short", 2, 1850, 20);
+    const both = [held()];
+    sync(both, [], [...flip, out]);
+    expect(both.map((t) => [t.side, t.entry, t.exit, t.result_pct])).toEqual([["long", 1850, 1860, 0.08], ["short", 1860, 1850, 0.17]]);
+    // The same when a sync ran in between and the long's entry is no longer read.
+    const apart = [held()];
+    sync(apart, [{ ...pos, key: "p2", side: "short", entry: 1860, stop: 1900, target: 1800, opened: at(4) }], flip);
+    sync(apart, [], [flip[1]!, out]);
+    expect(apart.map((t) => [t.side, t.result_pct])).toEqual([["long", 0.08], ["short", 0.17]]);
+  });
+  test("a row typed after the fill keeps its time and still counts the entry's fee", () => {
+    const trades = [trade({ status: "open", opened: at(2) })];
+    sync(trades, [{ ...pos, qty: 1, opened: at(3) }], []);
+    expect(fillsSince(trades, NOW)).toBeLessThanOrEqual(NOW - 3 * H);
+    sync(trades, [], [fill("p1", 3, "buy", "long", 1, 1850), fill("p1", 1, "sell", "long", 1, 1860, 10)]);
+    expect(trades[0]).toMatchObject({ opened: at(2), result_pct: 0.08 });
+  });
+  test("rows already closed stay as they were saved", () => {
+    const old = trade({ status: "closed", propr_key: "p1", exit: 1860, result_pct: 0.09, opened: at(5), closed: at(4) });
+    const trades = [structuredClone(old)];
+    sync(trades, [], [fill("p1", 5, "buy", "long", 1, 1850), fill("p1", 4, "sell", "long", 1, 1860, 10)]);
+    expect(trades).toEqual([old]);
   });
 });
 

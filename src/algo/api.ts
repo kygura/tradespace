@@ -140,7 +140,7 @@ async function held(ctx: TradeCtx, raw: Raw, symbol: string, dry: boolean, what:
   if (!dry) await modeGate(c, a, "close");
   const side = raw.side === "long" || raw.side === "short" ? raw.side : null;
   const read = async () => {
-    const s = await snapshot(c, conn, nowOf(c), a.proprAccountId!);
+    const s = await snapshot(c, conn, nowOf(c), a.proprAccountId!, true);
     const ps = s.positions.filter((p) => p.coin === symbol && (!side || p.side === side));
     if (!ps.length) throw new InputError(`no open ${symbol}${side ? ` ${side}` : ""} position on ${a.id}`);
     if (ps.length > 1) throw new InputError(`${symbol} has a long and a short open: give side`);

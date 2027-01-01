@@ -13,6 +13,7 @@ import { proprLadder, proprOrder } from "../core/ladder.ts";
 import { isPaperName, onNamedAccount, paperCtx, paperReset } from "../paper/index.ts";
 import { PLAN_SHAPE } from "../goals/plan.ts";
 import { tryNow } from "../goals/carry.ts";
+import type { ManualSetup } from "../desk/inbox.ts";
 import { startPlan } from "../goals/start.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
@@ -60,7 +61,9 @@ import { SUMMARY_MAX, saveRun } from "../relay/relay.ts";
 import { UpkeepRefused, recordVerdict } from "../guard/upkeep.ts";
 
 /** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
-export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown; asks?: AskService };
+export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown; asks?: AskService;
+  /** Given by the page's own session: throws before a setup is written that lets more happen on an auto account (src/desk/loosens.ts). */
+  guard?: (before: ManualSetup | null, after: ManualSetup) => void };
 export type Tool = {
   name: string;
   title: string;
@@ -490,7 +493,7 @@ const BARE_TOOLS: Tool[] = [
     name: "options_read",
     title: "Options and dealer gamma",
     description:
-      "Deribit's options board for one chart, only the expiries inside that chart's reach (1h: 2 days, 4h: 10 days, 1d: 45 days, 1w: all), per coin (docs/options.md): open interest, put/call, `gamma_usd_per_1pct` (what a 1% move makes every delta hedger trade) and the `strikes` that hold most of it, which assume nothing; `dealers_assumed` net gamma and the price where it changes sign, which rest on `assumes.dealers`, with `trades_say` whether the last trades fit it; `flow` what takers bought and sold and how that changed dealers' gamma; `biggest` expiry's max pain, walls, ATM IV and 25-delta skew. `gaps` is what could not be read. Shared for 5 minutes. Deribit only. Evidence to weigh; it never fires or gates anything.",
+      "Deribit's options board for one chart, only the expiries inside that chart's reach (1h: 2 days, 4h: 10 days, 1d: 45 days, 1w: all), per coin (docs/options.md): open interest, put/call, `gamma_usd_per_1pct` (what a 1% move makes every delta hedger trade) and the `strikes` that hold most of it, which assume nothing; `dealers_assumed` net gamma and the price where it changes sign, which rest on `assumes.dealers`, with `trades_say` whether the last trades fit it; `flow` what takers bought and sold and how that changed dealers' gamma; `oi_at` when the open interest is from (Deribit publishes it 8 hours late, so gamma, strikes, walls and max pain miss what traded since); `biggest` expiry's max pain, walls, ATM IV and 25-delta skew. `gaps` is what could not be read. Shared for 5 minutes. Deribit only. Evidence to weigh; it never fires or gates anything.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ timeframe: str("The chart: 15m, 1h, 4h, 1d or 1w."), coin: str("One coin, e.g. BTC. Left out: every coin listed.") }, ["timeframe"]),
@@ -666,7 +669,7 @@ const BARE_TOOLS: Tool[] = [
       const g = goalService(c.kv, c.now ?? Date.now);
       if (!(await g.read(String(a.id ?? ""))).plan) throw new InputError("id: that goal is not a plan");
       await planStories(a, c);
-      const r = await g.revise(String(a.id), { reason: a.reason, ops: a.ops }, "agent");
+      const r = await g.revise(String(a.id), { reason: a.reason, ops: a.ops }, "agent", { key: c.caller.keyId });
       return { status: "changed", paper: true, changes: r.changes, ...planWords(r.goal), if_it_ran_now: await tryNow(c.kv, paperCtx(trade(c)), r.goal) };
     },
   },

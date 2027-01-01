@@ -10,6 +10,7 @@ import { OPEN_ORDER_STATUSES, ProprClient, ProprError, proprBaseUrl, scrub, prop
 import { coverOf, reduces } from "../exec/match.ts";
 import type { Fetch } from "../http.ts";
 import type { GateStamp, ProprLive, Trade } from "./engine.ts";
+import type { Side } from "./firms.ts";
 import { newId } from "./util.ts";
 
 const n = (x: unknown): number | null => {
@@ -37,7 +38,7 @@ export function fillsSince(trades: Trade[], now: number): number | undefined {
   let since = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
   for (const t of trades) {
     if (t.account !== "propr" || t.status !== "open" || !t.propr_key) continue;
-    const opened = Date.parse(t.opened ?? "");
+    const opened = Date.parse(t.propr_opened ?? t.opened ?? "");
     if (!Number.isFinite(opened)) return undefined;
     since = Math.min(since, opened);
   }
@@ -146,9 +147,83 @@ export const ownerOf = (t: Trade, legacy: string | null): string | null => t.pro
 /** The accounts the journal has open Propr rows on. */
 export const openOwners = (trades: Trade[], legacy: string | null): string[] => [...new Set(trades.filter((t) => t.account === "propr" && t.status === "open" && t.propr_key).map((t) => ownerOf(t, legacy)).filter((x): x is string => !!x))];
 
+type Fill = { at: number; id: string | null; side: Side; closes: boolean; qty: number; px: number; pnl: number; fee: number };
+/** One position from flat to flat. `opened` and `closed` are quantities; `key` is its positionId, when the fills carry one. */
+type Trip = { side: Side; key: string | null; from: number; to: number; opened: number; closed: number; entryValue: number; exitValue: number; pnl: number; openFee: number; closeFee: number; flat: boolean };
+const other = (s: Side): Side => (s === "long" ? "short" : "long");
+
+/** A coin's fills, oldest first. One whose direction isn't given is on `side`, and closes when it realized something. */
+function readFills(fills: Array<Record<string, unknown>>, coin: string, side: Side): Fill[] {
+  return [...fills]
+    .reverse() // Propr answers newest first: fills of the same instant keep their order
+    .filter((f) => String(f.base ?? f.asset ?? "").toUpperCase() === coin)
+    .map((f) => {
+      const pnl = n(f.realizedPnl) ?? 0;
+      const buys: Side | null = f.side === "buy" ? "long" : f.side === "sell" ? "short" : null;
+      const on: Side | null = f.positionSide === "long" || f.positionSide === "short" ? f.positionSide : null;
+      // An exit at the entry price realizes 0: selling a long still closes it.
+      const closes = pnl !== 0 || (!!buys && !!on && buys !== on);
+      return { at: Date.parse(String(f.executedAt ?? f.createdAt ?? "")) || 0, id: f.positionId ? String(f.positionId) : null, side: (buys ? (closes ? other(buys) : buys) : on) ?? side, closes, qty: Math.abs(n(f.quantity) ?? 0), px: n(f.price) ?? 0, pnl, fee: Math.abs(n(f.fee) ?? 0) };
+    })
+    .sort((a, b) => a.at - b.at);
+}
+
+/** The round trips of a coin from `since`, when the position `key` on `side` opened. A fill larger than what is held closes
+ * it and opens the other side with the rest, and its fee is split by quantity. */
+function roundTrips(all: Fill[], side: Side, key: string, since: number): Trip[] {
+  // The position's own fills may be stamped just before it.
+  const list = all.filter((f) => f.at >= since || (f.id === key && f.at >= since - 60_000));
+  const out: Trip[] = [];
+  const held: Partial<Record<Side, Trip>> = {};
+  const begin = (s: Side, id: string | null, at: number) => {
+    const t: Trip = { side: s, key: id, from: at, to: at, opened: 0, closed: 0, entryValue: 0, exitValue: 0, pnl: 0, openFee: 0, closeFee: 0, flat: false };
+    out.push(t);
+    return (held[s] = t);
+  };
+  const open = (t: Trip, f: Fill, share: number) => {
+    t.opened += f.qty * share;
+    t.entryValue += f.qty * share * f.px;
+    t.openFee += f.fee * share;
+  };
+  // The position opened with what was left of a fill that closed the other side: its own fills say how much that was.
+  const flip = list[0];
+  if (flip?.closes && flip.side !== side && flip.at <= since) {
+    const rest = list.slice(1).reduce((q, f) => (f.id === key && f.side === side ? q + (f.closes ? f.qty : -f.qty) : q), 0);
+    if (rest > 0 && rest < flip.qty * (1 + 1e-9)) {
+      open(begin(side, key, flip.at), flip, Math.min(1, rest / flip.qty));
+      list.shift();
+    }
+  }
+  for (const f of list) {
+    let t = held[f.side];
+    if (t && ((t.key && f.id && t.key !== f.id) || (!f.id && !f.closes && !t.opened))) t = undefined;
+    t ??= begin(f.side, f.id, f.at);
+    t.key ??= f.id;
+    if (!f.closes) {
+      open(t, f, 1);
+      continue;
+    }
+    const left = t.opened - t.closed;
+    const share = t.opened > 0 && f.qty > left * (1 + 1e-9) ? left / f.qty : 1;
+    t.closed += f.qty * share;
+    t.exitValue += f.qty * share * f.px;
+    t.pnl += f.pnl;
+    t.closeFee += f.fee * share;
+    t.to = f.at;
+    if (t.opened > 0 && t.closed >= t.opened * (1 - 1e-9)) {
+      t.flat = true;
+      delete held[f.side];
+    }
+    if (share < 1) open(begin(other(f.side), null, f.at), f, 1 - share);
+  }
+  return out;
+}
+
 /** What the sync changes in the journal: new rows for positions it hasn't seen, live stop and target on open rows, and
  * closes for rows whose position is gone. `gate` judges a new row as of now (it is already on the exchange, so a BLOCK
- * marks it as entered against the gate rather than refusing it). `on`: the account these positions are of. Rows on another
+ * marks it as entered against the gate rather than refusing it). A close is the position's own fills, with the fees of its entry
+ * and its exit; a later round trip in the coin that no read saw open gets a row of its own. Rows already closed are never
+ * worked out again. `on`: the account these positions are of. Rows on another
  * account are never matched, changed or closed; without it every Propr row is this account's. */
 export function mergePositions(
   trades: Trade[],
@@ -163,13 +238,34 @@ export function mergePositions(
   const iso = new Date(now).toISOString();
   const mineRow = (t: Trade) => t.account === "propr" && (!on || ownerOf(t, on.legacy) === on.accountId);
   const riskPct = (p: LivePosition) => (p.stop == null ? null : Math.round(((p.qty * Math.abs(p.entry - p.stop)) / startingBalance) * 100 * 1000) / 1000);
+  // A row he logged himself for the same coin and side in the last day becomes this position's row.
+  const byHand = (coin: string, side: Side, until = Infinity) =>
+    trades.find((t) => t.account === "propr" && !t.propr_key && (!on || !t.propr_account || t.propr_account === on.accountId) && (t.status === "open" || t.status === "planned") && t.pair === coin && t.side === side && now - (Date.parse(t.opened ?? "") || 0) < 86_400_000 && (Date.parse(t.opened ?? "") || 0) <= until);
+  const newRow = (x: Pick<Trade, "pair" | "side" | "entry" | "stop" | "target" | "risk_pct" | "opened" | "propr_key">): Trade => ({
+    id: newId(),
+    account: "propr",
+    order: null,
+    leverage: null,
+    status: "open",
+    exit: null,
+    result_pct: null,
+    closed: null,
+    source: "propr",
+    ...(on ? { propr_account: on.accountId, propr_size: startingBalance } : {}),
+    line: "",
+    note: "",
+    gate: null,
+    ...x,
+  });
   for (const p of positions) {
+    const opened = p.opened && Number.isFinite(Date.parse(p.opened)) ? p.opened : null;
     let row = trades.find((t) => mineRow(t) && t.propr_key === p.key && t.status === "open");
-    // A row he logged himself for the same coin and side in the last day becomes this position's row.
-    row ??= trades.find((t) => t.account === "propr" && !t.propr_key && (!on || !t.propr_account || t.propr_account === on.accountId) && (t.status === "open" || t.status === "planned") && t.pair === p.coin && t.side === p.side && now - (Date.parse(t.opened ?? "") || 0) < 86_400_000);
+    row ??= byHand(p.coin, p.side);
     if (row) {
       const before = JSON.stringify([row.entry, row.stop, row.target, row.status]);
       row.propr_key = p.key;
+      // His own time stays; the fills are read from when the position really opened.
+      if (opened && opened !== row.opened) row.propr_opened = opened;
       if (on) Object.assign(row, { propr_account: on.accountId, propr_size: startingBalance });
       row.status = "open";
       row.entry = p.entry;
@@ -183,48 +279,45 @@ export function mergePositions(
       if (JSON.stringify([row.entry, row.stop, row.target, row.status]) !== before) res.updated.push(p.coin);
       continue;
     }
-    const t: Trade = {
-      id: newId(),
-      account: "propr",
-      pair: p.coin,
-      side: p.side,
-      order: null,
-      entry: p.entry,
-      stop: p.stop,
-      target: p.target,
-      risk_pct: riskPct(p),
-      leverage: null,
-      status: "open",
-      exit: null,
-      result_pct: null,
-      opened: p.opened && Number.isFinite(Date.parse(p.opened)) ? p.opened : iso,
-      closed: null,
-      source: "propr",
-      propr_key: p.key,
-      ...(on ? { propr_account: on.accountId, propr_size: startingBalance } : {}),
-      line: "",
-      note: "",
-      gate: null,
-    };
+    const t = newRow({ pair: p.coin, side: p.side, entry: p.entry, stop: p.stop, target: p.target, risk_pct: riskPct(p), opened: opened ?? iso, propr_key: p.key });
     t.gate = gate(t);
     trades.push(t);
     res.added.push(p.coin);
   }
   const liveKeys = new Set(positions.map((p) => p.key));
-  for (const t of trades) {
-    if (!mineRow(t) || t.status !== "open" || !t.propr_key || liveKeys.has(t.propr_key)) continue;
-    // Closing fills: same coin, after it opened, carrying realized P&L.
-    const since = Date.parse(t.opened ?? "") || 0;
-    const mine = fills.filter((f) => String(f.base ?? f.asset ?? "").toUpperCase() === t.pair && (Date.parse(String(f.executedAt ?? f.createdAt ?? "")) || 0) >= since && (n(f.realizedPnl) ?? 0) !== 0);
-    const qty = mine.reduce((s, f) => s + Math.abs(n(f.quantity) ?? 0), 0);
-    const exit = qty > 0 ? mine.reduce((s, f) => s + Math.abs(n(f.quantity) ?? 0) * (n(f.price) ?? 0), 0) / qty : null;
-    const pnl = mine.reduce((s, f) => s + (n(f.realizedPnl) ?? 0) - Math.abs(n(f.fee) ?? 0), 0);
-    const lastAt = mine.map((f) => Date.parse(String(f.executedAt ?? f.createdAt ?? ""))).filter(Number.isFinite);
+  const openedAt = (t: Trade) => Date.parse(t.propr_opened ?? t.opened ?? "") || 0;
+  // Whether another row already is this round trip: by position id, or by coin, side and time where the fills carry none.
+  const taken = (x: Trip, pair: string, but?: Trade) =>
+    (x.key != null && liveKeys.has(x.key)) || trades.some((t) => t !== but && mineRow(t) && !!t.propr_key && (x.key ? t.propr_key === x.key : t.pair === pair && t.side === x.side) && openedAt(t) < x.to && (Date.parse(t.closed ?? "") || Infinity) > x.from);
+  const close = (t: Trade, x: Trip | undefined) => {
     t.status = "closed";
-    t.exit = exit;
-    t.result_pct = mine.length ? Math.round((pnl / startingBalance) * 100 * 1000) / 1000 : null;
-    t.closed = lastAt.length ? new Date(Math.max(...lastAt)).toISOString() : iso;
+    t.exit = x ? x.exitValue / x.closed : null;
+    // The entry's fee counts for the part that closed.
+    const net = x ? x.pnl - x.closeFee - (x.opened > 0 ? x.openFee * Math.min(1, x.closed / x.opened) : 0) : 0;
+    t.result_pct = x ? Math.round((net / startingBalance) * 100 * 1000) / 1000 : null;
+    t.closed = x?.to ? new Date(x.to).toISOString() : iso;
     res.closed.push(t.pair);
+  };
+  for (const t of [...trades]) {
+    if (!mineRow(t) || t.status !== "open" || !t.propr_key || liveKeys.has(t.propr_key)) continue;
+    const trips = roundTrips(readFills(fills, t.pair, t.side), t.side, t.propr_key, openedAt(t)).filter((x) => x.closed > 0);
+    const own = trips.find((x) => x.key === t.propr_key && !taken(x, t.pair, t)) ?? trips.find((x) => x.side === t.side && !taken(x, t.pair, t));
+    close(t, own);
+    for (const x of own ? trips : []) {
+      if (x === own || !x.flat || x.from < own!.to || taken(x, t.pair)) continue;
+      const row = byHand(t.pair, x.side, x.to);
+      const at = new Date(x.from).toISOString();
+      const entry = x.entryValue / x.opened;
+      const key = x.key ?? `${t.pair}:${x.side}:${x.from}`;
+      if (row) Object.assign(row, { entry, propr_key: key, propr_opened: at, ...(on ? { propr_account: on.accountId, propr_size: startingBalance } : {}) });
+      // No read saw it open, so its stop isn't known and the gate has nothing to judge.
+      const made = row ?? newRow({ pair: t.pair, side: x.side, entry, stop: null, target: null, risk_pct: null, opened: at, propr_key: key });
+      if (!row) {
+        trades.push(made);
+        res.added.push(t.pair);
+      }
+      close(made, x);
+    }
   }
   return res;
 }

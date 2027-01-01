@@ -1,6 +1,7 @@
 // The order loop's part of a plan (docs/plans.md): does the step the watch marked, on the paper account, and closes the books
 // on a plan that is over. Levels, size and price are read now, through the same code as an order in words. Each step is
 // claimed before anything is sent, so it is never done twice.
+import { keyGate } from "../agent/key-limits.ts";
 import { Refused, proprPositions, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { scrub } from "../exec/propr.ts";
@@ -173,6 +174,11 @@ export async function carryOutPlans(kv: TradeCtx["kv"], c: TradeCtx): Promise<vo
       });
       return;
     }
+    if (n.step.do.act === "open") {
+      const barred = (await keyGate(kv, now))(p.key);
+      if (barred?.over) return settle(id, (x) => (x.plan!.state === "running" ? stopFor(x, n.id, `"${n.title}" wasn't done: ${barred.why}. Let the plan go on to take it over.`) : null));
+      if (barred) throw new Error(`"${n.title}" waits: ${barred.why}`);
+    }
     // Claimed on the step exactly as it was read: a change to it meanwhile wins.
     const mine = await store.mutate(id, (x) => {
       const y = x ? nextStep(x) : undefined;
@@ -187,7 +193,8 @@ export async function carryOutPlans(kv: TradeCtx["kv"], c: TradeCtx): Promise<vo
       if (s.act !== "open" && !p.positionId) throw new Refused(`no ${p.coin} ${p.side} of this plan is open.`);
       const taken = s.act === "open" ? await takenBy(kv, c, p.coin) : null;
       if (taken) throw new Taken(taken.by, taken.words);
-      did = await send(c, d, s, `Plan "${d.goal.title}": ${n.title}`);
+      // An opening is the key's that wrote the plan: it is counted as its trade (src/agent/trades.ts).
+      did = await send(s.act === "open" && p.key ? { ...c, caller: { ...c.caller, keyId: p.key } } : c, d, s, `Plan "${d.goal.title}": ${n.title}`);
     } catch (e) {
       if (e instanceof Taken)
         return settle(id, (x) => {

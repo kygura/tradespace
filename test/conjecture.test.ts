@@ -1,5 +1,6 @@
 // A conjecture (src/desk/conjecture.ts): the strict schema, every reason code refuses one, and the desk's pass over it
 // (conjecture-run.ts): resting at the zone, moving, cancelling, the trailed stop, pings, requests. No network.
+import { KeyStore } from "../src/core/auth.ts";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { lookbackOf, readSeries, type ChainHistory, type DayPoint, type FactSeries } from "../src/chain/history.ts";
 import type { ChainDoc } from "../src/chain/index.ts";
@@ -545,6 +546,21 @@ describe("upkeep of a live resting order", () => {
     expect(live).toMatchObject({ entry: 59_000, stop: 57_000, moves: 1, accounts: [{ status: "resting", orderIds: ["e2", "s2"] }] });
     expect(live.accounts[0]!.qty).toBeLessThanOrEqual(q0);
     expect(k.intents[1]!.stop).toBe(57_000);
+  });
+  test("its key is over: one with no order is cancelled, one that rests stays where it is and doesn't follow the zone", async () => {
+    const { record } = await new KeyStore((await desk()).kv).create("claude", ["journal:write"]);
+    const hand = async (k: Desk, id: string) => (await k.kv.set("agent:keys", [{ ...record, hash: "x", revoked_at: iso(NOW) }]), changeSetup(k.kv, id, NOW, (s) => ({ ...s, submitKey: record.id, armKey: record.id })));
+    const k = await desk(), r = await k.submit(), id = r.accepted ? r.setup.id : "";
+    await k.timing(id, "armed");
+    await hand(k, id);
+    await k.run();
+    expect([await k.get(id), k.intents.length]).toMatchObject([{ state: "cancelled", conjecture: { ended: { why: "its agent key claude was revoked" } } }, 0]);
+    const q = await rested({ live: true });
+    await hand(q.k, q.id);
+    q.k.at({ chain: chain(NOW, { realized: 59_000 }) });
+    await q.k.run();
+    expect((await q.k.get(q.id)).conjecture!.live).toMatchObject({ phase: "resting", entry: 60_000, moves: 0 });
+    expect([q.k.cancelled, q.k.intents.length]).toEqual([[], 1]);
   });
   test("why its stop stays at a cluster goes with the order, and with the one that replaces it", async () => {
     const k = await desk({ live: true });

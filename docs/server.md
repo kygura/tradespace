@@ -17,7 +17,8 @@ ledger, the watch's files and the stop map. There is no Upstash and no second ho
 | The desk loop (`src/desk/`) | an Ample stopgap | loop `desk`, plus `/api/desk/*` for the owner |
 
 **Vercel** is the static web host only. It serves the built page at `https://tradespace-projects-8bb1.vercel.app` and
-forwards every `/api/*` request to this server (`vercel.json`, an external rewrite), so the routines, the MCP connector
+forwards every `/api/*` request to this server (`vercel.json`, an external rewrite; its `headers` are the ones in
+`src/server/page-headers.ts`), so the routines, the MCP connector
 and the hourly brief keep their URLs. It has no cron and touches no store. Because the browser's origin is the Vercel
 site while the request arrives at the ample.run host, `APP_ORIGINS` lists the Vercel origin: sign-in and writes from it
 pass the same-origin check, and the session cookie stays `Secure` (`src/journal/app.ts`, `sameOrigin`, `setSession`).
@@ -62,15 +63,19 @@ whose last three or more ticks all failed; that alone stays 200, since a restart
 from inside the process (a promise can't be stopped): it shows as stale; restart the service.
 
 The owner is told once when a loop goes down (three failed ticks in a row, one failed scan or goals job, two failed
-session-end sweeps, three crashes in a row, or no beat for its `staleSec`) and once when it works again: a `server_loop`
+session-end sweeps, three crashes in a row, no beat for its `staleSec`, or two lease lengths in `standby`, which stays 200 on
+`/healthz`) and once when it works again: a `server_loop`
 item on the signal queue. When the watch is the loop that is down, or the queue cannot be written, the server wakes the
-routine itself (`CLAUDE_ROUTINE_TOKEN`). A process that is gone altogether tells nobody: watch `/healthz` from outside.
+routine itself (`CLAUDE_ROUTINE_TOKEN`). A process that is gone altogether
+can't tell anyone, so `.github/workflows/health.yml` asks `/healthz` from outside twice an hour and fails, which GitHub emails.
 
 An off-server backup that is not set up (monthly) or whose last snapshot is over 36 hours old (weekly) is a
 `server_backup` item on the same queue.
 
 A scheduled loop keeps its last slot in the store (`server:slot:<loop>`). The newest slot that passed while the server
-was down, or whose run a restart cut off, is run at the next start.
+was down, or whose run or retry a restart cut off, is run at the next start. A failed scan or goals job is run once more 10
+minutes later; a failed session-end sweep is taken up by its next hourly slot, since it cancels orders. A scan that finds
+the lock of a run that died waits for it to expire (6 minutes from its start) and then runs; a live run renews its lock.
 
 ## The desk's owner commands from the phone
 
@@ -106,7 +111,7 @@ not on this server. With no `APP_PASSWORD` there is no owner and every command i
 | The desk's ledger (one per account) | `DESK_STATE_DIR/<id>.json` (`/data/desk`) |
 | The desk's `spend.json`, `THESIS.md`, `journal.md`, `breakevens.json`, `chases.json`; the watch's `watch.json`, `novelty.json` | on disk in `DESK_STATE_DIR` and `RADAR_STATE_DIR` (`/data/watch`). The desk's files are copied to the store once an hour, so the daily off-server snapshot has them; the watch's are copied only to a remote Redis store |
 | The stop map, sector rows, setup grades | their own SQLite files on the volume (`STOPS_DB`, `SECTORS_DB`, `SETUP_GRADES_DB`) |
-| The off-server history and backup | Turso (`TURSO_*`, below), the one copy kept off the box: 90 days of verdicts and signals and a daily snapshot of the key store documents: the trade journal, the agent journal (lessons, notes, reviews), the guard, the desk's ledgers and files, setups, goals, theses, research |
+| The off-server history and backup | Turso (`TURSO_*`, below), the one copy kept off the box: 90 days of verdicts and signals and a daily snapshot of the key store documents: the trade journal, the agent journal (lessons, notes, reviews), the guard, the desk's ledgers and files, setups, goals, theses, research, the running algos (a restore puts them back paused), the instructions that wait, the tickets and Hyperliquid order records of the accounts on the roster, and the flow-event ledger |
 
 Without `KV_SQLITE` (or the old Upstash pair, which `KV_SQLITE` overrides) a local run keeps everything in files
 (`JOURNAL_DATA`, default `data/journal.json`, and `state/`).
@@ -226,10 +231,15 @@ Accounts, "This phone", on a phone: Turn on alerts, Send a test, Remove. The pan
 
 Sign-in is the password, for 30 days. Each session cookie names its device, and the server keeps the list
 (`desk:devices`, `src/devices/`). Accounts shows it: "This phone" and "Signed in". Remove ends one device's sign-in,
-alerts and fingerprint. A cookie from before devices had names keeps working and is replaced at the next page load.
+alerts and fingerprint. Sign out ends every copy of that device's cookie and keeps its fingerprint or its OK for the next
+sign-in. A cookie from before devices had names keeps working until any device signs out, and is replaced at the next page
+load.
 
 **What takes a fingerprint** on a phone: approving an order, switching an account to Automatic, saving or removing an
-exchange key, and allowing a computer. The phone's PIN works too. The server answers the press with a challenge (428), the
+exchange key, allowing a computer, letting an agent key trade (making one with `trade:execute` or `journal:write`, which can arm setups, resuming it, loosening its
+limits, tying it to an account), and a press that lets a setup do more on an account in auto (submitting one armed, arming,
+releasing, loosening an armed one, a "go" read). Pausing, revoking, holding, cancelling and tightening never take one, and
+agent keys are never asked (`src/desk/loosens.ts`). The phone's PIN works too. The server answers the press with a challenge (428), the
 phone signs it, and the page sends the press again. The challenge is made for that order with its numbers, works once and
 lasts 2 minutes. The second question, the fresh check at the live price, the 4 hour expiry and `TRADING_ENABLED` are as
 before.
@@ -250,7 +260,7 @@ Until the first fingerprint is set up everything works as before, except that a 
 - **A lost phone:** remove it from any signed-in device, then sign in on another phone and set up its fingerprint.
 - **A changed `APP_PASSWORD`** signs every device out for good. Set up the phone again, then allow the computers again.
 - **What it doesn't cover:** someone with the password who sets up their own phone, and agent keys, which can't approve
-  an order or switch an account to Automatic.
+  an order or switch an account to Automatic. Making a key that only reads takes no fingerprint.
 
 ## Hyperliquid
 

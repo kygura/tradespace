@@ -4,6 +4,7 @@ import { BEAT_KEY, activeAlgos } from "../algo/store.ts";
 import { describe, expect, test } from "bun:test";
 import type { AccountsRead } from "../desk/accounts.ts";
 import { PROPR_POLICY } from "../desk/propr-accounts.ts";
+import { accountLock } from "../exec/lock.ts";
 import { rulesFor } from "../desk/rules.ts";
 import type { DeskAccount, Ticket } from "../desk/types.ts";
 import { ProposalStore } from "../exec/approvals.ts";
@@ -249,8 +250,62 @@ describe("auto on a Propr account", () => {
     const i = intent({ postOnly: true });
     const f = fakeClient({ entry: "cancelled", filled: 0.001 });
     const { c } = await ctx("auto", { intent: i, client: f.client });
-    await executeDecision(decide(i), c);
-    expect(f.calls.cancelled).toEqual(["o1"]);
+    const r = await executeDecision(decide(i), c);
+    expect([r.status, f.calls.cancelled, f.calls.closes]).toEqual(["placed", [], []]);
+  });
+  const market = () => intent({ orderType: "market", entry: undefined, market: { mid: 100_000, atr1h: 600, szDecimals: 5 } });
+  test("a market entry reported cancelled after filling in part: its stop counts, and a refused one undoes exactly that part", async () => {
+    const good = fakeClient({ entry: "cancelled", filled: 0.01, readStatus: "cancelled" });
+    const a = await ctx("auto", { intent: market(), client: good.client });
+    const ok = await executeDecision(decide(a.c.intent), a.c);
+    expect([ok.status, good.calls.closes]).toEqual(["placed", []]);
+    expect(ok.reasons.join()).toContain("ended cancelled after filling 0.01");
+    const bad = fakeClient({ entry: "cancelled", stop: "rejected", filled: 0.01, readStatus: "cancelled" });
+    const b = await ctx("auto", { intent: market(), client: bad.client });
+    const r = await executeDecision(decide(b.c.intent), b.c);
+    expect([r.status, r.stopRefused, r.undo?.ok, r.undo?.closedQty]).toEqual(["failed", true, true, 0.01]);
+    expect(bad.calls.closes).toMatchObject([{ reduceOnly: true, quantity: "0.01" }]);
+  });
+  test("a cancelled entry whose fill can't be read is unsure, not failed", async () => {
+    const f = fakeClient({ entry: "cancelled", readFails: true });
+    const { c } = await ctx("auto", { intent: market(), client: f.client });
+    const r = await executeDecision(decide(c.intent), c);
+    expect(r.unsure).toBe(true);
+    expect(r.reasons.join()).toContain("what it filled could not be read");
+  });
+  test("an answer without our orders is unsure, not failed", async () => {
+    const f = fakeClient();
+    (f.client as unknown as { createOrders: unknown }).createOrders = async () => [];
+    const { c, kv } = await ctx("auto", { client: f.client });
+    const r = await executeDecision(decide(), c);
+    expect(r.unsure).toBe(true);
+    expect((await readQueue(kv)).queue.items.some((x) => x.id.startsWith("engine-unsure-"))).toBe(true);
+  });
+  test("a ladder leg nobody can vouch for stops the ladder; so does a close that went ahead", async () => {
+    const i = intent({ entry: undefined, ladder: [{ price: 100_000, weight: 1 }, { price: 99_800, weight: 1 }, { price: 99_600, weight: 1 }] });
+    const f = fakeClient();
+    const create = f.client.createOrders;
+    let sends = 0;
+    f.client.createOrders = async (...a) => {
+      if (++sends === 2) throw new Error("timeout");
+      return create(...a);
+    };
+    const { c } = await ctx("auto", { intent: i, client: f.client });
+    const r = await executeDecision(decide(i), c);
+    expect([sends, r.status, r.unsure]).toEqual([2, "placed", true]);
+    expect(r.reasons.join()).toContain("no further leg was sent");
+
+    const g = fakeClient();
+    const send = g.client.createOrders;
+    let closed = false;
+    g.client.createOrders = async (...a) => {
+      await accountLock(LIVE, async () => (closed = true), { accountId: PID, reduce: true, waitMs: 1 });
+      return send(...a);
+    };
+    const x = await ctx("auto", { intent: i, client: g.client });
+    const o = await executeDecision(decide(i), x.c);
+    expect([closed, g.calls.create.length, o.status]).toEqual([true, 1, "placed"]);
+    expect(o.reasons.join()).toContain("legs 2 and on not sent");
   });
   test("a market intent sends a market entry", async () => {
     const { c, f } = await ctx("auto", { intent: intent({ orderType: "market", entry: undefined, market: { mid: 100_000, atr1h: 600, szDecimals: 5 } }) });

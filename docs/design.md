@@ -84,11 +84,12 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   entry, what waits for a yes and what happens next, beside its candles (`charts/PlanChart.tsx`): the entry, the stop, the next
   step, what ends it, and a number where each step was done. Those prices are worked out when it is drawn
   (`lib/planLines.ts`). Under it the steps, the why, the talk and the log. The one black button is the one that needs him.
-- **Journal** is six figures, the result in R, the month by day, then the trades. **Accounts** is one account at a time:
+- **Journal** is six figures, the result in R, the month by day, what made it (coin, setup, time frame, weekday, side, hold time,
+  session of the entry, each with its number of trades), then the trades. Export CSV saves every row of the account shown, whatever its status. **Accounts** is one account at a time:
   its balance between floor and target, the curve, and how much of each limit is used.
 - **The ticket's types.** Limit, Ladder and Advanced; the list comes from the server, and one it can't work is named with why.
   The button says what happens: "Send long for approval" where the account may send, else "Save long ticket" (`lib/send.ts`).
-- **Agents.** Waiting orders first, then who is connected (what each may do, its limits, Pause, Revoke), then what they
+- **Agents.** Waiting orders first, then who is connected (what each may do, its limits, what its trades made, Pause, Revoke), then what they
   did as sentences from `GET /api/agent-activity`. Older rows go under the others, so the list never moves.
 - **Journal and Accounts.** One quiet panel until a trade has closed. Rates and averages wait for ten closed trades and say
   "Needs more trades" before that. Setup and time frame come from the trade record, never from a form.

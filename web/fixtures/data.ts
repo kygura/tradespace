@@ -611,7 +611,7 @@ const cases = (): CasesView => {
 }
 
 const keys = (): AgentKeyView[] => [
-  { id: id('key-1'), name: 'Demo agent', scopes: ['journal:read', 'trade:read', 'trade:execute'], created_at: ago(30 * D), revoked_at: null, last_used_at: ago(14 * 60_000), limits: { coins: ['BTC', 'ETH'], maxRiskPct: 0.25, entriesPerDay: 3 } },
+  { id: id('key-1'), name: 'Demo agent', scopes: ['journal:read', 'trade:read', 'trade:execute'], created_at: ago(30 * D), revoked_at: null, last_used_at: ago(14 * 60_000), limits: { coins: ['BTC', 'ETH'], maxRiskPct: 0.25, entriesPerDay: 3, until: ago(-30 * D).slice(0, 10), lossUsd: 400 } },
   { id: id('key-3'), name: 'Paper bot', scopes: ['trade:read', 'trade:execute'], created_at: ago(3 * D), revoked_at: null, last_used_at: null, account: 'propr-paper', paused_at: ago(2 * H) },
   { id: id('key-2'), name: 'Old laptop', scopes: ['journal:read'], created_at: ago(90 * D), revoked_at: ago(40 * D), last_used_at: null },
 ]
@@ -749,7 +749,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/eval': return empty ? ({ view: null, refreshedAt: null } satisfies EvalFeed) : evalFeed()
     case '/api/goals': return { chat: !empty, goals: empty ? [] : ([{ id: id('goal'), title: 'Pass the demo evaluation', status: 'active', updatedAt: ago(2 * D) }, { id: id('plan'), title: 'Long ETH over two months', status: 'active', updatedAt: ago(D), plan: 'running' }] satisfies GoalIndexRow[]) }
     case '/api/cases': return empty ? { at: null, total: 0, counts: { real: ZERO, paper: ZERO, passed: ZERO }, items: [] } : cases()
-    case '/api/agent-keys': return { keys: empty ? [] : keys(), scopes: ['journal:read', 'journal:write', 'trade:read', 'trade:execute'], ...(old ? {} : { paused: { all: null, routine: null }, routine: !empty }) }
+    case '/api/agent-keys': return { keys: empty ? [] : keys(), scopes: ['journal:read', 'journal:write', 'trade:read', 'trade:execute'], ...(old ? {} : { paused: { all: null, routine: null }, routine: !empty, results: empty ? {} : { [id('key-1')]: { real: { closed: 12, net: -86.4, open: 1, untied: 1 }, lost: 86.4 }, [id('key-3')]: { paper: { closed: 3, net: 41.2, open: 0, untied: 0 } } } }) }
     case '/api/agent-activity': return old ? undefined : activity(empty, url.searchParams)
     case '/api/exchange-keys': return { locked: false, providers: [
       { id: 'propr', name: 'Propr', set: !empty, pending: false, by_host: false, link: 'https://example.com', steps: ['Open the settings of your Propr account.', 'Make a new key and copy it.', 'Paste it above.'] },

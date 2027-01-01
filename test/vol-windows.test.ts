@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { calendar, eventState, macroEvents, narrativesFor, parseEventsFile, type CalEvent } from "../src/intel/events.ts";
+import { MACRO_DATES, MACRO_LISTED } from "../src/macro-dates.ts";
+import { calendar, eventState, loadEvents, macroEvents, narrativesFor, parseEventsFile, type CalEvent } from "../src/intel/events.ts";
 import { outlierWindows, windowsBlock, windowsNow } from "../src/intel/windows.ts";
 import { cell, sessionsReport, tagBars, replayRates } from "../src/intel/sessions-measure.ts";
 import { deskWindowsBlock, entryGate } from "../src/desk/windows.ts";
@@ -16,6 +17,17 @@ const H = 60 * M;
 const ev = (o: Partial<CalEvent> = {}): CalEvent => ({ id: "x-1", name: "X", kind: "other", t: T("2026-12-10T13:30Z"), impact: "high", source: "events.json", ...o });
 
 describe("event calendar", () => {
+  // On today's clock on purpose, as the venues' holidays (test/sessions.test.ts): red 60 days before the lists end.
+  const runsOut = (now: number) => !(Date.parse(MACRO_LISTED.through) - now > 60 * 24 * H);
+  test("the FOMC, CPI and NFP dates do not run out within 60 days: add the next year from the Fed's and BLS's calendars", () => {
+    expect(runsOut(Date.now())).toBe(false);
+  });
+  test("and that check does fail when they are about to; every list reaches the last month it claims and not past it", async () => {
+    expect(runsOut(T("2027-11-02T00:00Z"))).toBe(true);
+    for (const d of Object.values(MACRO_DATES)) expect([d.at(-1)!.slice(0, 7), d.at(-1)! <= MACRO_LISTED.through]).toEqual([MACRO_LISTED.through.slice(0, 7), true]);
+    for (const dir of ["radar", "no-such-dir"]) expect((await loadEvents({ RADAR_CONTROL_DIR: dir })).note).toContain(`macro releases to ${MACRO_LISTED.through}`);
+  });
+
   test("macro releases at their US Eastern times, in UTC", () => {
     const all = macroEvents();
     const iso = (id: string) => new Date(all.find((e) => e.id === id)!.t).toISOString();

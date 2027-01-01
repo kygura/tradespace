@@ -181,13 +181,16 @@ async function readAccounts<T extends Record<string, unknown>>(ctx: TradeCtx, ac
 
 type Snapshot = AccountSnapshot & { marginUsd?: number; acct?: Record<string, unknown>; orders: Array<Record<string, unknown>>; trades: Array<Record<string, unknown>> };
 
-export async function snapshot(ctx: TradeCtx, conn: Conn, now: number, accountId: string): Promise<Snapshot> {
+/** `exit`: for a cancel, a close or the sweep, which use no trades: a trade list that can't be read must not stop one. */
+export async function snapshot(ctx: TradeCtx, conn: Conn, now: number, accountId: string, exit = false): Promise<Snapshot> {
   const f = ctx.fetch ?? fetch;
   const lev = await firmLeverage(conn.base, f, DEFAULT_EXEC);
   if (!conn.client) return { ...simulatedAccount(ctx.env, lev), orders: [], trades: [] };
+  const c = conn.client;
+  const client = !exit ? c : { activeAttempts: () => c.activeAttempts(), account: (id: string) => c.account(id), dailyMetrics: (id: string) => c.dailyMetrics(id), positions: (id: string) => c.positions(id), orders: (id: string) => c.orders(id), trades: async () => [] };
   try {
     // Trades back to the week's start: the journal limits (week stop, recent losses) read them.
-    return await readAccount(conn.client, accountId, now, lev, limitTradesSince(now), await keptDayStart(ctx.kv, accountId, now));
+    return await readAccount(client, accountId, now, lev, limitTradesSince(now), await keptDayStart(ctx.kv, accountId, now));
   } catch (e) {
     throw new Error(scrub(`Propr account not readable: ${e instanceof Error ? e.message : String(e)}`));
   }
@@ -422,6 +425,18 @@ async function around(ctx: TradeCtx, symbol: string) {
   return { clusters: [...r.zones.long, ...r.zones.short].map((z) => z.name), crowd: r.crowd, events: r.events, not_known: r.gaps };
 }
 
+/** What an order has filled. */
+const filledOf = (o: Record<string, unknown>): number => Math.abs(n(o.cumulativeQuantity) ?? 0) || (o.status === "filled" ? Math.abs(n(o.quantity) ?? 0) : 0);
+
+/** Whether an exit may cover a fill the position list does not show yet: the entry in its group filled, and the exits
+ * filled on that coin and side do not add up to the entries filled there. */
+function coversFill(x: Record<string, unknown>, orders: Array<Record<string, unknown>>): boolean {
+  const e = x.orderGroupId ? orders.find((o) => o.orderGroupId === x.orderGroupId && isEntry(o) && filledOf(o) > 0) : undefined;
+  if (!e) return false;
+  const net = orders.filter((o) => coinOf(o) === coinOf(e) && actsOn(o) === actsOn(e)).reduce((t, o) => t + (o.reduceOnly === true ? -1 : 1) * filledOf(o), 0);
+  return Math.abs(net) > filledOf(e) * 0.01;
+}
+
 /** Cancel one order, or every open order on a symbol. Stops and targets of an open position are kept unless the
  * position is gone, so a cancel never leaves a position without its stop. Dry run by default. */
 export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
@@ -441,12 +456,13 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
 }
 
 async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, orderId: string | null, dry: boolean, ownOnly = false, keep = new Set<string>()) {
-  const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now(), a.proprAccountId!);
+  const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now(), a.proprAccountId!, true);
   const open = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol);
   const heldBy = (o: Record<string, unknown>) => s.positions.find((p) => reduces(o, p));
+  const covers = (o: Record<string, unknown>) => !isEntry(o) && (!!heldBy(o) || coversFill(o, s.orders));
   // An algo's clip, and the stop in its group.
   const theirs = new Set(open.filter((o) => keep.has(String(o.orderId))).flatMap((o) => [o.orderId, ...(o.orderGroupId ? [o.orderGroupId] : [])]));
-  const targets = orderId ? open.filter((o) => o.orderId === orderId) : open.filter((o) => !theirs.has(o.orderId) && !(o.orderGroupId && theirs.has(o.orderGroupId)) && (isEntry(o) || !heldBy(o)) && (!ownOnly || isOurs(o)));
+  const targets = orderId ? open.filter((o) => o.orderId === orderId) : open.filter((o) => !theirs.has(o.orderId) && !(o.orderGroupId && theirs.has(o.orderGroupId)) && !covers(o) && (!ownOnly || isOurs(o)));
   const kept = orderId ? [] : open.filter((o) => !targets.includes(o));
   if (orderId && !targets.length) throw new InputError(`no open ${symbol} order ${orderId}`);
   if (orderId && ownOnly && (!isOurs(targets[0]!) || (!isEntry(targets[0]!) && heldBy(targets[0]!)))) throw new Refused(`${a.id} is in dry mode (or its mode could not be read): only the resting entries this system placed are withdrawn. Cancel ${orderId} by hand at Propr`);
@@ -460,7 +476,7 @@ async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string,
       const whole = (o: Record<string, unknown>) => o.closePosition === true || !(Math.abs(n(o.quantity) ?? 0) > 0);
       const qty = covering.reduce((t, o) => t + Math.abs(n(o.quantity) ?? 0), 0);
       if (!covering.some(whole) && qty < pos.qty * 0.99) throw new Refused(covering.length ? `the other stops cover ${qty} of the ${pos.qty} ${symbol} held: close the position instead` : "that is the only stop on an open position: close the position instead");
-    }
+    } else if (coversFill(targets[0]!, s.orders)) throw new Refused(`the entry of that stop has filled and its position is not listed yet: the stop stays. If the position is really gone, cancel ${orderId} by hand at Propr`);
   }
   if (dry) return { status: "dry_run", would_cancel: targets.map(orderView), kept: kept.map(orderView) };
   const done: string[] = [];
@@ -476,7 +492,7 @@ async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string,
   for (const o of entries) await pull(o);
   if (entries.length && exits.length) {
     // Read again before any exit goes: the stop of an entry that filled, even in part, or still rests, stays.
-    const after = await settle(snapshot(ctx, conn, ctx.now?.() ?? Date.now(), a.proprAccountId!));
+    const after = await settle(snapshot(ctx, conn, ctx.now?.() ?? Date.now(), a.proprAccountId!, true));
     const keeps = (x: Record<string, unknown>) => {
       if (!after.ok || after.value.positions.some((p) => reduces(x, p))) return true;
       return entries.some((e) => {
@@ -490,7 +506,10 @@ async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string,
     exits = exits.filter((o) => !keeps(o));
   }
   for (const o of exits) await pull(o);
-  return { status: failed.length ? "partial" : "cancelled", cancelled: done, failed, kept: kept.map(orderView) };
+  // Part of one entry can have filled before its cancel landed: the caller is told how much (null: it could not be read).
+  const now = orderId && entries.length ? await settle(conn.client!.orders(s.accountId!)) : null;
+  const row = now?.ok ? now.value.find((o) => o.orderId === orderId) : undefined;
+  return { status: failed.length ? "partial" : "cancelled", cancelled: done, failed, kept: kept.map(orderView), ...(now ? { filled: row ? filledOf(row) : null } : {}) };
 }
 
 /** Close a position at market, reduce-only. Entries still resting on its coin and side go first (filling after the close
@@ -509,7 +528,7 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
 
 async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, side: "long" | "short" | null, dry: boolean) {
   const now = ctx.now?.() ?? Date.now();
-  let s = await snapshot(ctx, conn, now, a.proprAccountId!);
+  let s = await snapshot(ctx, conn, now, a.proprAccountId!, true);
   const pos = s.positions.filter((p) => p.coin === symbol && (!side || p.side === side));
   if (!pos.length) throw new InputError(`no open ${symbol}${side ? ` ${side}` : ""} position`);
   if (pos.length > 1) throw new InputError(`${symbol} has a long and a short open: give side`);
@@ -525,7 +544,7 @@ async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, 
       else if (r.value) pulled.push(String(o.orderId));
     }
     // One may have filled before its cancel landed: close what is held now. Unreadable: the first read still closes it.
-    const again = await settle(snapshot(ctx, conn, now, a.proprAccountId!));
+    const again = await settle(snapshot(ctx, conn, now, a.proprAccountId!, true));
     const held = again.ok ? again.value.positions.find((x) => x.coin === symbol && x.side === p.side) : undefined;
     if (again.ok && held) [s, p] = [again.value, held];
   }
@@ -558,7 +577,7 @@ async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, 
   const st = statusOf(sent, close.intentId) ?? "";
   // Propr can accept the close before it reports the fill, so anything but "filled" is settled by reading the account.
   const look = async () => {
-    const r = await settle(snapshot(ctx, conn, now, a.proprAccountId!));
+    const r = await settle(snapshot(ctx, conn, now, a.proprAccountId!, true));
     if (r.ok) s = r.value;
     return { ok: r.ok, still: r.ok ? s.positions.find((x) => x.coin === symbol && x.side === p.side) : undefined };
   };
@@ -633,7 +652,7 @@ async function sweep(ctx: TradeCtx, conn: Conn, a: DeskAccount, t: { now: number
   const key = sweepKey(a.proprAccountId!);
   const last = (await ctx.kv.get(key)) as { day?: string; complete?: boolean; journal_entry_id?: string | null } | null;
   if (last?.day === day && last.complete !== false) return { status: "skipped", reason: `already swept for ${day}` };
-  const s = await snapshot(ctx, conn, now, a.proprAccountId!);
+  const s = await snapshot(ctx, conn, now, a.proprAccountId!, true);
   // Only entries this system placed (the engine's ENG ids, the agent API's AGT and the old executor's PRX): an order the owner
   // placed by hand on the account is theirs, and a sweep never cancels it. (propr_cancel by symbol is an explicit request.)
   const unfilled = s.orders.filter((o) => isEntry(o) && isOpen(o) && isOurs(o));
@@ -651,7 +670,8 @@ async function sweep(ctx: TradeCtx, conn: Conn, a: DeskAccount, t: { now: number
   if (act)
     for (const o of entries) {
       const r = await settle(conn.client!.cancelOrder(s.accountId!, String(o.orderId)));
-      (r.ok ? cancelled : failed).push(String(o.orderId));
+      // False: Propr would not cancel it (filled, or gone already), so the next run looks again.
+      (r.ok && r.value ? cancelled : failed).push(String(o.orderId));
     }
   // A retry after failed cancels does not write the day's note a second time.
   let flagged: string | null = (last?.day === day ? last.journal_entry_id : null) ?? null;

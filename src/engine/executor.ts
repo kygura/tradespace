@@ -34,6 +34,7 @@ import { scrub } from "../exec/propr.ts";
 import { OPEN_ORDER_STATUSES } from "../exec/propr.ts";
 import { SendUnsure, submitOrders, submitReduce } from "../orders/send.ts";
 import { switchesFromEnv } from "../orders/state.ts";
+import { recordSends } from "../agent/trades.ts";
 import type { Kv } from "../journal/store.ts";
 import type { DeskAccount, Ticket } from "../desk/types.ts";
 import { deskItem, appendItems, type QueuedSignal } from "../watch/queue.ts";
@@ -120,8 +121,9 @@ export interface ExecCtx {
   redecide?: Redecide;
   /** Whether the entry run still holds the desk-wide entry lock (src/engine/entrylock.ts). */
   held?: Held;
-  /** Who queued an approve-mode proposal (the agent API's caller), carried to the proposal. */
-  origin?: { agent: string; keyId?: string };
+  /** Who asked (the agent API's caller, or only the key that armed the setup): carried to a proposal, and its entries are
+   * put down to that key (src/agent/trades.ts). */
+  origin?: { agent?: string; keyId?: string };
 }
 
 export const ENGINE_LOG_KEY = "engine:log";
@@ -202,7 +204,7 @@ async function note(kv: Kv, items: QueuedSignal[], now: number): Promise<void> {
 
 type Finish = (r: Omit<ExecResult, "accountId" | "coin" | "side" | "approved" | "at" | "riskUsd" | "staleSnapshotAgeMs">) => Promise<ExecResult>;
 
-const LOST = "the lock was lost while this ran, so another run may be sending: nothing more sent";
+const LOST = "the lock was lost while this ran (another run may be sending, or a close or cancel went ahead of it): nothing more sent";
 
 type Cur = { d: AcceptedDecision; intent: Intent; stale: number | null };
 
@@ -320,7 +322,8 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         if (stop) return finish(stop);
         const d = cur.d;
         if (cur.intent.algo) {
-          const a = entryAlgo(d, cur.intent, { proprId: pid, approved: ctx.approved === true, by: ctx.origin ? { name: ctx.origin.agent, ...(ctx.origin.keyId ? { keyId: ctx.origin.keyId } : {}) } : { name: "owner" }, now });
+          if (!held()) return finish({ status: "refused", mode, reasons: [LOST] });
+          const a = entryAlgo(d, cur.intent, { proprId: pid, approved: ctx.approved === true, by: ctx.origin?.agent ? { name: ctx.origin.agent, ...(ctx.origin.keyId ? { keyId: ctx.origin.keyId } : {}) } : { name: "owner" }, now });
           if (!(await runnerAlive({ kv: ctx.kv, now: () => now }))) return finish({ status: "refused", mode, reasons: ["the algo loop is not running on the server (SERVER_LOOPS must include algos): nothing started"] });
           try {
             await addAlgo(ctx.kv, a);
@@ -351,6 +354,12 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
           }
         }
 
+        try {
+          await recordSends(ctx.kv, ctx.origin?.keyId, { pid, coin: d.coin, at: now, ids: reqs.map((r) => r.orders[0]!.intentId) });
+        } catch (e) {
+          return finish({ status: "refused", mode, reasons: [`the agent it comes from could not be recorded (${msg(e)}): nothing sent`] });
+        }
+
         if (d.setLeverage > 0) {
           try {
             const mc = await client.marginConfig(pid, d.coin);
@@ -366,6 +375,19 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         let stopRefused = false;
         let unsure = false;
         let undo: Undo | undefined;
+        /** A leg nobody can vouch for: withdrawn if it shows up, and nothing more is sent on top of it. */
+        const doubt = async (i: number, why: string) => {
+          unsure = true;
+          // The algo looks for its own clip by its id; two would pull at one order.
+          const own = cur.intent.clip != null;
+          let watched = own ? "its algo looks for it" : "it is withdrawn if it shows up";
+          try {
+            if (!own) await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until: now, ids: [reqs[i]!.orders[0]!.intentId], watchUntil: Math.max(now, Date.now()) + UNSURE_WATCH_MS });
+          } catch (err) {
+            watched = `it could NOT be recorded for withdrawal (${msg(err)}): check ${d.coin} at Propr`;
+          }
+          reasons.push(`leg ${i + 1} not confirmed (${why}); ${watched}${i + 1 < reqs.length ? "; no further leg was sent" : ""}`);
+        };
         for (const [i, req] of reqs.entries()) {
           if (!held()) {
             reasons.push(i ? `legs ${i + 1} and on not sent: ${LOST}` : LOST);
@@ -376,17 +398,10 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
             sent = await submitOrders(client, pid, req);
           } catch (e) {
             if (e instanceof SendUnsure) {
-              unsure = true;
-              // The algo looks for its own clip by its id; two would pull at one order.
-              const own = cur.intent.clip != null;
-              let watched = own ? "its algo looks for it" : "it is withdrawn if it shows up";
-              try {
-                if (!own) await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until: now, ids: [req.orders[0]!.intentId], watchUntil: Math.max(now, Date.now()) + UNSURE_WATCH_MS });
-              } catch (err) {
-                watched = `it could NOT be recorded for withdrawal (${msg(err)}): check ${d.coin} at Propr`;
-              }
-              reasons.push(`leg ${i + 1} not confirmed (${msg(e)}); ${watched}`);
-            } else reasons.push(`leg ${i + 1} not sent (${msg(e)})`);
+              await doubt(i, msg(e));
+              break;
+            }
+            reasons.push(`leg ${i + 1} not sent (${msg(e)})`);
             if (i === 0) break;
             continue;
           }
@@ -398,7 +413,18 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
           });
           rows.push(...got);
           const [entry, stop, ...tps] = got;
-          if (!entry?.status || BAD.includes(entry.status)) {
+          // An entry can end with a part of it filled (a market order on a thin book): that part is held, so its stop counts.
+          const over = entry?.status != null && BAD.includes(entry.status) ? entry.status : null;
+          const fill = over ? await endedFill(client, pid, req, byIntent.get(req.orders[0]!.intentId)!) : null;
+          if (over && !fill) {
+            await doubt(i, `its entry is ${over} and what it filled could not be read`);
+            break;
+          }
+          if (entry && fill && fill.qty > 0) {
+            reasons.push(`leg ${i + 1}: its entry ended ${over} after filling ${fill.qty}`);
+            // The bracket as it is now: Propr may have dropped it with the entry.
+            for (const [k, o] of req.orders.entries()) got[k]!.status = (fill.rows.find((r) => r.intentId === o.intentId)?.status as string | undefined) ?? got[k]!.status;
+          } else if (!entry?.status || over) {
             if (cur.intent.postOnly && entry?.status) {
               reasons.push(`order ${i + 1} of ${reqs.length} was refused: a post-only order may not fill right away, and the price was there`);
               // Refusals are the ordinary way for these to end, so the bracket of one that never filled goes with it.
@@ -450,6 +476,19 @@ const fin = (x: unknown): number | null => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
   return Number.isFinite(v) ? v : null;
 };
+
+/** What an entry Propr reports as over has filled, and its request's orders as they are now. Null when it can't be told. */
+async function endedFill(client: OrderPort, pid: string, req: EngineRequest, row: Record<string, unknown>): Promise<{ qty: number; rows: Array<Record<string, unknown>> } | null> {
+  const said = Math.abs(fin(row.cumulativeQuantity) ?? 0);
+  // A rejected order never reached the book.
+  if (row.status === "rejected" && !said) return { qty: 0, rows: [] };
+  const ids = new Set(req.orders.map((o) => o.intentId));
+  const rows = await client.orders(pid).then((all) => all.filter((o) => ids.has(String(o.intentId))), () => []);
+  const now = rows.find((o) => o.intentId === req.orders[0]!.intentId);
+  const qty = Math.max(said, Math.abs(fin(now?.cumulativeQuantity) ?? 0), now?.status === "filled" ? (fin(now.quantity) ?? 0) : 0);
+  // Not listed, or listed as still working: the answer and the account disagree.
+  return qty || (now && !OPEN_ORDER_STATUSES.includes(String(now.status))) ? { qty, rows } : null;
+}
 
 /** Undo one leg's entry (its stop was refused). Touches only that entry: cancels the order id just placed, reads back
  * what it filled and closes exactly that quantity, reduce-only, on this account. One attempt of each, no retry. */

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { ASK_GAP_MS, createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 import { LOCK_KEY, LOCK_STALE_MS, STATE_KEY, runScanJob } from "../src/scan-job.ts";
@@ -154,6 +154,36 @@ describe("scheduled scan job", () => {
     }) as unknown as typeof scan;
     await runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: slow });
     expect(await kv.get(LOCK_KEY)).toMatchObject({ id: "next" });
+  });
+
+  test("a state that cannot be read fails the run and is never written over", async () => {
+    const kv = new MemoryKv();
+    const real = { hlOi: {}, sent: { old: { t: 1, entry: 2 } } };
+    await kv.set(STATE_KEY, real);
+    const get = kv.get.bind(kv);
+    kv.get = async (k: string) => {
+      if (k === STATE_KEY) throw new Error("store down");
+      return get(k);
+    };
+    await expect(runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: fakeScan([]) })).rejects.toThrow("store down");
+    expect(await get(STATE_KEY)).toEqual(real);
+    expect(await get(LOCK_KEY)).toBeNull();
+  });
+
+  test("a run that goes on renews its lock before it expires", async () => {
+    const kv = new MemoryKv();
+    const ticks: Array<() => void> = [];
+    const every = spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => (expect(ms).toBeLessThan(LOCK_STALE_MS), ticks.push(fn), 0)) as never);
+    const renewed: string[] = [];
+    const renewIf = kv.renewIf.bind(kv);
+    kv.renewIf = async (k, v, ttl) => (renewed.push(k), renewIf(k, v, ttl));
+    const long = (async () => (ticks.forEach((t) => t()), { report: report([]), state: { hlOi: {}, sent: {} } })) as unknown as typeof scan;
+    try {
+      await runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: long });
+    } finally {
+      every.mockRestore();
+    }
+    expect(renewed).toEqual([LOCK_KEY]);
   });
 
   test("the lock is released when the scan throws", async () => {

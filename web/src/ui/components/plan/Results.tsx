@@ -3,9 +3,9 @@
 import { useMemo, useState } from 'react'
 import { casesApi } from '../../../lib/api'
 import { useVisiblePoll } from '../../../lib/hooks'
-import { EmptyBlock, Meter, Panel, PanelBody, PanelHeader, Segmented, Tabs } from '..'
-import { fmt, rMult, signClass, usdSigned } from '../../../lib/num'
-import { belowPeak, byCoin, byDay, byNote, byWeekday, closedRows, ENOUGH_TRADES, lastDays, monthDays, perfStats, rBuckets, rCurve, type Group } from '../../../lib/perf'
+import { AsyncBody, EmptyBlock, Meter, Panel, PanelBody, PanelHeader, Segmented, Tabs } from '..'
+import { dayText, fmt, rMult, signClass, usdSigned } from '../../../lib/num'
+import { belowPeak, byCoin, byDay, byHold, byNote, bySession, bySide, byWeekday, closedRows, ENOUGH_TRADES, lastDays, monthDays, perfStats, rBuckets, rCurve, type Group } from '../../../lib/perf'
 import { oneOf, useSaved } from '../../../lib/saved'
 import type { DeskState, Row } from '../../../lib/types'
 import { Curve } from '../charts/Curve'
@@ -75,7 +75,7 @@ export function ResultCurve({ state, now }: { state: DeskState; now: number }) {
 
 export function MonthPanel({ state, now }: { state: DeskState; now: number }) {
   const [back, setBack] = useState(0)
-  const [by, setBy] = useState<'coin' | 'setup' | 'tf' | 'day'>('coin')
+  const [by, setBy] = useState<'coin' | 'setup' | 'tf' | 'day' | 'side' | 'hold' | 'session'>('coin')
   const written = useWritten()
   const days = useMemo(() => byDay(state.rows, (r) => r.realized_r), [state.rows])
   const today = new Date(now)
@@ -84,7 +84,12 @@ export function MonthPanel({ state, now }: { state: DeskState; now: number }) {
   const total = cells.reduce((t, d) => t + (d ? (days.get(d) ?? 0) : 0), 0)
   const first = [...days.keys()].sort()[0]
   const name = month.toLocaleDateString('en-US', { month: 'long', ...(back > 11 ? { year: 'numeric' } : {}), timeZone: 'UTC' })
-  const bars = (groups: Group[], order?: boolean) => () => <Bars groups={groups} order={order} />
+  const bars = (groups: () => Group[], order?: boolean) => () => <Bars key={by} groups={groups()} order={order} />
+  const noted = (of: (w: Written) => Group[]) => () => (
+    <AsyncBody loading={written.loading} data={written.data} error={written.error} onRetry={written.refetch} rows={3}>
+      {(w) => <Bars key={by} groups={of(w)} order />}
+    </AsyncBody>
+  )
   return (
     <Panel className="flex flex-col">
       <PanelHeader title={name}>
@@ -104,23 +109,27 @@ export function MonthPanel({ state, now }: { state: DeskState; now: number }) {
             if (!d) return <span key={i} aria-hidden="true" />
             const r = days.get(d)
             return (
-              <span key={d} data-day={d} data-r={r == null || r === 0 ? undefined : r > 0 ? 'up' : 'down'} title={r != null ? `${d}: ${rMult(r)}` : d}>
-                {r != null ? rMult(r, 1).replace('R', '') : Number(d.slice(8))}
+              <span key={d} data-day={d} data-r={r == null || r === 0 ? undefined : r > 0 ? 'up' : 'down'} {...(r != null ? { role: 'img', 'aria-label': `${dayText(d, now)}: ${rMult(r)}`, title: `${dayText(d, now)}: ${rMult(r)}` } : { title: dayText(d, now) })}>
+                <span>{Number(d.slice(8))}</span>
+                {r != null && <b>{rMult(r, 1).replace('R', '')}</b>}
               </span>
             )
           })}
         </div>
       </PanelBody>
-      <div className="border-t border-border">
+      <div className="made border-t border-border">
         <Tabs
           label="What made it"
           value={by}
           onChange={setBy}
           tabs={[
-            { id: 'coin', label: 'Coin', body: bars(byCoin(state.rows)) },
-            { id: 'setup', label: 'Setup', body: bars(byNote(state.rows, written.setup), true) },
-            { id: 'tf', label: 'Time frame', body: bars(byNote(state.rows, written.tf), true) },
-            { id: 'day', label: 'Weekday', body: bars(byWeekday(state.rows), true) },
+            { id: 'coin', label: 'Coin', body: bars(() => byCoin(state.rows)) },
+            { id: 'setup', label: 'Setup', body: noted((w) => byNote(state.rows, w.setup)) },
+            { id: 'tf', label: 'Time frame', body: noted((w) => byNote(state.rows, w.tf)) },
+            { id: 'day', label: 'Weekday', body: bars(() => byWeekday(state.rows), true) },
+            { id: 'side', label: 'Side', body: bars(() => bySide(state.rows), true) },
+            { id: 'hold', label: 'Hold time', body: bars(() => byHold(state.rows), true) },
+            { id: 'session', label: 'Session', body: bars(() => bySession(state.rows), true) },
           ]}
         />
       </div>
@@ -128,14 +137,18 @@ export function MonthPanel({ state, now }: { state: DeskState; now: number }) {
   )
 }
 
+type Written = { setup: (r: Row) => string | null; tf: (r: Row) => string | null | undefined }
+
 /** The setup and the time frame of a trade, from the trade record: the desk writes them down with the idea, he never does. */
 function useWritten() {
   const q = useVisiblePoll(() => casesApi.list({ taken: 'real', limit: 200 }), 300_000)
-  return useMemo(() => {
-    const of = new Map((q.data?.items ?? []).flatMap((c) => c.real.map((t) => [t.tradeId, c.inputs] as const)))
+  const data = useMemo((): Written | null => {
+    if (!q.data) return null
+    const of = new Map(q.data.items.flatMap((c) => c.real.map((t) => [t.tradeId, c.inputs] as const)))
     const words = (x: string | null | undefined) => (x ? x.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : null)
     return { setup: (r: Row) => words(of.get(r.id)?.setup), tf: (r: Row) => of.get(r.id)?.timeframe }
   }, [q.data])
+  return { ...q, data }
 }
 
 /** The rest of the figures, and how many trades landed in each range of R. */
@@ -180,24 +193,39 @@ export function Figures({ state }: { state: DeskState }) {
   )
 }
 
+/** More groups than this fold: the best and the worst stay, the middle waits behind a button. */
+const FOLD = 8
+
 /** Best first, or in the order given when the order says something, as with weekdays. */
 function Bars({ groups, order = false }: { groups: Group[]; order?: boolean }) {
-  const list = groups.filter((g) => g.trades).sort((a, b) => (order ? 0 : b.totalR - a.totalR)).slice(0, 7)
+  const list = groups.filter((g) => g.trades).sort((a, b) => (order ? 0 : b.totalR - a.totalR))
+  const [all, setAll] = useState(false)
   if (!list.length) return <EmptyBlock label="No closed trades yet." />
   const most = Math.max(...list.map((g) => Math.abs(g.totalR)), 0.01)
+  const shown = all || list.length <= FOLD ? list : [...list.slice(0, FOLD / 2), ...list.slice(-FOLD / 2)]
   return (
-    <dl className="bars">
-      {list.map((g) => (
-        <div key={g.key}>
-          <dt>{g.key}</dt>
-          <dd>
-            <span>
-              <i data-down={g.totalR < 0 || undefined} style={{ width: `${(Math.abs(g.totalR) / most) * 100}%` }} />
-            </span>
-            <b className={signClass(g.totalR)}>{rMult(g.totalR, 1)}</b>
-          </dd>
+    <>
+      <dl className="bars bars--made">
+        {shown.map((g) => (
+          <div key={g.key}>
+            <dt>{g.key}</dt>
+            <dd>
+              <span>
+                <i data-down={g.totalR < 0 || undefined} style={{ width: `${(Math.abs(g.totalR) / most) * 100}%` }} />
+              </span>
+              <small>{g.trades === 1 ? '1 trade' : `${g.trades} trades`}</small>
+              <b className={signClass(g.totalR)}>{rMult(g.totalR, 1)}</b>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {list.length > FOLD && (
+        <div className="px-3 pb-3">
+          <button type="button" className="link-btn text-sm" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? 'Show best and worst' : `Show all ${list.length}`}
+          </button>
         </div>
-      ))}
-    </dl>
+      )}
+    </>
   )
 }

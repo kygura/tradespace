@@ -3,6 +3,7 @@
 // R is each trade's realized R multiple. Equity is in dollars: the accounts' starting sizes plus each closed trade's
 // P&L, in closing order. A row with no P&L (closed with no exit or result) is left out of the dollar figures and a
 // row with no R (no stop) out of the R figures; the counts say so.
+import { sessionEdges, VENUES } from '../../../src/intel/sessions.ts'
 import type { AcctId, Row } from './types'
 
 export type Scope = 'all' | AcctId
@@ -185,6 +186,47 @@ export function byWeekday(rows: readonly Row[], scope: Scope = 'all'): Group[] {
   const m = groupBy(closedRows(rows, scope), (r) => WEEKDAYS[(new Date(r.closed!).getUTCDay() + 6) % 7]!)
   return WEEKDAYS.map((d) => m.get(d) ?? { key: d, trades: 0, wins: 0, pnlUsd: 0, totalR: 0 })
 }
+
+/** Groups in a fixed order, the empty ones left out. */
+function inOrder(rows: readonly Row[], keys: readonly string[], keyOf: (r: Row) => string): Group[] {
+  const m = groupBy(closedRows(rows), keyOf)
+  return keys.flatMap((k) => m.get(k) ?? [])
+}
+
+const NO_ENTRY_TIME = 'No entry time'
+
+export const bySide = (rows: readonly Row[]): Group[] => inOrder(rows, ['Long', 'Short'], (r) => (r.side === 'long' ? 'Long' : 'Short'))
+
+const HOLDS = [
+  ['Under 1 h', 1],
+  ['1 to 4 h', 4],
+  ['4 to 24 h', 24],
+  ['1 to 3 days', 72],
+  ['Over 3 days', Infinity],
+] as const
+
+/** By the time from entry to close. A time on an edge counts as the longer one. */
+export function byHold(rows: readonly Row[]): Group[] {
+  return inOrder(rows, [...HOLDS.map(([k]) => k), NO_ENTRY_TIME], (r) => {
+    const h = (Date.parse(r.closed!) - Date.parse(r.opened ?? '')) / 3_600_000
+    return h >= 0 ? HOLDS.find(([, under]) => h < under)![0] : NO_ENTRY_TIME
+  })
+}
+
+const CASH = VENUES.filter((v) => v.id !== 'cme')
+const SESSIONS = [['us', 'US'], ['europe', 'Europe'], ['asia', 'Asia']] as const
+const SHUT = 'Markets shut'
+
+/** The stock market in session at an entry, on the desk's own session clock. Where two overlap it is the one that opened last. */
+function sessionOf(opened: string | null): string {
+  const t = Date.parse(opened ?? '')
+  if (!Number.isFinite(t)) return NO_ENTRY_TIME
+  const last = new Map(sessionEdges(t - 86_400_000, t, CASH).map((e) => [e.venue, e]))
+  const open = new Set([...last.values()].flatMap((e) => (e.edge === 'open' ? [e.region] : [])))
+  return SESSIONS.find(([region]) => open.has(region))?.[1] ?? SHUT
+}
+
+export const bySession = (rows: readonly Row[]): Group[] => inOrder(rows, ['Asia', 'Europe', 'US', SHUT, NO_ENTRY_TIME], (r) => sessionOf(r.opened))
 
 // ---- the Journal's own pictures: everything in R, by closing time ----
 

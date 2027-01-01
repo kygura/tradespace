@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Tag, EmptyBlock, HowToRead, PageContainer, Panel, PanelHeader, PressButton, Segmented, Tabs, type Term } from '../components'
+import { Button, Tag, EmptyBlock, HowToRead, PageContainer, Panel, PanelHeader, PressButton, Segmented, Tabs, type Term } from '../components'
 import { TradeRecord } from '../components/TradeRecord'
 import { CooldownNotice } from '../components/plan/CooldownNotice'
 import { ClosedTable, OpenTable, PlansTable, closedRows, openRows, rowLines } from '../components/plan/TradeTables'
 import { Figures, Kpis, MonthPanel, ResultCurve } from '../components/plan/Results'
 import { WeeklyReview, useResearch } from '../components/research'
+import { journalCsv, saveCsv } from '../../lib/csv'
 import { oneOf, useSaved } from '../../lib/saved'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { accountName, rowAccount } from '../../lib/accountLine'
@@ -71,7 +72,16 @@ export function Journal({ state: all }: { state: DeskState }) {
             onChange={setTab}
             end={tab === 'open' ? <HowToRead inline icon terms={OPEN_TERMS}>Each open or placed trade. Open a row to record a fill or a close, add a note, or see it on the chart.</HowToRead> : undefined}
             tabs={[
-              { id: 'closed', label: 'Closed trades', count: closedRows(state).length, body: () => <ClosedTable state={state} /> },
+              { id: 'closed', label: 'Closed trades', count: closedRows(state).length, body: () => (
+                <>
+                  <ClosedTable state={state} />
+                  <div className="px-[var(--panel-pad)] py-2 border-t border-border">
+                    <Button title="Every trade in the journal, open and refused ones too" onClick={() => saveCsv(`tradespace-journal-${new Date(now).toISOString().slice(0, 10)}.csv`, journalCsv(state.rows, (r) => rowAccount(r, state)))}>
+                      Export CSV
+                    </Button>
+                  </div>
+                </>
+              ) },
               { id: 'open', label: 'Open', count: openRows(state).length, body: () => <OpenTable state={state} onChart={(r) => navigate(tradePath(r.pair), { state: { pick: { key: r.id, title: '', lines: rowLines(r) } } })} /> },
               { id: 'plans', label: 'Tickets', count: state.plans?.length, body: () => <PlansTable state={state} now={now} /> },
               { id: 'refused', label: 'Refused', count: refused(state).length, body: () => <GateLog state={state} /> },

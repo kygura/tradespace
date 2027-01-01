@@ -71,14 +71,16 @@ export const TAPE_DEX_TTL_MS = 60_000;
 /** A failed read is not tried again for this long. */
 const FAIL_TTL_MS = 5_000;
 
-/** One read at a time, its answer (or its failure) kept `ttlMs`, however many callers ask. */
-function kept<T>(ttlMs: number, read: () => Promise<T>): (now: number) => Promise<{ v: T; at: number }> {
+/** One read at a time, its answer kept `ttlMs`, however many callers ask. A failure, or an answer that is `bad`, is kept
+ * for FAIL_TTL_MS. */
+export function kept<T>(ttlMs: number, read: (now: number) => Promise<T>, bad: (v: T) => boolean = () => false): (now: number) => Promise<{ v: T; at: number }> {
   let last: { at: number; ttl: number; p: Promise<T> } | null = null;
   return async (now) => {
     if (!last || now < last.at || now - last.at >= last.ttl) {
-      const mine = { at: now, ttl: ttlMs, p: read() };
+      const mine = { at: now, ttl: ttlMs, p: read(now) };
       last = mine;
-      mine.p.catch(() => (mine.ttl = Math.min(ttlMs, FAIL_TTL_MS)));
+      const again = () => (mine.ttl = Math.min(ttlMs, FAIL_TTL_MS));
+      mine.p.then((v) => bad(v) && again(), again);
     }
     const { at, p } = last;
     return { v: await p, at };

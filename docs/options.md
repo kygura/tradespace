@@ -24,6 +24,9 @@ A chart sees only the expiries that end inside its reach (`REACH`), so tomorrow'
 | `dealers_assumed` | net gamma, and the price where it changes sign with each option's IV held | dealers are long every call and short every put. Open interest doesn't show it |
 | `biggest` | the biggest expiry in reach: max pain, walls, ATM IV, 25-delta skew (put less call) | nothing about sides |
 
+Deribit publishes open interest 8 hours late (since 10 Nov 2026). `oi_at` is the time it is from: gamma, strikes, walls and
+max pain all miss what traded since. `flow` is read from trades, which are live except for block RFQ trades Deribit delays.
+
 The words of both assumptions travel with the numbers (`assumes`), and `trades_say` holds the first one against what
 customers did in the window. When they bought calls, the usual sign is the wrong way round for those contracts.
 

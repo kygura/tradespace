@@ -1,5 +1,5 @@
-// The fingerprint before an order, a switch to Automatic or a change of exchange keys (docs/server.md, "Devices and
-// fingerprints"). A press without one is answered 428 with a challenge; the phone signs it once its owner has passed the
+// The fingerprint before an order, a switch to Automatic, a change of exchange keys, a key that can trade or a setup an
+// auto account may fire (docs/server.md, "Devices and fingerprints"). A press without one is answered 428 with a challenge; the phone signs it once its owner has passed the
 // fingerprint or PIN, and the page sends the same press again with the signature. A challenge is good for one press of one
 // thing with those numbers, for two minutes.
 //
@@ -26,6 +26,16 @@ const digest = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).di
 export const approveAct = ({ status: _s, reasons: _r, decidedAt: _d, result: _x, ...order }: Proposal): Act => `approve:${digest(order)}`;
 export const autoAct = (account: unknown): Act => `auto:${digest(account)}`;
 export const keyAct = (what: string, key?: unknown, provider?: unknown): Act => `key:${digest([what, key ?? null, provider ?? null])}`;
+/** Letting an agent key trade, or trade more: what is done, to which key, with what. */
+export const agentKeyAct = (...what: unknown[]): Act => `agent-key:${digest(what)}`;
+/** One press on a setup, with the setup as it was before it. */
+export const setupAct = (tool: string, args: unknown, before: unknown): Act => `setup:${digest([tool, args, before])}`;
+/** Thrown inside a write that turned out to need the fingerprint. */
+export class NeedsPrint extends Error {
+  constructor(readonly act: Act) {
+    super("this needs a fingerprint");
+  }
+}
 export const allowAct = (device: string): Act => `allow:${device}`;
 const SET_UP: Act = "set-up";
 

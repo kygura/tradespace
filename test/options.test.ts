@@ -62,7 +62,9 @@ describe("what a chart may see", () => {
 
   test("the assumption travels with the number, and the trades are held against it", () => {
     const say = (t: OptionTrade[]) => chartOptions(board([row(100, true, 10)], t), "1h").coins.BTC!;
-    expect(chartOptions(board([row(100, true, 10)]), "1h").assumes.dealers).toBe(NET_ASSUMES);
+    const read = chartOptions(board([row(100, true, 10)]), "1h");
+    expect(read.assumes.dealers).toBe(NET_ASSUMES);
+    expect(Date.parse(read.at) - Date.parse(read.oi_at)).toBe(8 * 3_600_000);
     expect(say([trade(100, true, false, 5), trade(100, false, true, 5)]).dealers_assumed.trades_say).toEndWith("as assumed");
     expect(say([trade(100, true, true, 5), trade(100, false, true, 5)]).dealers_assumed.trades_say).toContain("the call half goes against");
     expect(say([trade(100, true, true, 5), trade(100, false, false, 5)]).dealers_assumed.trades_say).toContain("the opposite");

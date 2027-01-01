@@ -266,7 +266,7 @@ export const boardApi = {
   start: (id: string) => api<{ id: string }>(`/api/board/drafts/${encodeURIComponent(id)}/start`, { method: 'POST', body: {} }),
   dropDraft: (id: string) => api<{ status: string }>(`/api/board/drafts/${encodeURIComponent(id)}/drop`, { method: 'POST', body: {} }),
   score: () => api<CheckerScore>('/api/inbox/checker'),
-  arm: (id: string) => api<ManualSetup>(`/api/inbox/${encodeURIComponent(id)}/arm`, { method: 'POST', body: {} }),
+  arm: (id: string) => withFingerprint<ManualSetup>(`/api/inbox/${encodeURIComponent(id)}/arm`, { method: 'POST', body: {} }),
   drop: (id: string) => api<ManualSetup>(`/api/inbox/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { reason: 'dropped on the page' } }),
 }
 
@@ -401,6 +401,18 @@ export interface KeyLimits {
   coins?: string[]
   maxRiskPct?: number
   entriesPerDay?: number
+  /** The last day it may open anything, YYYY-MM-DD in UTC. */
+  until?: string
+  /** What its trades may lose in all, in dollars after fees, from when it was set. */
+  lossUsd?: number
+}
+
+/** What one key's trades came to after fees. `untied`: trades it had a part in that can't be put down to it alone. */
+export interface KeyResult {
+  closed: number
+  net: number
+  open: number
+  untied: number
 }
 
 /** `paused` and `routine` are missing on a server from before the pause. */
@@ -409,6 +421,8 @@ export interface AgentKeysView {
   scopes: AgentScope[]
   paused?: { all: string | null; routine: string | null }
   routine?: boolean
+  /** By key id. Null when they can't be read, missing on an older server. */
+  results?: Record<string, { real?: KeyResult; paper?: KeyResult; lost?: number }> | null
 }
 
 export interface AgentActivity {
@@ -454,13 +468,13 @@ export const exchangeKeys = {
 export const agentKeys = {
   list: () => api<AgentKeysView>('/api/agent-keys'),
   /** One key by its id, every agent ('all') or the server's research routine ('routine'); `on` pauses. */
-  pause: (id: string, on: boolean) => api<Pick<AgentKeysView, 'keys' | 'paused'>>(`/api/agent-keys/${encodeURIComponent(id)}/${on ? 'pause' : 'resume'}`, { method: 'POST', body: {} }),
-  setLimits: (id: string, limits: KeyLimits) => api<Pick<AgentKeysView, 'keys' | 'paused'>>(`/api/agent-keys/${encodeURIComponent(id)}/limits`, { body: { limits } }),
+  pause: (id: string, on: boolean) => withFingerprint<Pick<AgentKeysView, 'keys' | 'paused'>>(`/api/agent-keys/${encodeURIComponent(id)}/${on ? 'pause' : 'resume'}`, { method: 'POST', body: {} }),
+  setLimits: (id: string, limits: KeyLimits) => withFingerprint<Pick<AgentKeysView, 'keys' | 'paused' | 'results'>>(`/api/agent-keys/${encodeURIComponent(id)}/limits`, { body: { limits } }),
   activity: (q: { agent: string | null; refused: boolean; cursor: string | null }) =>
     api<{ items: AgentActivity[]; next: string | null }>(`/api/agent-activity?${new URLSearchParams({ ...(q.agent ? { agent: q.agent } : {}), ...(q.refused ? { refused: '1' } : {}), ...(q.cursor ? { cursor: q.cursor } : {}) })}`),
   /** The plain key comes back here once and is never readable again. */
-  create: (b: { name: string; scopes: AgentScope[]; account?: string; confirm_execute?: boolean }) => api<{ key: string; record: AgentKeyView }>('/api/agent-keys', { body: b }),
+  create: (b: { name: string; scopes: AgentScope[]; account?: string; confirm_execute?: boolean }) => withFingerprint<{ key: string; record: AgentKeyView }>('/api/agent-keys', { body: b }),
   /** Ties a key that has no account to one, for good. */
-  setAccount: (id: string, account: string) => api<{ keys: AgentKeyView[] }>(`/api/agent-keys/${encodeURIComponent(id)}/account`, { body: { account } }),
+  setAccount: (id: string, account: string) => withFingerprint<{ keys: AgentKeyView[] }>(`/api/agent-keys/${encodeURIComponent(id)}/account`, { body: { account } }),
   revoke: (id: string) => api<{ keys: AgentKeyView[] }>(`/api/agent-keys/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: {} }),
 }

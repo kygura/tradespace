@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fetch } from "../http.ts";
-import { MACRO_DATES, RELEASE_ET, easternToUtc, type MacroKind } from "../macro-dates.ts";
+import { MACRO_DATES, MACRO_LISTED, RELEASE_ET, easternToUtc, type MacroKind } from "../macro-dates.ts";
 import { ghReadConfig, ghReadLabel, readFile } from "../watch/publish.ts";
 import type { Narrative } from "../watch/narratives.ts";
 import { rel } from "./sessions.ts";
@@ -96,7 +96,7 @@ type Env = Record<string, string | undefined>;
 
 /** The calendar with radar/events.json: GitHub with RADAR_GITHUB_TOKEN (or without a token with RADAR_PUBLIC_READ=1),
  * else, or when GitHub fails, RADAR_CONTROL_DIR or radar/ next to the code. Never throws: without the file the calendar
- * is macro.ts's releases, and the note says so. */
+ * is macro.ts's releases, and the note says so. The note also names the last day the releases are listed for. */
 export async function loadEvents(env: Env = {}, f: Fetch = fetch): Promise<{ events: CalEvent[]; note: string }> {
   let text: string | null = null;
   let from = "";
@@ -114,11 +114,25 @@ export async function loadEvents(env: Env = {}, f: Fetch = fetch): Promise<{ eve
       text = readFileSync(join(env.RADAR_CONTROL_DIR?.trim() || join(process.cwd(), "radar"), "events.json"), "utf8");
       from = "deployed copy";
     } catch {
-      return { events: calendar(), note: "macro releases only (no radar/events.json)" };
+      return { events: calendar(), note: `macro releases to ${MACRO_LISTED.through} only (no radar/events.json)` };
     }
   }
   const p = parseEventsFile(text);
-  return { events: calendar(p.events), note: `macro releases + ${p.events.length} from radar/events.json (${from})${p.dropped.length ? `; dropped ${p.dropped.join("; ")}` : ""}` };
+  return { events: calendar(p.events), note: `macro releases to ${MACRO_LISTED.through} + ${p.events.length} from radar/events.json (${from})${p.dropped.length ? `; dropped ${p.dropped.join("; ")}` : ""}` };
+}
+
+/** The event calendar for the entry gate and the prompt, read at most every 30 minutes (a failed read keeps the last
+ * good list; macro FOMC/CPI/NFP always come from the built-in table, so the blackout never depends on the network). */
+export function cachedEvents(env: Env, now: () => number = Date.now, load: typeof loadEvents = loadEvents): () => Promise<CalEvent[]> {
+  let at = 0;
+  let list: CalEvent[] = calendar();
+  let inflight: Promise<CalEvent[]> | null = null;
+  return () => {
+    if (now() - at < 30 * 60_000) return Promise.resolve(list);
+    if (inflight) return inflight;
+    inflight = load(env).then((r) => { list = r.events; at = now(); return list; }).catch(() => { at = now(); return list; }).finally(() => { inflight = null; });
+    return inflight;
+  };
 }
 
 export type ActiveEvent = CalEvent & { phase: "pre" | "post"; from: number; to: number; blackout: boolean; text: string };

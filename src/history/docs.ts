@@ -6,10 +6,11 @@
 //   desk:modes, engine:log, engine:resting, propr:proposals                              versioned
 //   desk:inbox:state, desk:roster, desk:state:<account>, guard:upkeep, journal:cooldown, agent:keys   plain
 //   agent:journal (lessons, notes, reviews), branches, intel:*, research:*, server:file:desk/*   plain
-//   engine:withdraw                                                                      versioned
+//   engine:withdraw, say:standing, algo:active, engine:tickets:<account>, hl:orders:<account>   versioned
+//   ledger:flow-events                                                                   plain
 //   desk:setups, desk:frame:history                                                      lists, newest first
-// Every goal:d:<id> and goal:chat:<id> named in goal:index and every thesis:s:<subject> named in thesis:index goes too. A key the store
-// does not hold is skipped. signals:verdicts is the slim document; the verdicts table keeps every record whole.
+// Every goal:d:<id> and goal:chat:<id> named in goal:index and every thesis:s:<subject> named in thesis:index goes too, and the
+// desk:state, engine:tickets and hl:orders of every account on desk:roster. A key the store does not hold is skipped. signals:verdicts is the slim document; the verdicts table keeps every record whole.
 import type { Kv } from "../journal/store.ts";
 import { chatKey, GOAL_INDEX_KEY, goalKey } from "../goals/store.ts";
 import { INDEX_KEY as THESIS_INDEX_KEY } from "../thesis/store.ts";
@@ -60,6 +61,9 @@ export const DOC_KEYS: ReadonlyArray<{ key: string; kind: DocKind }> = [
   { key: AGENT_JOURNAL_KEY, kind: "plain" },
   { key: "branches", kind: "plain" },
   { key: "engine:withdraw", kind: "versioned" },
+  { key: "say:standing", kind: "versioned" }, // STANDING_KEY (src/say/waiting.ts)
+  { key: "algo:active", kind: "versioned" }, // ACTIVE_KEY (src/algo/store.ts): the restore puts every one back paused
+  { key: "ledger:flow-events", kind: "plain" }, // LEDGER_KEY (src/flow-ledger.ts)
   { key: FRAME_HISTORY_KEY, kind: "list" },
   ...[INTEL_KEYS.thesis, INTEL_KEYS.versions, INTEL_KEYS.history, RESEARCH_KEYS.note, RESEARCH_KEYS.notes, RESEARCH_KEYS.review, RESEARCH_KEYS.reviews, RESEARCH_KEYS.head].map((key) => ({ key, kind: "plain" as const })),
   // The desk's own files, as the server copies them (src/server/main.ts deskFiles).
@@ -69,13 +73,14 @@ export const DOC_KEYS: ReadonlyArray<{ key: string; kind: DocKind }> = [
 /** The meta row that gates the snapshot to once a UTC day. */
 export const DOCS_DAILY_KEY = "docs";
 
-/** How a key is held in the store: the fixed keys by the table above, goal and thesis documents versioned. Null for a
+/** How a key is held in the store: the fixed keys by the table above, goal and thesis
+ * documents and an account's order records versioned. Null for a
  * key this snapshot never takes (the restore refuses it). */
 export function docKind(key: string): DocKind | null {
   const fixed = DOC_KEYS.find((d) => d.key === key);
   if (fixed) return fixed.kind;
   if (key.startsWith("desk:state:") || key.startsWith("goal:chat:")) return "plain";
-  if (key.startsWith("goal:d:") || key.startsWith("thesis:s:")) return "versioned";
+  if (key.startsWith("goal:d:") || key.startsWith("thesis:s:") || key.startsWith("engine:tickets:") || key.startsWith("hl:orders:")) return "versioned";
   return null;
 }
 
@@ -90,14 +95,14 @@ export async function readDoc(kv: Kv, key: string, kind: DocKind): Promise<unkno
 }
 
 /** Every key a snapshot takes now: the fixed ones, the goals goal:index names, the subjects thesis:index names
- * and the ledger of every account on the roster. */
+ * and the ledger and order records of every account on the roster. */
 export async function docKeys(kv: Kv): Promise<Array<{ key: string; kind: DocKind; value?: unknown }>> {
   const out: Array<{ key: string; kind: DocKind; value?: unknown }> = [];
   for (const d of DOC_KEYS) out.push({ ...d, value: await readDoc(kv, d.key, d.kind) });
   const goals = (out.find((d) => d.key === GOAL_INDEX_KEY)?.value as { goals?: Array<{ id?: unknown }> } | null)?.goals;
   if (Array.isArray(goals)) for (const g of goals) if (typeof g?.id === "string" && g.id) out.push({ key: goalKey(g.id), kind: "versioned" }, { key: chatKey(g.id), kind: "plain" });
   const accounts = (out.find((d) => d.key === "desk:roster")?.value as { accounts?: Array<{ id?: unknown }> } | null)?.accounts;
-  if (Array.isArray(accounts)) for (const a of accounts) if (typeof a?.id === "string" && a.id) out.push({ key: `desk:state:${a.id}`, kind: "plain" });
+  if (Array.isArray(accounts)) for (const a of accounts) if (typeof a?.id === "string" && a.id) out.push({ key: `desk:state:${a.id}`, kind: "plain" }, { key: `engine:tickets:${a.id}`, kind: "versioned" }, { key: `hl:orders:${a.id}`, kind: "versioned" });
   const subjects = (out.find((d) => d.key === THESIS_INDEX_KEY)?.value as { subjects?: Record<string, unknown> } | null)?.subjects;
   if (subjects && typeof subjects === "object") for (const id of Object.keys(subjects)) out.push({ key: `thesis:s:${id}`, kind: "versioned" });
   return out;

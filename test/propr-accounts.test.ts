@@ -6,6 +6,7 @@ import { KeyStore } from "../src/core/auth.ts";
 import type { EditFn } from "../src/core/editor.ts";
 import { proprAccount, proprCancel, proprClose, proprOrders, proprPositions, sessionEndSweep, type TradeCtx } from "../src/core/propr.ts";
 import type { AccountsRead } from "../src/desk/accounts.ts";
+import { proprBroker } from "../src/desk/broker-propr.ts";
 import { createApp } from "../src/journal/app.ts";
 import { readPropr } from "../src/journal/propr-sync.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
@@ -343,8 +344,61 @@ describe("reads", () => {
   });
 });
 
+describe("the stop of an entry that filled in part, before the position is listed", () => {
+  const rig = (o: { filled?: string; fillsOnCancel?: string; more?: Row[]; held?: boolean } = {}) => {
+    const rows: Row[] = [{ ...entry("EA", "BTC"), side: "buy", cumulativeQuantity: o.filled ?? "0" }, { ...stop("SA", "BTC"), side: "sell", orderGroupId: "G-EA" }, ...(o.more ?? [])];
+    const net = twoAccounts({ attempts: [A], orders: { [A]: rows }, positions: { [A]: o.held ? [{ ...position("BTC"), quantity: "0.4" }] : [] }, onCancel: (id) => (id === "EA" && o.fillsOnCancel && (rows[0]!.cumulativeQuantity = o.fillsOnCancel), null) });
+    const kv = kvWith();
+    const c = ctxOf(net, {}, {}, kv);
+    const broker = proprBroker({ env: { ...LIVE }, kv, dry: () => false, propr: { proprCancel: (_c: TradeCtx, b: Record<string, unknown>) => proprCancel(c, b), proprClose, proprAccount } } as never);
+    const status = (id: string) => rows.find((x) => x.orderId === id)!.status;
+    return { c, status, withdraw: () => broker.cancelOrders!({ id: DA, proprAccountId: A } as never, "BTC", ["EA", "SA"]) };
+  };
+  test("withdrawing the order by id pulls the entry, keeps its stop and says it is not withdrawn", async () => {
+    for (const o of [{ filled: "0.4" }, { fillsOnCancel: "0.4" }, { filled: "0.4", held: true }]) {
+      const r = rig(o);
+      const out = await r.withdraw();
+      expect(out.ok).toBe(false);
+      expect(out.note).toContain("EA: cancelled after filling 0.4");
+      expect([r.status("EA"), r.status("SA")]).toEqual(["cancelled", "open"]);
+    }
+  });
+  test("an entry that filled nothing is withdrawn with its stop", async () => {
+    const r = rig();
+    expect((await r.withdraw()).ok).toBe(true);
+    expect([r.status("EA"), r.status("SA")]).toEqual(["cancelled", "cancelled"]);
+  });
+  test("cancelling the whole coin after the entry is gone keeps the stop too", async () => {
+    const r = rig({ filled: "0.4" });
+    await proprCancel(r.c, { symbol: "BTC", order_id: "EA", dry_run: false });
+    const out = (await proprCancel(r.c, { symbol: "BTC", dry_run: false })) as Record<string, any>;
+    expect([out.cancelled, out.kept.map((o: Row) => o.order_id)]).toEqual([[], ["SA"]]);
+  });
+  test("once an exit for the filled part shows, the stop is a leftover: it goes, and the entry still does not count as unfilled", async () => {
+    const r = rig({ filled: "0.4", more: [{ orderId: "X", type: "market", reduceOnly: true, side: "sell", positionSide: "long", base: "BTC", status: "filled", quantity: "0.4", cumulativeQuantity: "0.4" }] });
+    expect((await r.withdraw()).ok).toBe(false);
+    expect([r.status("EA"), r.status("SA")]).toEqual(["cancelled", "cancelled"]);
+  });
+});
+
+test("a trade list that can't be read does not stop a cancel or a close", async () => {
+  const net = twoAccounts({ attempts: [A] });
+  const f = (async (u: RequestInfo | URL, i?: RequestInit) => (/\/trades/.test(String(u)) ? new Response("{}", { status: 503 }) : net.f(u, i))) as typeof fetch;
+  const c = { ...ctxOf(net), fetch: f };
+  expect(((await proprCancel(c, { symbol: "BTC", dry_run: false })) as Row).cancelled).toEqual(["EA"]);
+  expect(((await proprClose(c, { symbol: "ETH", dry_run: false })) as Row).status).toBe("closed");
+});
+
 describe("session-end sweep over several accounts", () => {
   const env = { SESSION_END: "09:00" };
+  test("an entry Propr would not cancel is not counted as cancelled, and the next run looks again", async () => {
+    const net = twoAccounts({ attempts: [A], onCancel: (id) => (id === "EA" ? new Response(JSON.stringify({ message: "already filled" }), { status: 400 }) : null) });
+    const kv = kvWith();
+    const r = (await sessionEndSweep(ctxOf(net, env, {}, kv))) as Record<string, any>;
+    expect([r.status, r.cancelled, r.failed]).toEqual(["partial", [], ["EA"]]);
+    net.orders[A]!.find((o) => o.orderId === "EA")!.status = "filled";
+    expect(((await sessionEndSweep(ctxOf(net, env, {}, kv))) as Row).status).toBe("swept");
+  });
   test("each active account is swept on its own: its entries cancelled, its stops kept, its own day record", async () => {
     const net = twoAccounts();
     const kv = kvWith();

@@ -29,6 +29,8 @@ export type Trade = {
   source: "manual" | "screenshot" | "propr";
   /** Propr position this row mirrors, for sync. */
   propr_key: string | null;
+  /** When that position opened at Propr, where `opened` says something else (a row he typed). */
+  propr_opened?: string | null;
   /** The Propr account the row is on (its full Propr id), set by the sync. Absent: the account the journal mirrored before
    * it read them all, or a row typed by hand (the primary account's). */
   propr_account?: string | null;

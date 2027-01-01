@@ -26,6 +26,10 @@ the repo is public.
   - A key made before keys had an account keeps working on every account until you tie it on the page
     (or `bun run agent key account <id> <account>`). The agent keeps the same key. A tie can't be changed: another account
     takes a new key. An algo the key left running elsewhere goes on, and that key can no longer steer it.
+- **A last day and a loss limit.** The owner can give a key either. After the day (UTC), or once its trades have lost that
+  amount, the key's entries, arming, releasing and plan changes are
+  refused (403); closing, cancelling, exits and reads still work. A setup it armed is skipped then, as after a revoke, unless the
+  owner armed or released it himself (`docs/algos.md`, "Getting out, resends and keys").
 - `AGENT_KEY` (the routine) reaches REST only, never MCP: it reads the inbox, submits setups (logged, not armed,
   unless `SETUP_ROUTINE_ARMS=1`), annotates, writes reads and holds. It cannot arm, cancel, fill or change modes.
 
@@ -89,7 +93,7 @@ went through are dropped; if all are, the entry goes in at market after the live
 
 Same tools over `/api/v1`: `GET/POST /api/v1/inbox`, `GET/PATCH /api/v1/inbox/:id`,
 `GET /api/v1/inbox/checks`, `GET /api/v1/inbox/checker`, `POST /api/v1/inbox/:id/{annotate,read,check,hold,release,arm,cancel,fill,close}`, `POST /api/v1/trades/log`,
-`PUT /api/v1/desk-modes`. The desk page uses `/api/inbox...` and `/api/desk-modes` with its session.
+`PUT /api/v1/desk-modes`. The desk page uses `/api/inbox...` and `/api/desk-modes` with its session; what lets a setup do more on an auto account takes a fingerprint there (docs/server.md).
 
 ## Propr's rules on bots
 

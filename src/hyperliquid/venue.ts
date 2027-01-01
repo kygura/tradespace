@@ -282,7 +282,7 @@ export function hyperliquidVenue(o: HlOptions): HlVenue {
         const id = opened.get(f.coin);
         if (closes && num(f.sz) > Math.abs(before)) opened.set(f.coin, f.tid);
         const side: Side = closes ? (before > 0 ? "long" : "short") : buy ? "long" : "short";
-        return { tradeId: String(f.tid), orderId: String(f.oid), positionId: `hl-${f.coin}-${id ?? side}`, base: f.coin.toUpperCase(), asset: f.coin.toUpperCase(), side: buy ? "buy" : "sell", positionSide: side, price: f.px, quantity: f.sz, fee: String(f.feeToken && f.feeToken !== "USDC" ? 0 : num(f.fee)), realizedPnl: String(num(f.closedPnl)), executedAt: new Date(f.time).toISOString() };
+        return { tradeId: String(f.tid), orderId: String(f.oid), ...(f.cloid ? { cloid: f.cloid } : {}), positionId: `hl-${f.coin}-${id ?? side}`, base: f.coin.toUpperCase(), asset: f.coin.toUpperCase(), side: buy ? "buy" : "sell", positionSide: side, price: f.px, quantity: f.sz, fee: String(f.feeToken && f.feeToken !== "USDC" ? 0 : num(f.fee)), realizedPnl: String(num(f.closedPnl)), executedAt: new Date(f.time).toISOString() };
       })
       .reverse();
   }

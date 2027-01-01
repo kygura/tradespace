@@ -106,7 +106,7 @@ const TGA_CLOSING = "Treasury General Account (TGA) Closing Balance";
 const DTS_TGA_URL = `https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/dts/operating_cash_balance?sort=-record_date&page%5Bsize%5D=10&fields=record_date,account_type,open_today_bal&filter=account_type:eq:${encodeURIComponent(TGA_CLOSING)}`;
 /** Open fed-rates events ending on or after the FOMC, soonest first: without the floor, year-end events crowd it out. */
 const polymarketFedUrl = (fomcDate: string) =>
-  `https://gamma-api.polymarket.com/events?limit=20&closed=false&tag_slug=fed-rates&order=endDate&ascending=true&end_date_min=${fomcDate}`;
+  `https://gamma-api.polymarket.com/events/keyset?limit=20&closed=false&tag_slug=fed-rates&order=endDate&ascending=true&end_date_min=${fomcDate}`;
 
 export interface Point {
   date: string;
@@ -369,7 +369,7 @@ const OddsMarket = z.object({
   outcomePrices: jsonString.pipe(z.tuple([probability, probability])),
   closed: z.boolean().optional(),
 });
-const PolyEvents = z.array(z.object({ title: z.string(), endDate: z.string().optional(), volume: z.union([z.number(), z.string()]).optional(), markets: z.array(z.unknown()).optional() }));
+const PolyEvents = z.object({ events: z.array(z.object({ title: z.string(), endDate: z.string().optional(), volume: z.union([z.number(), z.string()]).optional(), markets: z.array(z.unknown()).optional() })) });
 
 /**
  * The "Fed Decision in <Month>?" event for the FOMC on `fomcDate` (combo and yearly markets are other events),
@@ -379,7 +379,7 @@ const PolyEvents = z.array(z.object({ title: z.string(), endDate: z.string().opt
 export function parseFedOdds(json: unknown, fomcDate: string): FedOdds | null {
   const title = new RegExp(`^Fed Decision in ${MONTHS[Number(fomcDate.slice(5, 7)) - 1]}\\?$`, "i");
   const event = PolyEvents.parse(json)
-    .filter((e) => title.test(e.title) && e.endDate !== undefined && e.endDate.slice(0, 10) >= fomcDate)
+    .events.filter((e) => title.test(e.title) && e.endDate !== undefined && e.endDate.slice(0, 10) >= fomcDate)
     .sort((a, b) => (a.endDate! < b.endDate! ? -1 : 1))[0];
   if (!event) return null;
   const outcomes = z

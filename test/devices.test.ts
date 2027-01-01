@@ -7,7 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Fingerprints } from "../src/devices/fingerprint.ts";
 import { DEVICES_KEY, readDevices, updateDevices } from "../src/devices/store.ts";
-import { readModes } from "../src/engine/modes.ts";
+import { KeyStore } from "../src/core/auth.ts";
+import { readInbox } from "../src/desk/inbox.ts";
+import { readModes, setMode } from "../src/engine/modes.ts";
 import { ProposalStore } from "../src/exec/approvals.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
@@ -271,5 +273,123 @@ describe("sign-ins", () => {
     await kv.setIfVersion(DEVICES_KEY, await kv.version(DEVICES_KEY), { list: { gone: row, ok: { ...row, allowed: "2026-01-01T00:00:00Z" } }, removed: { ancient: { at: "2020-01-01T00:00:00Z" } } });
     const d = await updateDevices(kv, Date.now(), () => {});
     expect([Object.keys(d.list), d.removed]).toEqual([["ok"], {}]);
+  });
+});
+
+describe("what an agent or a setup may do on an auto account", () => {
+  const A = "propr-made0001";
+  const agentKey = async (x: World, scopes: string[], account?: string) => (await new KeyStore(x.kv).create("k", scopes, account)).record.id;
+
+  test("a key that can trade takes a fingerprint to be made or let do more, never to be held back", async () => {
+    const x = boot(), p = await phoneOf(x), c = x.browser(COMPUTER);
+    await c.signIn();
+    const signed = async (path: string, body: object) => {
+      const asked = await p.call("POST", path, body);
+      expect(asked.status).toBe(428);
+      return p.call("POST", path, { ...body, fingerprint: p.print.get(asked.body.options) });
+    };
+    const make = { name: "bot", scopes: [" trade:execute"], confirm_execute: true, account: "paper" };
+    expect((await c.call("POST", "/api/agent-keys", make)).body.code).toBe("allow_first");
+    expect((await x.browser("curl/8").call("POST", "/api/agent-keys", make, { authorization: basic })).status).toBe(403);
+    expect(await new KeyStore(x.kv).all()).toEqual([]);
+    const made = await signed("/api/agent-keys", make);
+    expect(made.status).toBe(201);
+    const k = `/api/agent-keys/${made.body.record.id}`;
+    for (const [path, body] of [[`${k}/limits`, { limits: { maxRiskPct: 1, coins: ["BTC", "ETH"] } }], [`${k}/limits`, { limits: { maxRiskPct: 0.5, coins: ["BTC"] } }], [`${k}/pause`, {}], ["/api/agent-keys/all/pause", {}]] as const)
+      expect((await c.call("POST", path, body)).status).toBe(200);
+    for (const limits of [{}, { maxRiskPct: 1, coins: ["BTC"] }, { maxRiskPct: 0.5 }, { maxRiskPct: 0.5, coins: ["BTC", "SOL"] }]) expect((await c.call("POST", `${k}/limits`, { limits })).status).toBe(403);
+    // A last day and a loss budget are the same: less is free, more or none is not.
+    const held = { maxRiskPct: 0.5, coins: ["BTC"] };
+    expect((await c.call("POST", `${k}/limits`, { limits: { ...held, until: "2099-06-30", lossUsd: 400 } })).status).toBe(200);
+    expect((await c.call("POST", `${k}/limits`, { limits: { ...held, until: "2099-06-29", lossUsd: 300 } })).status).toBe(200);
+    for (const more of [{ until: "2099-06-30", lossUsd: 300 }, { until: "2099-06-29", lossUsd: 301 }, { lossUsd: 300 }, { until: "2099-06-29" }]) expect((await c.call("POST", `${k}/limits`, { limits: { ...held, ...more } })).status).toBe(403);
+    expect((await c.call("POST", `${k}/resume`, {})).status).toBe(403);
+    expect((await signed(`${k}/resume`, {})).status).toBe(200);
+    expect((await c.call("POST", "/api/agent-keys/all/resume", {})).status).toBe(403);
+    expect((await signed("/api/agent-keys/all/resume", {})).status).toBe(200);
+    // One that writes setups can arm them, and a second one can write the read an auto account waits for.
+    const writer = { name: "w", scopes: ["journal:write"] };
+    expect((await c.call("POST", "/api/agent-keys", writer)).body.code).toBe("allow_first");
+    expect((await signed("/api/agent-keys", writer)).status).toBe(201);
+    const loose = await agentKey(x, ["trade:execute"]);
+    expect((await c.call("POST", `/api/agent-keys/${loose}/account`, { account: "paper" })).status).toBe(403);
+    expect((await signed(`/api/agent-keys/${loose}/account`, { account: "paper" })).status).toBe(200);
+    expect((await c.call("POST", `${k}/revoke`, {})).status).toBe(200);
+    // One that can't trade is as it was.
+    const reader = await c.call("POST", "/api/agent-keys", { name: "r", scopes: ["journal:read"] });
+    for (const act of ["pause", "resume"]) expect((await c.call("POST", `/api/agent-keys/${reader.body.record.id}/${act}`, {})).status).toBe(200);
+  });
+
+  test("before the first fingerprint a computer makes one and arms as it did", async () => {
+    const x = boot(), c = x.browser(COMPUTER);
+    await c.signIn();
+    await setMode(x.kv, Date.now(), A, "auto");
+    expect((await c.call("POST", "/api/agent-keys", { name: "bot", scopes: ["trade:execute"], confirm_execute: true, account: "paper" })).status).toBe(201);
+    expect((await c.call("POST", "/api/inbox", setup)).status).toBe(201);
+  });
+
+  const setup = { coin: "BTC", side: "long", entries: [100_000], stop: 98_000, targets: [106_000], accounts: [A], rationale: "x", max_risk_pct: 1 };
+  const go = { verdict: "go", bias: "long", thesis: "t" };
+
+  test("a setup takes one to do more on an auto account, never to do less", async () => {
+    const x = boot(), p = await phoneOf(x), c = x.browser(COMPUTER);
+    await c.signIn();
+    await setMode(x.kv, Date.now(), A, "auto");
+    const no = async (method: string, path: string, body: object = {}) => expect((await c.call(method, `/api/inbox${path}`, body)).body.code).toBe("allow_first");
+    const yes = async (method: string, path: string, body: object = {}) => {
+      const r = await c.call(method, `/api/inbox${path}`, body);
+      expect([path, r.status < 300, r.body.error]).toEqual([path, true, undefined]);
+      return r.body;
+    };
+    await no("POST", "", setup);
+    await no("POST", "", { ...setup, accounts: [] });
+    expect((await readInbox(x.kv)).items).toEqual([]);
+    const other = await yes("POST", "", { ...setup, coin: "ETH", accounts: ["propr-other"] });
+    for (const accounts of [[], [A]]) await no("PATCH", `/${other.id}`, { accounts });
+    const { id } = await yes("POST", "", { ...setup, arm: false });
+    await no("POST", `/${id}/arm`);
+    await no("POST", `/${id}/read`, go);
+    // The phone's own press, for this setup as it is.
+    const asked = await p.call("POST", `/api/inbox/${id}/arm`, {});
+    expect(asked.status).toBe(428);
+    expect((await p.call("POST", `/api/inbox/${id}/arm`, { fingerprint: p.print.get(asked.body.options) })).body.state).toBe("armed");
+    for (const more of [{ stop: 97_000 }, { max_risk_pct: 2 }, { max_risk_pct: null }, { expires_in_hours: 700 }, { targets: [110_000] }]) {
+      await no("PATCH", `/${id}`, more);
+    }
+    await no("POST", `/${id}/read`, go);
+    await yes("PATCH", `/${id}`, { max_risk_pct: 0.5, expires_in_hours: 1, rationale: "y", invalidation_level: 98_500 });
+    await yes("POST", `/${id}/read`, { ...go, verdict: "hold" });
+    await yes("POST", `/${id}/hold`, {});
+    await no("POST", `/${id}/release`);
+    await yes("POST", `/${id}/cancel`, {});
+  });
+
+  test("a fingerprint given for a setup doesn't arm it once its numbers changed", async () => {
+    const x = boot(), p = await phoneOf(x);
+    await setMode(x.kv, Date.now(), A, "auto");
+    const { id } = (await p.call("POST", "/api/inbox", { ...setup, arm: false })).body;
+    const asked = await p.call("POST", `/api/inbox/${id}/arm`, {});
+    await p.call("PATCH", `/api/inbox/${id}`, { stop: 90_000 });
+    expect((await p.call("POST", `/api/inbox/${id}/arm`, { fingerprint: p.print.get(asked.body.options) })).status).toBe(403);
+    expect((await readInbox(x.kv)).items[0]!.state).toBe("logged");
+  });
+});
+
+describe("Sign out", () => {
+  test("ends a copied cookie; the same device signs in again at once and keeps its fingerprint", async () => {
+    const x = boot(), p = await phoneOf(x), c = x.browser(COMPUTER), other = x.browser(COMPUTER);
+    await other.signIn();
+    const cid = await c.signIn();
+    for (const b of [p, c]) {
+      for (let i = 0; i < 3; i++) {
+        const copy = b.jar.get("desk_session")!;
+        expect((await b.call("POST", "/api/logout")).status).toBe(204);
+        expect((await x.browser(COMPUTER).call("GET", "/api/devices", undefined, { cookie: `desk_session=${copy}` })).status).toBe(401);
+        expect(await b.signIn()).toBe(b === p ? p.id : cid);
+        expect((await x.browser(COMPUTER).call("GET", "/api/devices", undefined, { cookie: `desk_session=${copy}` })).status).toBe(401);
+      }
+    }
+    expect((await readDevices(x.kv)).list[p.id]!.print).toBeTruthy();
+    expect((await other.call("GET", "/api/devices")).status).toBe(200);
   });
 });

@@ -54,6 +54,7 @@ import { LoginLimit } from "../journal/login-limit.ts";
 import { Journal, kvFromEnv, type Kv } from "../journal/store.ts";
 import { tfEnv } from "../timeframe.ts";
 import { MAX_IMAGE_BYTES } from "../journal/vision.ts";
+import { LOCK_STALE_MS } from "../scan-job.ts";
 import { DEFAULT_SCAN_TIMES, nextRun, parseTimes } from "../schedule.ts";
 import { deskLoop, deskMode, setupDesk, type Desk } from "../desk/main.ts";
 import { createWatch, sectorsOn, watchStateDir } from "../watch/service.ts";
@@ -62,6 +63,7 @@ import { sectorsRead } from "../watch/sectors-run.ts";
 import { parseSectors, type SectorsFile } from "../watch/sectors.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
 import { applySecrets, SECRET_NAMES } from "./secrets.ts";
+import { PAGE_HEADERS } from "./page-headers.ts";
 import { setupPage } from "./setup-page.ts";
 import { configureHistory } from "../history/turso.ts";
 import { makeUpkeep } from "./upkeep.ts";
@@ -155,6 +157,31 @@ export function loopAlerts(o: { kv: Kv; env: Env; watchHere: boolean; fetch?: ty
   };
 }
 
+/** A failed scan or goals job is run again after this long. */
+const SLOT_RETRY_MS = 10 * 60_000;
+
+/** One of the app's cron routes, called in-process. 409 is a scan lock someone holds: a run that died leaves it until it
+ * expires, so wait for that and ask once more. A live run renews its lock, so two never run at once; a lock that outlasts
+ * the wait is a failure, and one another run took meanwhile is not. */
+export async function cronJob(call: (path: string) => Promise<Response>, path: string, ctx: Pick<LoopCtx, "sleep" | "log">): Promise<string> {
+  const ask = async () => {
+    const res = await call(path);
+    return { res, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+  };
+  let { res, body } = await ask();
+  if (res.status === 409) {
+    const since = body.startedAt;
+    ctx.log(`${path}: busy since ${since ?? "?"}, asking again once that lock has expired`);
+    if (!(await ctx.sleep((Date.parse(String(since)) || Date.now()) + LOCK_STALE_MS + 1_000 - Date.now()))) throw new Error(`${path}: stopped while waiting for the lock`);
+    ({ res, body } = await ask());
+    if (res.status === 409 && body.startedAt === since) throw new Error(`${path}: the lock taken at ${since ?? "?"} is still held`);
+  }
+  if (res.status === 409) return `busy since ${body.startedAt ?? "?"}`;
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${String(body.error ?? "").slice(0, 200)}`);
+  if (path === "/api/cron/scan") return `done, ${body.ideas ?? 0} idea(s)`;
+  return String(body.status ?? "done");
+}
+
 /** Everything wired from the environment; nothing runs until start(). */
 /** How often the file mirror pushes what changed to the store (SERVER_MIRROR_EVERY). */
 /** Where the site lives (Vercel), for pages this host has no frontend for. SERVER_WEB_URL overrides; "off" keeps the 404. */
@@ -218,15 +245,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   const specs: LoopSpec[] = [];
   let app: (req: Request) => Promise<Response>;
 
-  /** One of the app's cron routes, called in-process. 409 (a scan already running) is not a failure. */
-  const cron = async (path: string): Promise<string> => {
-    const res = await app(new Request(`http://internal${path}`, { headers: { authorization: `Bearer ${env.CRON_SECRET}` } }));
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.status === 409) return `busy since ${body.startedAt ?? "?"}`;
-    if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${String(body.error ?? "").slice(0, 200)}`);
-    if (path === "/api/cron/scan") return `done, ${body.ideas ?? 0} idea(s)`;
-    return String(body.status ?? "done");
-  };
+  const cron = (path: string) => app(new Request(`http://internal${path}`, { headers: { authorization: `Bearer ${env.CRON_SECRET}` } }));
   const slots = (name: LoopName, spec: string, path: string, staleMin: number, onStart = false): LoopSpec => ({
     name,
     staleMs: staleMin * 60_000,
@@ -235,7 +254,10 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
       times: parseTimes(spec),
       nextRun,
       onStart,
-      job: () => cron(path),
+      // The scan places no order and repeats no alert it saved; the goals pass writes only what changed. The session-end
+      // sweep cancels orders, and its next hourly slot already takes up a failed one: no extra run of it.
+      ...(name === "session-end" ? {} : { retryMs: SLOT_RETRY_MS }),
+      job: (ctx) => cronJob(cron, path, ctx),
       store: { get: async () => ((await kv.get(slotKey(name))) as SlotMark | null) ?? null, set: (m) => kv.set(slotKey(name), m) },
     }),
   });
@@ -474,13 +496,19 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
 
   const fetchHandler = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
+    let asked: string;
+    try {
+      asked = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response("bad request: the address is malformed", { status: 400 });
+    }
     if (url.pathname === "/healthz") return healthResponse(sup, desk ? "on" : deskProblem ? "not set up" : "off");
     if (url.pathname.startsWith("/api/") || url.pathname === "/api") return app(req);
     const sec = await setup(req);
     if (sec) return sec;
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
-    const f = fileAt(decodeURIComponent(url.pathname)) ?? fileAt("index.html");
-    if (f) return new Response(Bun.file(f));
+    const f = fileAt(asked) ?? fileAt("index.html");
+    if (f) return new Response(Bun.file(f), { headers: PAGE_HEADERS });
     // No frontend on this host: the site lives on Vercel, so send the page there (same path and query).
     const web = webUrl(env);
     if (web) return Response.redirect(new URL(url.pathname + url.search, web).toString(), 302);
@@ -564,8 +592,9 @@ if (import.meta.main) {
   }
   // Under systemd (Ample: Restart=always) a stored secret restarts the process so every part reads it from boot.
   const s = buildServer(env, { onSecret: () => env.INVOCATION_ID && setTimeout(() => process.kill(process.pid, "SIGTERM"), 1500) });
+  // development off: an error answers a bare 500, never Bun's page with the source on it.
   // idleTimeout 255 s (Bun's most): the long model routes (research, goals chat) ran up to 300 s on Vercel.
-  const server = Bun.serve({ hostname: HOST, port: Number(env.PORT) || 8080, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, idleTimeout: 255, fetch: s.fetch });
+  const server = Bun.serve({ hostname: HOST, port: Number(env.PORT) || 8080, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, idleTimeout: 255, development: false, fetch: s.fetch });
   log(`server on http://${HOST}:${server.port} (${s.supervisor.host}): loops ${[...s.loops].join(", ") || "none"}; store ${s.kv.kind}${password ? "; password on" : "; no password (local only)"}${env.SERVER_LEASES?.trim().toLowerCase() === "off" ? "; leases off" : ""}`);
   await s.start();
   const self = env.PUBLIC_URL?.trim();

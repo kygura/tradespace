@@ -25,7 +25,7 @@
 import { getJson, postJson, settle, type Fetch } from "../http.ts";
 import { etfFlows, type EtfFlow } from "../flow-calendar.ts";
 import { getBriefing, type Briefing } from "../news/briefing.ts";
-import { getTape, type TapeRow } from "./hl-tape.ts";
+import { getTape, kept, type TapeRow } from "./hl-tape.ts";
 import { hlUrl } from "./hyperliquid.ts";
 import { okxBars1h, okxFunding, okxLiquidations, okxOiUsd1H, type OkxBar } from "./okx.ts";
 import { relayDesk, RELAY_COINS, type RelayReply } from "./relay.ts";
@@ -407,13 +407,22 @@ export async function getDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Pr
   };
 }
 
-// One snapshot per coin list and briefing window, kept for CACHE_MS in this process.
-let cache: { key: string; at: number; snap: DeskSnapshot } | null = null;
+/** At most this many coin lists are kept; the oldest goes first. */
+export const SNAPSHOT_KEPT = 20;
+const snaps = new Map<string, ReturnType<typeof kept<DeskSnapshot>>>();
+
+/** One snapshot per coin list, kept CACHE_MS and shared by callers at the same moment. The briefing is put on after: its
+ * window costs no read (src/news/briefing.ts), so it is no part of the key. */
 export async function cachedDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Promise<DeskSnapshot> {
+  if (d.fetch) return getDeskSnapshot(coins, d);
   const now = d.now ?? Date.now();
-  const key = `${coins.join(",")}|${d.hours ?? ""}|${d.briefing === false ? 0 : 1}`;
-  if (!d.fetch && cache && cache.key === key && now - cache.at < CACHE_MS && now >= cache.at) return cache.snap;
-  const snap = await getDeskSnapshot(coins, d);
-  if (!d.fetch) cache = { key, at: now, snap };
-  return snap;
+  const key = (coins.length ? coins : SNAPSHOT_COINS).slice(0, SNAPSHOT_MAX_COINS).join(",");
+  let read = snaps.get(key);
+  if (!read) {
+    while (snaps.size >= SNAPSHOT_KEPT) snaps.delete(snaps.keys().next().value!);
+    snaps.set(key, (read = kept(CACHE_MS, (at) => getDeskSnapshot(coins, { env: d.env, rubikGapMs: d.rubikGapMs, now: at, briefing: false }))));
+  }
+  const [{ v: snap }, b] = await Promise.all([read(now), d.briefing === false ? null : settle(getBriefing({ env: d.env, now, hours: d.hours }))]);
+  if (!b) return snap;
+  return b.ok ? { ...snap, briefing: b.value } : { ...snap, briefing: { error: b.error }, gaps: [...snap.gaps, `briefing: ${b.error}`] };
 }

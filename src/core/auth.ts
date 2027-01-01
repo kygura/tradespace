@@ -21,6 +21,9 @@ export type ApiKey = { id: string; name: string; hash: string; scopes: Scope[]; 
 export type Paused = { all: string | null; routine: string | null };
 export type KeyView = Omit<ApiKey, "hash">;
 
+/** The id of a key made with KeyStore.create. */
+export const KEY_ID = /^[0-9a-f]{10}$/;
+
 const KEYS = "agent:keys";
 const PAUSED = "agent:paused";
 const AUDIT = "agent:audit";

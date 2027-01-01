@@ -34,11 +34,11 @@
 // lock, an event, a dedupe key), not for lastRun / lastNote alone (those still go out at least hourly). The journal's
 // gate doc is cached and fetched again only when journal:ver moved, so a tightened limit reaches the guard on the next
 // tick for the price of one small read.
-import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, proprFigures, scrub, type ProprOrderRequest } from "../exec/propr.ts";
+import { accountShut, OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, proprFigures, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import { estimateDayStart } from "../exec/execute.ts";
 import { floorUsdOf, highWaterOf, limitsOf } from "../exec/propr-limits.ts";
 import { firmDayStart, keepDayStart, keptDayStart } from "../exec/day-start.ts";
-import { reduces, restingGroups } from "../exec/match.ts";
+import { actsOn, coinOf, isEntry, isOpen, reduces, restingGroups } from "../exec/match.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
 import { notTaken, statusOf, submitReduce } from "../orders/send.ts";
@@ -127,6 +127,8 @@ export type AcctState = {
   belowHalf: boolean;
   /** Positions the guard closed (key → when): their loss is not his, so no cooldown, coin lock or loss count. */
   guardClosed?: Record<string, string>;
+  /** Since when Propr refuses to open the account (accountShut). Gone on the next good read. */
+  shut?: string;
 };
 export type GuardEvent = { at: string; accountId: string; mode: GuardMode; kind: "close" | "cancel" | "lock" | "tighten" | "verdict"; target: string; reason: string; result: string; /** The market when it acted (src/market-read.ts). */ market?: string };
 /** A tightened trade waiting on the agent loop's keep or close (src/guard/upkeep.ts). */
@@ -648,6 +650,45 @@ async function protectDay(d: TickDeps, memo: GuardMemo, v: AcctView, s: AcctStat
   };
 }
 
+/** Close a position at market, under the account's lock. What still rests of an entry on its coin and side goes first:
+ * filling after the close, it would open the position again. Stops stay until the close has filled; then those of the
+ * withdrawn entries that never filled go too. An entry that can't be withdrawn does not hold up the close. */
+async function closeNow(d: TickDeps, accountId: string, asked: LivePosition): Promise<string> {
+  const { client, now } = d;
+  return accountLock(
+    { PROPR_API_URL: d.apiUrl },
+    async () => {
+      const notes: string[] = [];
+      const orders = await client.orders(accountId).catch(() => (notes.push("resting entries could NOT be read"), []));
+      const entries = orders.filter((o) => isOpen(o) && isEntry(o) && coinOf(o) === asked.coin && actsOn(o) === asked.side && o.orderId);
+      for (const o of entries) await client.cancelOrder(accountId, String(o.orderId)).catch(() => notes.push(`entry ${String(o.orderId)} could NOT be withdrawn`));
+      let pos = asked;
+      let after: typeof orders = [];
+      if (entries.length) {
+        // One may have filled more before its cancel landed. Unreadable: the first read is closed.
+        try {
+          after = await client.orders(accountId);
+          pos = toLivePositions(await client.positions(accountId), after).find((p) => p.key === asked.key) ?? asked;
+        } catch {}
+      }
+      const req = closeRequest(accountId, pos, now);
+      const sent = await submitReduce(client, accountId, { orders: [req] });
+      const st = statusOf(sent, req.intentId);
+      const note = notes.length ? `; ${notes.join("; ")}` : "";
+      if (notTaken(st)) throw new Error(`Propr ${st} the close; the position is still open${note}`);
+      if (st === "filled") {
+        const unfilled = new Set(entries.flatMap((e) => after.filter((o) => o.orderId === e.orderId && !isOpen(o) && o.status !== "filled" && !Number(o.cumulativeQuantity ?? 0) && o.orderGroupId).map((o) => o.orderGroupId)));
+        for (const o of after) if (o.reduceOnly === true && isOpen(o) && o.orderId && unfilled.has(o.orderGroupId)) await client.cancelOrder(accountId, String(o.orderId)).catch(() => false);
+      }
+      return `${st === "filled" ? "closed" : `close sent (${st || "no status"})`}${sent.reconciled ? " (the send errored, Propr has the order)" : ""}${note}`;
+    },
+    { kv: d.kv, reduce: true, log: d.log, accountId },
+  );
+}
+
+/** An account Propr shuts while the guard last saw a trade open keeps the loop failing this long: nobody has seen it close. */
+const SHUT_WITH_TRADE_MS = DAY;
+
 /** One pass over every tradable Propr account. Returns a short note for the loop's heartbeat. */
 export async function guardTick(d: TickDeps): Promise<string> {
   const { kv, client, cfg, now } = d;
@@ -666,9 +707,23 @@ export async function guardTick(d: TickDeps): Promise<string> {
   const market: ReadOf = async (p) => marketRead(await (maps ??= loadMaps(kv)), p.coin, p.mark > 0 ? p.mark : null, now, cfg.mapMaxAgeMin);
   let acted = 0;
   let unread = 0;
+  let shut = 0;
   for (const at of attempts) {
     // One account that cannot be read must not leave the others unguarded.
     const v = await view(client, at, now, kv, memo).catch((e) => {
+      const id = String(at.accountId ?? "");
+      if (id && accountShut(e)) {
+        const s = (state.accounts[id] ??= emptyAcct());
+        const held = Object.keys(s.seen).length;
+        if (!s.shut) {
+          s.shut = iso(now);
+          d.log?.(`account ${id}: Propr refuses to open it (403), ended or the key lost its rights${held ? `; ${held} trade(s) open when last read, check Propr` : ""}. Still asked every pass, not logged again`);
+        }
+        if (!held || now - Date.parse(s.shut) >= SHUT_WITH_TRADE_MS) {
+          shut++;
+          return `account ${id}: refused by Propr since ${s.shut.slice(0, 16)}Z, not guarded`;
+        }
+      }
       unread++;
       return `account ${String(at.accountId ?? "?")}: unreadable (${scrub(e instanceof Error ? e.message : String(e))}), not guarded this pass`;
     });
@@ -678,6 +733,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
     }
     const s = (state.accounts[v.accountId] ??= emptyAcct());
     s.guardClosed ??= {};
+    delete s.shut;
     remember(v, s, cfg, now);
     const judged = judge(v, s, L, cfg, now);
     const { locks } = judged;
@@ -739,10 +795,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
       try {
         if (a.kind === "close") {
           // Through the order gateway's reduce lane, under the account's lock (src/orders/send.ts, src/exec/lock.ts).
-          const sent = await accountLock({ PROPR_API_URL: d.apiUrl }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }), { kv, reduce: true, log: d.log, accountId: v.accountId });
-          const st = String(sent.rows[0]?.status ?? "");
-          if (["rejected", "cancelled", "expired"].includes(st)) throw new Error(`Propr ${st} the close; the position is still open`);
-          result = `${st === "filled" ? "closed" : `close sent (${st || "no status"})`}${sent.reconciled ? " (the send errored, Propr has the order)" : ""}`;
+          result = await closeNow(d, v.accountId, a.pos);
           // Its loss, if any, is the guard's, not his: no cooldown, coin lock or loss count from it (locksFor).
           s.guardClosed[a.pos.key] = iso(now);
         } else result = (await client.cancelOrder(v.accountId, a.order.orderId)) ? "cancelled" : "already gone";
@@ -773,7 +826,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
     memo.saved = out;
     memo.savedAt = now;
   }
-  if (unread && unread === attempts.length) throw new Error(`no account could be read: ${notes.join("; ")}`);
+  if (unread && unread + shut === attempts.length) throw new Error(`no account could be read: ${notes.join("; ")}`);
   return state.lastNote;
 }
 

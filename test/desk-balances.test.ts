@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ProprError } from "../src/exec/propr.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,6 +96,14 @@ describe("the account sources", () => {
     ]);
     expect(pub.breached).toEqual([{ id: "bo-b", label: "Breakout B", platform: "breakout", size: 25_000 }]);
     expect(JSON.stringify(pub)).not.toContain("urn:prp-account");
+  });
+
+  test("an account Propr lists but refuses to open (ended) is never sized; any other failure keeps it", async () => {
+    const with403 = (code: number) => accountsSource({}, { reader: { ...reader(0), account: async () => { throw new ProprError(403, code, "403 forbidden"); } } as unknown as ProprReader })();
+    const r = await with403(10010);
+    expect([r.accounts, r.exitOnly!.map((a) => [a.id, a.enabled])]).toEqual([[], [["propr-23456789", false]]]);
+    expect(r.notes.join()).toContain("refuses to open it");
+    expect((await with403(1)).accounts.map((a) => a.id)).toEqual(["propr-23456789"]);
   });
 
   test("a failed Propr read keeps the last good list and says so", async () => {

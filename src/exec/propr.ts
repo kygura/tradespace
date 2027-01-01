@@ -17,6 +17,10 @@ export class ProprError extends Error {
   }
 }
 
+/** Propr lists the account but refuses to open it (403, code 10010): seen once an evaluation has ended. A key that lost
+ * its rights to the account answers the same, so callers say it once and keep asking. */
+export const accountShut = (e: unknown): boolean => e instanceof ProprError && e.status === 403 && Number(e.code) === 10010;
+
 /** Drop anything that looks like a Propr key from text that may end up in a log, a report or a summary. */
 export const scrub = (s: string) => s.replace(/pk_(live|test)_[A-Za-z0-9_\-]+/g, "pk_***");
 
@@ -204,11 +208,12 @@ export class ProprClient {
     const path = `/accounts/${encodeURIComponent(accountId)}/orders`;
     return (await Promise.all(WORKING.map((status) => this.whole<Record<string, unknown>>(path, ["orderId"], { status })))).flat();
   }
-  /** Trades, newest first; with `since`, only back to that time (the day's realized P&L). */
+  /** Trades, newest first; with `since`, only back to that time (the day's realized P&L). A list that stops short of it
+   * is an error, as is a page that only repeats the one before (Propr did not go on from `offset`). */
   async trades(accountId: string, since?: number) {
     const path = `/accounts/${encodeURIComponent(accountId)}/trades`;
     const { rows, cut } = await this.all<Record<string, string>>(path, ["tradeId", "id"], {}, since == null ? undefined : (r) => Date.parse(String(r.executedAt ?? r.createdAt ?? "")) < since, TRADE_PAGES);
-    if (cut && since != null && rows.length >= TRADE_PAGES * PAGE) throw new ProprError(0, null, `GET ${path}: more than ${rows.length} trades since ${new Date(since).toISOString()}, not read whole`);
+    if (cut && (since != null || rows.length < TRADE_PAGES * PAGE)) throw new ProprError(0, null, `GET ${path}: more than ${rows.length} trades${since != null ? ` since ${new Date(since).toISOString()}` : ""}, not read whole`);
     return rows;
   }
   marginConfig(accountId: string, asset: string) {

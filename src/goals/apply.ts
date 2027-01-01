@@ -31,7 +31,8 @@ export function descendants(nodes: GoalNode[], id: string): string[] {
 }
 
 /** What a plan's revision may do. `alone`: Claude without the owner asking, in a review (docs/plans.md). */
-export type Asked = { alone?: boolean };
+/** `key`: the agent key that asks. */
+export type Asked = { alone?: boolean; key?: string };
 
 /** A plan after a revision: nothing done is rewritten, and what only the owner may change was asked for by them. */
 function checkPlan(before: GoalDoc, d: GoalDoc, input: GoalRevisionInput, author: GoalAuthor, alone: boolean): void {
@@ -219,6 +220,7 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
           if (isOver(p, Date.parse(at))) throw new GoalInputError(`${f}: its last day has passed: give a later one too`);
           p.state = "running";
           delete p.pausedBy;
+          if (by === "owner") delete p.key;
           delete p.why;
           // The step that stopped it is tried again.
           const n = nextStep(d);
@@ -242,6 +244,7 @@ export function applyRevision(doc: GoalDoc, input: GoalRevisionInput, author: Go
   });
 
   if (d.plan && doc.plan) checkPlan(doc, d, input, author, author === "agent" && asked.alone === true);
+  if (d.plan && asked.key) d.plan.key = asked.key;
   const rev = d.goal.headRev + 1;
   d.goal.headRev = rev;
   d.goal.updatedAt = at;

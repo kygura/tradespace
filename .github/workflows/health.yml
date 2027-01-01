@@ -1,0 +1,32 @@
+name: health
+
+# Asks the live server's /healthz from outside: a process that is gone can't report itself (docs/server.md). Fails, and
+# GitHub emails whoever last changed the schedule, when three tries a minute apart get no good answer. The address is
+# the one vercel.json forwards /api/* to, so it has one home.
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: vercel.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Ask /healthz
+        run: |
+          url=$(jq -er 'first(.rewrites[].destination | select(startswith("https://"))) | split("/api/")[0]' vercel.json)
+          for try in 1 2 3; do
+            body=$(curl -fsS -m 20 "$url/healthz") && jq -e '.ok == true' <<<"$body" >/dev/null && { jq -r '"up; failing loops: \(.failing | if length == 0 then "none" else join(", ") end)"' <<<"$body"; exit 0; }
+            [ "$try" = 3 ] || sleep 60
+          done
+          echo "::error::The tradespace server gave no good answer on /healthz three times in a row."
+          exit 1

@@ -5,11 +5,22 @@ import type { AccountSnapshot, Action, CheckResult, Decision, Intent, RiskProfil
 
 const ACTION: Record<AccountSnapshot["mode"], Action> = { dry: "dry_run", approve: "propose", auto: "send" };
 
+/** The account with every coin that is the intent's own, whatever its case, spelled as the intent spells it. The readers
+ * give coins in capitals, an intent can carry a dex prefix (xyz:TSLA): a check that compares them must not miss one. */
+function inWordsOf(coin: string, a: AccountSnapshot): AccountSnapshot {
+  const c = coin.toUpperCase();
+  const as = (x: string) => (x.toUpperCase() === c ? coin : x);
+  const all = <T extends { coin: string }>(xs: T[]): T[] => xs.map((x) => ({ ...x, coin: as(x.coin) }));
+  return { ...a, positions: all(a.positions), working: a.working.map(as), losses: all(a.losses), ...(a.resting ? { resting: all(a.resting) } : {}) };
+}
+
 const line = (c: CheckResult) => `${c.name}: ${c.detail}`;
 
 /** Size `intent` for one account under its profile and run every check. Accepted only when no check fails.
  * `peers` are the desk's other accounts (hedge ban, one alt at a time, coin cooldown across accounts). */
-export function evaluate(asked: Intent, account: AccountSnapshot, profile: RiskProfile, now: number, peers: AccountSnapshot[] = []): Decision {
+export function evaluate(asked: Intent, read: AccountSnapshot, profile: RiskProfile, now: number, others: AccountSnapshot[] = []): Decision {
+  const account = inWordsOf(asked.coin, read);
+  const peers = others.map((x) => inWordsOf(asked.coin, x));
   // An algo that waits for a price is judged at that price: it is checked again, at the market, when it gets there.
   const at = asked.algo?.trigger?.px;
   const intent: Intent = at == null ? asked : { ...asked, market: { ...asked.market, mid: at } };
