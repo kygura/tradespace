@@ -62,6 +62,7 @@ import type { GuardClient } from "../guard/propr-guard.ts";
 import { positionAlerts, positionWatch, proprPositionsReader, watchedPositions, type PositionWatch } from "./position-alerts.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
 import { sweepExpired } from "../engine/expiry.ts";
+import { ThesisStore } from "../thesis/store.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -444,6 +445,11 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       range: hlRange(),
       bars: hlHourly(),
       forced: forcedFromKv(kv),
+      env: d.env,
+      thesisOpen: async (id) => {
+        const t = (await new ThesisStore(kv).all()).flatMap((x) => x.theses).find((x) => x.thesis.id === id);
+        return t ? t.thesis.status === "open" : null;
+      },
       inspect: d.inspect,
       logPreviews: d.dry,
     },

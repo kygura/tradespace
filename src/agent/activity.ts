@@ -20,6 +20,7 @@ const SAY: Record<string, [done: string, tried: string]> = {
   ask_tool: ["Worked on a question the desk asked", "work on a question the desk asked"],
   ask_answer: ["Answered a question the desk asked", "answer a question the desk asked"],
   relay_save: ["Saved the summary of a run", "save the summary of a run"],
+  mandates_read: ["Read the mandates", "read the mandates"], run_log_read: ["Read the run log", "read the run log"], run_log_write: ["Wrote the run log", "write the run log"],
   thesis_list: ["Read the theses", "read the theses"], thesis_read: ["Read a thesis", "read a thesis"], thesis_revise: ["Revised a thesis", "revise a thesis"],
   signals_list: ["Read the signals", "read the signals"], signals_ack: ["Marked signals as read", "mark signals as read"],
   setups_list: ["Read the desk’s setups", "read the desk’s setups"], setups_board: ["Read every setup, coin by coin", "read every setup, coin by coin"], desk_frames_read: ["Read the research", "read the research"], desk_frame_write: ["Wrote research", "write research"], desk_research_check: ["Checked the research against the market", "check the research against the market"],

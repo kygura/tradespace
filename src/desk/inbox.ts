@@ -164,6 +164,12 @@ export interface ManualSetup {
   stopAtCluster?: StopAtCluster | null;
   /** Set on a trade the model started (src/desk/conjecture.ts); absent on the owner's own setups. */
   conjecture?: Conjecture | null;
+  /** Its limits go out as soon as it is armed and rest at the firm until something in 'cancels' happens. */
+  rest?: boolean;
+  /** It armed itself inside a mandate, so the mandate is checked again when it goes out and while its entry rests. */
+  mandate?: boolean;
+  /** Its resting entries were asked back, when and why. */
+  withdrawn?: { at: string; why: string } | null;
   /** The setups it replaced when it was submitted (supersede below). */
   replaces?: string[];
   /** The newer setup that replaced it, when one did. */
@@ -198,6 +204,8 @@ export interface AccountView {
   room: Pick<Room, "dailyUsd" | "floorUsd" | "toTargetUsd" | "binding"> | null;
   openPositions: number;
   pendingTickets: number;
+  /** Positions, unfilled tickets and coins with an entry resting. */
+  openTrades?: number;
 }
 export interface InboxState { at: string | null; accounts: AccountView[]; lastReviewWakeAt: string | null }
 
@@ -253,6 +261,8 @@ export const SubmitSchema = z
     invalidation: line(400).optional(),
     /** A price that kills the idea once it trades before entry (long: at or under, short: at or over). */
     invalidation_level: price.optional(),
+    /** Send the limits once armed and let them rest far from price. Needs invalidation_level: what cancels them. */
+    rest: z.boolean().optional(),
     tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
     /** The open narratives on this coin it comes from, by slug. They say why it exists and decide nothing. */
     narratives: slugs.optional(),
@@ -270,6 +280,8 @@ export const SubmitSchema = z
     for (const e of x.entries) if (long ? x.stop >= e : x.stop <= e) ctx.addIssue({ code: "custom", path: ["stop"], message: `the stop must sit ${long ? "below" : "above"} every entry` });
     const ref = x.entries.length ? (long ? Math.max(...x.entries) : Math.min(...x.entries)) : null;
     if (ref != null) for (const t of x.targets) if (long ? t <= ref : t >= ref) ctx.addIssue({ code: "custom", path: ["targets"], message: `targets must sit ${long ? "above" : "below"} the entries` });
+    if (x.rest && (x.order_type !== "limit" || x.invalidation_level == null)) ctx.addIssue({ code: "custom", path: ["rest"], message: "a resting order is a limit with an invalidation_level, the price that cancels it" });
+    if (x.rest && x.trigger) ctx.addIssue({ code: "custom", path: ["trigger"], message: "a resting order goes out at once: it takes no trigger" });
     const inv = x.invalidation_level;
     if (inv != null && ref != null && (long ? inv >= ref : inv <= ref)) ctx.addIssue({ code: "custom", path: ["invalidation_level"], message: `the invalidation level must sit ${long ? "below" : "above"} the nearest entry` });
   });
@@ -404,6 +416,7 @@ export function newSetup(raw: unknown, o: { now: number; by: string; key?: strin
     rationale: x.rationale,
     invalidation: x.invalidation ?? null,
     invalidationLevel: x.invalidation_level ?? null,
+    ...(x.rest ? { rest: true } : {}),
     levelsAt: at,
     retired: null,
     tags: x.tags,
@@ -488,6 +501,7 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     ...((x.invalidation ?? s.invalidation) ? { invalidation: x.invalidation ?? s.invalidation! } : {}),
     ...((x.invalidation_level === undefined ? s.invalidationLevel : x.invalidation_level) != null ? { invalidation_level: (x.invalidation_level === undefined ? s.invalidationLevel : x.invalidation_level)! } : {}),
     tags: x.tags ?? s.tags,
+    ...(s.rest ? { rest: true } : {}),
   };
   const ok = SubmitSchema.parse(merged);
   const at = iso(o.now);
@@ -683,7 +697,7 @@ export const TRIGGER_LEAD_PCT = 0.25;
 
 export function triggerOf(s: ManualSetup): Trigger | null {
   if (s.trigger) return s.trigger;
-  if (!s.entries.length) return null;
+  if (s.rest || !s.entries.length) return null;
   const k = TRIGGER_LEAD_PCT / 100;
   const r = (x: number) => Number(x.toPrecision(8));
   return s.side === "long" ? { op: "below", level: r(Math.max(...s.entries) * (1 + k)) } : { op: "above", level: r(Math.min(...s.entries) * (1 - k)) };

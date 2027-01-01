@@ -26,6 +26,8 @@ import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { edgeOf } from "../desk/edge.ts";
 import { checkStories } from "../desk/stories.ts";
+import { readMandates, stoppedWhy, viewMandates } from "../desk/mandate.ts";
+import { readRunLog, RunLogSchema, writeRunLog } from "../desk/runlog.ts";
 import { readModes } from "../engine/modes.ts";
 import { askWithdraw } from "../engine/expiry.ts";
 
@@ -127,6 +129,37 @@ export const SETUP_TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     run: (_a, c) => call(() => checkPacket({ kv: c.kv, now: now(c), candles: (coin, tf, hours) => hlCandles(coin, tf, hours, c.fetch, now(c)), options: () => optionsBoard(c.fetch ?? fetch, now(c)) })),
+  },
+  {
+    name: "mandates_read",
+    title: "What the routine may do on each account",
+    description: "The owner's mandates, one per account: mode (dry, approve, auto), coins, last day, most risk per trade, most open trades, open now, loss budget left in dollars (null: the account can't be read now), live, and why not. A plan the checker keeps arms itself only inside a live one. Nothing writes a mandate through this API: only the owner does, on the server.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    run: async (_a, c) => {
+      const [mandates, modes, state, stopped] = await Promise.all([readMandates(c.kv), readModes(c.kv), readInboxState(c.kv), stoppedWhy(c.kv, c.env)]);
+      return { mandates: viewMandates(mandates, modes, state.accounts, { now: now(c), at: state.at, stopped }), accountsReadAt: state.at };
+    },
+  },
+  {
+    name: "run_log_read",
+    title: "What the last runs left",
+    description: "The run log, newest first: what the desk holds and why, what changed and what it waits for. Read at the start of every run, then checked against the accounts, which are the truth.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 30 } }, additionalProperties: false },
+    run: async (a, c) => ({ runs: (await readRunLog(c.kv)).slice(0, Math.max(1, Math.min(30, Number(a.limit) || 3))) }),
+  },
+  {
+    name: "run_log_write",
+    title: "Write this run to the log",
+    description: "One entry at the end of a run: holds, did and waiting, each a list of lines. Private, unlike the relay.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: schema(RunLogSchema),
+    run: (a, c) => call(() => writeRunLog(c.kv, a, now(c))),
+    statusOf: () => 201,
   },
   {
     name: "checker_score",
