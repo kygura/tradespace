@@ -47,6 +47,12 @@ export function cleanLimits(raw: unknown): KeyLimits | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** Whether the new limits let the key do anything the old ones didn't. */
+export function loosensLimits(was: KeyLimits = {}, now: KeyLimits = {}): boolean {
+  const more = (a: number | undefined, b: number | undefined) => a != null && (b == null || b > a);
+  return more(was.maxRiskPct, now.maxRiskPct) || more(was.entriesPerDay, now.entriesPerDay) || (!!was.coins && !(now.coins && now.coins.every((c) => was.coins!.includes(c))));
+}
+
 type Args = Record<string, unknown>;
 const live = (a: Args) => !(a.dry_run == null || a.dry_run === true || a.dry_run === "true");
 const upper = (v: unknown) => String(v ?? "").trim().toUpperCase();

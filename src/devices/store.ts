@@ -29,11 +29,14 @@ export type Devices = {
   strict?: string;
   list: Record<string, Device>;
   removed: Record<string, { at: string; exp?: number }>;
+  /** When each device last signed out, in unix seconds. Its cookies from then or before are dead; unlike `removed` it
+   * keeps its fingerprint or its OK and can sign in again. */
+  signedOut: Record<string, number>;
 };
 
 const asDevices = (v: unknown): Devices => {
   const d = (v ?? {}) as Partial<Devices>;
-  return { ...(d.strict ? { strict: d.strict } : {}), list: { ...d.list }, removed: { ...d.removed } };
+  return { ...(d.strict ? { strict: d.strict } : {}), list: { ...d.list }, removed: { ...d.removed }, signedOut: { ...d.signedOut } };
 };
 
 export async function readDevices(kv: Kv): Promise<Devices> {
@@ -45,7 +48,8 @@ function prune(d: Devices, now: number): Devices {
   const all = Object.entries(d.list);
   const spare = all.filter(([, x]) => !x.print && !x.allowed && x.exp * 1000 > now).sort((a, b) => b[1].exp - a[1].exp).slice(0, DEVICES_MAX);
   const removed = Object.entries(d.removed).filter(([, r]) => Date.parse(r.at) + REMOVED_KEPT_MS > now);
-  return { ...d, list: Object.fromEntries([...all.filter(([, x]) => x.print || x.allowed), ...spare]), removed: Object.fromEntries(removed) };
+  const signedOut = Object.fromEntries(Object.entries(d.signedOut).filter(([, at]) => at * 1000 + REMOVED_KEPT_MS > now));
+  return { ...d, signedOut, list: Object.fromEntries([...all.filter(([, x]) => x.print || x.allowed), ...spare]), removed: Object.fromEntries(removed) };
 }
 
 /** Read, change, compare-and-set; gives what was stored. `fn` changes the record it is given, or returns false to leave it. */
@@ -63,6 +67,10 @@ export async function updateDevices(kv: Kv, now: number, fn: (d: Devices) => voi
 /** Whether a session was ended by Remove. `exp` is given for a cookie from before they named their device: dropping the
  * device cookie beside it doesn't bring it back. */
 export const isRemoved = (d: Devices, id: string | null, exp?: number) => (!!id && !!d.removed[id]) || (exp != null && Object.values(d.removed).some((r) => r.exp === exp));
+
+/** Whether a cookie was issued at or before its device's last Sign out. One from before cookies named their device (`old`)
+ * ends with any later Sign out, since nothing says for sure whose it is. */
+export const isSignedOut = (d: Devices, id: string | null, issued: number, old = false) => (!!id && issued <= (d.signedOut[id] ?? 0)) || (old && Object.values(d.signedOut).some((at) => issued <= at));
 
 /** What a browser says of itself. */
 export const looksLikePhone = (h: Headers) => h.get("sec-ch-ua-mobile") === "?1" || /Android|iPhone|iPad/.test(h.get("user-agent") ?? "");

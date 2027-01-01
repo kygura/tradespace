@@ -13,6 +13,7 @@ import { proprLadder, proprOrder } from "../core/ladder.ts";
 import { isPaperName, onNamedAccount, paperCtx, paperReset } from "../paper/index.ts";
 import { PLAN_SHAPE } from "../goals/plan.ts";
 import { tryNow } from "../goals/carry.ts";
+import type { ManualSetup } from "../desk/inbox.ts";
 import { startPlan } from "../goals/start.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
@@ -60,7 +61,9 @@ import { SUMMARY_MAX, saveRun } from "../relay/relay.ts";
 import { UpkeepRefused, recordVerdict } from "../guard/upkeep.ts";
 
 /** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
-export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown; asks?: AskService };
+export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown; asks?: AskService;
+  /** Given by the page's own session: throws before a setup is written that lets more happen on an auto account (src/desk/loosens.ts). */
+  guard?: (before: ManualSetup | null, after: ManualSetup) => void };
 export type Tool = {
   name: string;
   title: string;
