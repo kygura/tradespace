@@ -105,3 +105,15 @@ describe("flow-event ledger", () => {
     expect(await updateLedger({ kv, report: empty, now: later + H, ctx: calendarContext(later), bars: async () => [] })).toBeNull();
   });
 });
+
+test("a ledger that cannot be read is left as it is", async () => {
+  const kv = new MemoryKv();
+  const old = [{ id: "old" }];
+  await kv.set(LEDGER_KEY, old);
+  const get = kv.get.bind(kv);
+  kv.get = async () => {
+    throw new Error("store down");
+  };
+  await expect(updateLedger({ kv, report: report(), now: NOW, ctx: calendarContext(NOW), bars: async () => [] })).rejects.toThrow("store down");
+  expect(await get(LEDGER_KEY)).toEqual(old);
+});

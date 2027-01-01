@@ -37,9 +37,10 @@ export type LedgerEntry = {
   outcome?: { ret: number; mfe: number; mae: number; exit: "stop" | "target" | "hold"; scoredAt: string };
 };
 
-/** Read the ledger; anything that is not a list reads as empty. */
+/** Read the ledger; anything that is not a list reads as empty. Throws when the store cannot be read, so a failed read is
+ * never written back as an empty ledger. */
 export async function readLedger(kv: Kv): Promise<LedgerEntry[]> {
-  const raw = await kv.get(LEDGER_KEY).catch(() => null);
+  const raw = await kv.get(LEDGER_KEY);
   return Array.isArray(raw) ? (raw as LedgerEntry[]) : [];
 }
 
