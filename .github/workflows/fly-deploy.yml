@@ -19,8 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run test
@@ -36,9 +36,9 @@ jobs:
         id: token
         run: |
           if [ -n "$FLY_API_TOKEN" ]; then echo "set=true" >> "$GITHUB_OUTPUT"; else echo "::notice::FLY_API_TOKEN is not set: skipping the Fly deploy (fly tokens create deploy -a tradespace-radar-watch)"; fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.token.outputs.set == 'true'
-      - uses: superfly/flyctl-actions/setup-flyctl@1.5
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         if: steps.token.outputs.set == 'true'
       - name: Deploy (one machine)
         if: steps.token.outputs.set == 'true'
