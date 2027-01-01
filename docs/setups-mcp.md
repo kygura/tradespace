@@ -31,7 +31,31 @@ the repo is public.
   refused (403); closing, cancelling, exits and reads still work. A setup it armed is skipped then, as after a revoke, unless the
   owner armed or released it himself (`docs/algos.md`, "Getting out, resends and keys").
 - `AGENT_KEY` (the routine) reaches REST only, never MCP: it reads the inbox, submits setups (logged, not armed,
-  unless `SETUP_ROUTINE_ARMS=1`), annotates, writes reads and holds. It cannot arm, cancel, fill or change modes.
+  unless `SETUP_ROUTINE_ARMS=1`), annotates, writes reads and holds. It cannot arm, cancel, fill or change modes. A mandate (below) is how the owner lets its plans arm without being asked.
+
+## Mandates
+
+A mandate is the owner's standing permission for one account: coins, last day, loss budget, risk per trade, open
+trades. Only the server's shell writes one; no API or tool can.
+
+```
+bun run mandate list
+bun run mandate set <account> coins=BTC,ETH until=<YYYY-MM-DD> lossUsd=<usd> maxRiskPct=<pct> maxOpenTrades=<n>
+bun run mandate end <account>
+```
+
+- Every field is required. The account's equity when it is written is the mark the loss budget is counted from.
+- Inside a live one, a routine plan that names an open thesis arms once the checker keeps it, and is cancelled when the
+  checker drops it. Answers older than the mandate don't count. The account's mode still decides what arming does:
+  dry logs, approve queues, auto sends.
+- On an auto account the checker's fresh keep stands for the fresh read `auto` otherwise needs.
+- A limit with `rest: true` and `invalidation_level` goes out once armed and is exempt from the 4% entry-distance cap.
+  Code asks it back when that level trades, its thesis closes, the mandate ends or is spent, or the desk is stopped.
+- The kill switch, the desk's pause and a pause on agents stop all of it.
+
+Limits: conjectures are not restricted by mandates. A spent budget stops new trades and pulls resting entries but
+closes nothing (positions keep their stops). A proposal already in the approval queue can still be approved, and is
+asked back on the next pass. Hand-listed accounts' tickets can't be cancelled by code.
 
 ## What a setup goes through
 

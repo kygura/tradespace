@@ -37,7 +37,7 @@ No `event` or `snapshot`; the facts are in `payload.detail`. `coin` can be empty
 
 ## desk_wake
 
-`detail.triggers` lists what fired and `detail.snapshot` is the desk's picture, also in the run's text under "Desk snapshot of". Answer each trigger: rewrite a due document, keep, move or cancel a ticket, move a stop, take a target, or do nothing. You recommend; the owner acts.
+`detail.triggers` lists what fired and `detail.snapshot` is the desk's picture, also in the run's text under "Desk snapshot of". Answer each trigger: rewrite a due document, keep, move or cancel a ticket, move a stop, take a target, or do nothing. You recommend; the owner and the desk's code act.
 
 - Repeat the facts a `fill`, `balance`, `nostop` or `stopmove` reason gives (account, side, coin, size, entry, stop, balance before and after). Never "the book changed".
 - `HELD AT PROPR` and `ORDER AT PROPR` are what Propr holds, trades placed by hand included. A position is closed only when a fresh read says `no positions at Propr`. `PROPR NOT READ` means unknown, not flat.

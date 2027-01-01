@@ -11,6 +11,7 @@ A `desk_wake` whose `detail.type` starts with `setup_`, `plan_` or `checker_`:
 - `setup_review`: `setups` lists the live ones. Write a read for each.
 - `setup_fired`: `lines` says what happened per account (dry, queued, sent, refused). Report it.
 - `setup_interrupted`: the server restarted during a send. Report `lines` verbatim; it is not sent again.
+- `setup_withdrawn`: code asked a resting entry back (`why`). Report it; a filled part keeps its stop.
 
 - `plan_check`: `setups` lists plans that waited half an hour without the checker's answer. Do the Checker step of `prompts/routine.md` once; if it fails again, say so in the summary. You are not woken for them again.
 - `checker_score`: 20 more checked plans have finished. Put its `text` in the summary: what the kept ones made next to the dropped ones. The owner decides what to do with the checker.
@@ -31,7 +32,11 @@ Read each named setup with `GET /api/v1/inbox/<id>` (all live: `GET /api/v1/inbo
 
 `POST /api/v1/inbox/<id>/annotate`, when the story is worth keeping: `kind` narrative, data, risk or note; `view` supports, against or neutral; `text`; `sources`. `hold: true` stops the setup until the owner releases it.
 
-`POST /api/v1/inbox`, a setup of your own that waits for a level: `coin`, `side`, `entries`, `stop`, `targets`, `timeframe` (15m, 1h, 4h, 1d, 1w), `accounts`, `rationale`, `invalidation`, `thesis_id`, `narratives` (slugs of the coin's open narratives it comes from, or left out) and `timing` `{"checks":[<thesis check objects>],"forced":true}` when it should wait for the trapped side to break. It is logged, not armed: the owner arms it, and the checker reads it first. It replaces the live one on the same coin, side and timeframe; another timeframe's stays. Writing the same plan again changes nothing. The stop must clear one ATR of `timeframe`. On a 400 naming `timeframe` as unknown, send once more without it.
+`POST /api/v1/inbox`, a setup of your own that waits for a level: `coin`, `side`, `entries`, `stop`, `targets`, `timeframe` (15m, 1h, 4h, 1d, 1w), `accounts`, `rationale`, `invalidation`, `thesis_id`, `narratives` (slugs of the coin's open narratives it comes from, or left out) and `timing` `{"checks":[<thesis check objects>],"forced":true}` when it should wait for the trapped side to break. It is logged, not armed, and the checker reads it first. Then the owner arms it, except inside a live mandate (`prompts/routine.md`, "Mandate"): there, with an open `thesis_id`, a keep arms it and a drop cancels it. It replaces the live one on the same coin, side and timeframe; another timeframe's stays. Writing the same plan again changes nothing. The stop must clear one ATR of `timeframe`. On a 400 naming `timeframe` as unknown, send once more without it.
+
+## Resting orders
+
+Only inside a live mandate. Add `"rest": true` and `invalidation_level` to a limit setup, with no `trigger`: once armed, its limits go out at once and rest, however far from price. `invalidation_level` sits past the nearest entry on the stop's side and is what cancels them: code does that with or without a run. Set `expires_in_hours` (at most 720, default 72); the mandate's end caps it. Revisit every one each run. You can't cancel one yourself.
 
 ## A stop at a cluster
 

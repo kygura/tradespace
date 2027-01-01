@@ -222,6 +222,20 @@ The stored prompt loads the key, then says to read [`prompts/routine.md`](../pro
 file and its references in `prompts/routine/` are the one copy. The fire payload arrives as a `<routine-fire-payload>` block labeled untrusted; prompts/routine.md tells
 the watcher's runs and the Ask button's apart by it.
 
+## API fallback
+
+The wake runs on the owner's Claude plan. When the fire answers 402, 429, 503 or 529, the server can run the same prompt
+with headless Claude Code on an API key. Off until all three are set:
+
+- `ROUTINE_FALLBACK_API_KEY`: `bun run secret ROUTINE_FALLBACK_API_KEY` on the server (read from stdin, sealed in the
+  secrets file), then restart.
+- `ROUTINE_FALLBACK_DAILY_USD`: the most it may spend in a UTC day.
+- `ROUTINE_FALLBACK_UID`: an unprivileged user the run switches to, so the server must run as root.
+
+The host also needs the `claude` CLI (`ROUTINE_FALLBACK_BIN` if it isn't on PATH); a deploy installs only bun
+dependencies. Limits: radar wakes only (not the Ask button or desk asks), one run at a time, 20 minutes, no narrative
+push and no phone push of its own. A run the plan accepted and cut short later isn't noticed.
+
 ## Limits
 
 | Action | Limit | Over the limit |

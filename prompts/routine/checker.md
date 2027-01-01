@@ -29,7 +29,7 @@ Judge a long and a short by the same proof, each on its own chart. Never object 
 ## The call
 
 - `keep`: you tried and its case stands. The objection is still the strongest thing against it.
-- `drop`: you can show its case is false, its trigger spent, or the same trigger losing more than it made with nothing different now. It then waits for the owner.
+- `drop`: you can show its case is false, its trigger spent, or the same trigger losing more than it made with nothing different now. It then waits for the owner, or is cancelled outright when it falls inside a mandate, so a drop needs the same care either way.
 
 There is no third call and no score. When you can't show it is wrong, it is a keep, and `unknown` says what you couldn't check.
 
