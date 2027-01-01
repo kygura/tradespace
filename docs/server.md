@@ -106,7 +106,7 @@ not on this server. With no `APP_PASSWORD` there is no owner and every command i
 | The desk's ledger (one per account) | `DESK_STATE_DIR/<id>.json` (`/data/desk`) |
 | The desk's `spend.json`, `THESIS.md`, `journal.md`, `breakevens.json`, `chases.json`; the watch's `watch.json`, `novelty.json` | on disk in `DESK_STATE_DIR` and `RADAR_STATE_DIR` (`/data/watch`). The desk's files are copied to the store once an hour, so the daily off-server snapshot has them; the watch's are copied only to a remote Redis store |
 | The stop map, sector rows, setup grades | their own SQLite files on the volume (`STOPS_DB`, `SECTORS_DB`, `SETUP_GRADES_DB`) |
-| The off-server history and backup | Turso (`TURSO_*`, below), the one copy kept off the box: 90 days of verdicts and signals and a daily snapshot of the key store documents: the trade journal, the agent journal (lessons, notes, reviews), the guard, the desk's ledgers and files, setups, goals, theses, research |
+| The off-server history and backup | Turso (`TURSO_*`, below), the one copy kept off the box: 90 days of verdicts and signals and a daily snapshot of the key store documents: the trade journal, the agent journal (lessons, notes, reviews), the guard, the desk's ledgers and files, setups, goals, theses, research, the running algos (a restore puts them back paused), the instructions that wait, the tickets and Hyperliquid order records of the accounts on the roster, and the flow-event ledger |
 
 Without `KV_SQLITE` (or the old Upstash pair, which `KV_SQLITE` overrides) a local run keeps everything in files
 (`JOURNAL_DATA`, default `data/journal.json`, and `state/`).

@@ -10,7 +10,9 @@
 //
 // --at picks the newest snapshot taken at or before that time; without it, the newest. The write goes the way the
 // key's own writers go: "journal" bumps journal:ver, a frame bumps desk:frames:ver, a versioned key is
-// compare-and-set over its current version, the setups list is replaced whole. Restart the server after a write so
+// compare-and-set over its current version, the setups list is replaced whole. Running algos (algo:active) go back paused:
+// the copy can be a day old, and one that finished since would send its orders again. Look at each, then resume or cancel
+// it. Restart the server after a write so
 // no loop keeps an older copy in memory.
 import { JOURNAL_VER_KEY, kvFromEnv, type Kv } from "../journal/store.ts";
 import { FRAMES_VER_KEY } from "../desk/frames.ts";
@@ -33,10 +35,14 @@ export async function planRestore(h: History, kv: Kv, key: string, atMs?: number
   return { key, kind, at: snap.at, bytes: JSON.stringify(snap.value).length, value: snap.value, current: now == null ? "absent" : "present" };
 }
 
+/** Every algo asked to pause, so the runner sends nothing for it until it is resumed; a cancel stays a cancel. */
+const pausedAlgos = (v: unknown) => Object.fromEntries(Object.entries((v ?? {}) as Record<string, { want?: string }>).map(([id, a]) => [id, a.want === "cancel" ? a : { ...a, want: "pause" }]));
+
 /** Writes a plan into the store the way the key's writers do. */
 export async function applyRestore(kv: Kv, p: RestorePlan): Promise<void> {
   if (p.kind === "versioned") {
-    for (let i = 0; i < 6; i++) if (await kv.setIfVersion(p.key, await kv.version(p.key), p.value)) {
+    const value = p.key === "algo:active" ? pausedAlgos(p.value) : p.value;
+    for (let i = 0; i < 6; i++) if (await kv.setIfVersion(p.key, await kv.version(p.key), value)) {
       if (p.key === RESEARCH_KEY) await kv.incr(FRAMES_VER_KEY);
       return;
     }
