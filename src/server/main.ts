@@ -62,6 +62,7 @@ import { sectorsRead } from "../watch/sectors-run.ts";
 import { parseSectors, type SectorsFile } from "../watch/sectors.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
 import { applySecrets, SECRET_NAMES } from "./secrets.ts";
+import { PAGE_HEADERS } from "./page-headers.ts";
 import { setupPage } from "./setup-page.ts";
 import { configureHistory } from "../history/turso.ts";
 import { makeUpkeep } from "./upkeep.ts";
@@ -474,13 +475,19 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
 
   const fetchHandler = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
+    let asked: string;
+    try {
+      asked = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response("bad request: the address is malformed", { status: 400 });
+    }
     if (url.pathname === "/healthz") return healthResponse(sup, desk ? "on" : deskProblem ? "not set up" : "off");
     if (url.pathname.startsWith("/api/") || url.pathname === "/api") return app(req);
     const sec = await setup(req);
     if (sec) return sec;
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
-    const f = fileAt(decodeURIComponent(url.pathname)) ?? fileAt("index.html");
-    if (f) return new Response(Bun.file(f));
+    const f = fileAt(asked) ?? fileAt("index.html");
+    if (f) return new Response(Bun.file(f), { headers: PAGE_HEADERS });
     // No frontend on this host: the site lives on Vercel, so send the page there (same path and query).
     const web = webUrl(env);
     if (web) return Response.redirect(new URL(url.pathname + url.search, web).toString(), 302);
@@ -564,8 +571,9 @@ if (import.meta.main) {
   }
   // Under systemd (Ample: Restart=always) a stored secret restarts the process so every part reads it from boot.
   const s = buildServer(env, { onSecret: () => env.INVOCATION_ID && setTimeout(() => process.kill(process.pid, "SIGTERM"), 1500) });
+  // development off: an error answers a bare 500, never Bun's page with the source on it.
   // idleTimeout 255 s (Bun's most): the long model routes (research, goals chat) ran up to 300 s on Vercel.
-  const server = Bun.serve({ hostname: HOST, port: Number(env.PORT) || 8080, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, idleTimeout: 255, fetch: s.fetch });
+  const server = Bun.serve({ hostname: HOST, port: Number(env.PORT) || 8080, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, idleTimeout: 255, development: false, fetch: s.fetch });
   log(`server on http://${HOST}:${server.port} (${s.supervisor.host}): loops ${[...s.loops].join(", ") || "none"}; store ${s.kv.kind}${password ? "; password on" : "; no password (local only)"}${env.SERVER_LEASES?.trim().toLowerCase() === "off" ? "; leases off" : ""}`);
   await s.start();
   const self = env.PUBLIC_URL?.trim();

@@ -17,7 +17,8 @@ ledger, the watch's files and the stop map. There is no Upstash and no second ho
 | The desk loop (`src/desk/`) | an Ample stopgap | loop `desk`, plus `/api/desk/*` for the owner |
 
 **Vercel** is the static web host only. It serves the built page at `https://tradespace-projects-8bb1.vercel.app` and
-forwards every `/api/*` request to this server (`vercel.json`, an external rewrite), so the routines, the MCP connector
+forwards every `/api/*` request to this server (`vercel.json`, an external rewrite; its `headers` are the ones in
+`src/server/page-headers.ts`), so the routines, the MCP connector
 and the hourly brief keep their URLs. It has no cron and touches no store. Because the browser's origin is the Vercel
 site while the request arrives at the ample.run host, `APP_ORIGINS` lists the Vercel origin: sign-in and writes from it
 pass the same-origin check, and the session cookie stays `Secure` (`src/journal/app.ts`, `sameOrigin`, `setSession`).
