@@ -50,8 +50,9 @@ export type EngineProposal = ProposalBase & {
   sized: { legs: Array<{ price: number; qty: number; notionalUsd: number; riskUsd: number }>; stop: number; targets: number[]; qty: number; avgEntry: number; notionalUsd: number; riskUsd: number; riskPct: number; rr: number; leverage: number; setLeverage: number; warnings: string[] };
   /** The account's label, for the page. */
   label?: string;
-  /** Set when the agent API queued it: who, so the approval can write the journal draft the live ladder would have. */
-  origin?: { agent: string };
+  /** Set when the agent API queued it: who, so the approval can write the journal draft the live ladder would have. A setup
+   * of the desk's carries only the key that armed it. */
+  origin?: { agent?: string; keyId?: string };
 };
 
 /** A change to what is already there, asked for on the screen: close, move the exits, cancel, or let a paused algo go on.

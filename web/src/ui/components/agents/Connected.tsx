@@ -1,8 +1,8 @@
 // The agents that hold a key: what each may do, its limits, and the buttons that stop it.
 import { useState } from 'react'
-import { canAct, limitsBody, limitsForm, limitsText, limitsWrong, mayDo } from '../../../lib/agents'
+import { canAct, isOver, limitsBody, limitsForm, limitsText, limitsWrong, mayDo, resultText } from '../../../lib/agents'
 import { agentKeys, type AgentKeyView, type AgentKeysView } from '../../../lib/api'
-import { ago } from '../../../lib/num'
+import { ago, fmt } from '../../../lib/num'
 import { say } from '../../../lib/said'
 import { Button, PressButton } from '../Button'
 import { Panel, PanelHeader } from '../Panel'
@@ -54,7 +54,7 @@ export function Connected({ data, error, onRetry, accounts, onChange }: { data: 
       {!data && !error && <SkeletonRows rows={3} />}
       {data && !live.length && !data.routine && <EmptyBlock label="No agent is connected yet. The three steps show how." />}
       {live.map((k) => (
-        <Agent key={k.id} k={k} accounts={accounts} canPause={!!paused} onChange={onChange} />
+        <Agent key={k.id} k={k} result={data?.results?.[k.id]} accounts={accounts} canPause={!!paused} onChange={onChange} />
       ))}
       {data?.routine && paused && (
         <div className="agent">
@@ -101,9 +101,11 @@ function Pause({ name, on, press }: { name: string; on: boolean; press: (on: boo
   )
 }
 
-function Agent({ k, accounts, canPause, onChange }: { k: AgentKeyView; accounts: Account[]; canPause: boolean; onChange: (v: Partial<AgentKeysView>) => void }) {
+function Agent({ k, result, accounts, canPause, onChange }: { k: AgentKeyView; result?: NonNullable<AgentKeysView['results']>[string]; accounts: Account[]; canPause: boolean; onChange: (v: Partial<AgentKeysView>) => void }) {
   const [open, setOpen] = useState(false)
   const limits = limitsText(k.limits)
+  const most = k.limits?.lossUsd
+  const lost = most == null ? undefined : result?.lost
   const revoke = async () => {
     onChange(await agentKeys.revoke(k.id))
     say('Key revoked')
@@ -112,12 +114,15 @@ function Agent({ k, accounts, canPause, onChange }: { k: AgentKeyView; accounts:
     <div className="agent">
       <div className="agent-what">
         <p className="agent-name">
-          {k.name} {k.paused_at && <Tag tone="amber">Paused</Tag>}
+          {k.name} {k.paused_at && <Tag tone="amber">Paused</Tag>} {isOver(k.limits) && <Tag tone="amber">Ended</Tag>} {most != null && lost != null && lost >= most && <Tag tone="amber">Loss limit reached</Tag>}
         </p>
         <p>
           {mayDo(k.scopes)}, on {k.account ? (accounts.find((a) => a.id === k.account)?.label ?? 'one account') : 'every account'}.
         </p>
         {limits && <p>{limits}.</p>}
+        {result?.real && <p>{resultText(result.real)}.</p>}
+        {result?.paper && <p>On paper: {resultText(result.paper)}.</p>}
+        {most != null && lost != null && <p>Lost ${fmt(lost)} of the ${fmt(most)} it may lose.</p>}
         <p className="agent-when">{k.last_used_at ? `Last call ${ago(k.last_used_at)}` : 'Not used yet'}</p>
         {!k.account && k.scopes.includes('trade:execute') && <Tie k={k} accounts={accounts} onChange={onChange} />}
       </div>
@@ -128,7 +133,7 @@ function Agent({ k, accounts, canPause, onChange }: { k: AgentKeyView; accounts:
             Limits
           </Button>
         )}
-        <PressButton tier="danger" waiting="Revoking…" failed="Not revoked" confirm={{ ask: 'It stops working at once, for good.', go: 'Revoke key' }} aria-label={`Revoke ${k.name}`} onPress={revoke}>
+        <PressButton tier="danger" waiting="Revoking…" failed="Not revoked" confirm={{ ask: 'It stops working at once, for good. What it left waiting won’t open. Orders at the exchange and open positions stay.', go: 'Revoke key' }} aria-label={`Revoke ${k.name}`} onPress={revoke}>
           Revoke
         </PressButton>
       </div>
@@ -152,7 +157,7 @@ function Limits({ k, onSaved }: { k: AgentKeyView; onSaved: (v: Partial<AgentKey
   const box = (key: keyof typeof f, label: string, placeholder: string, unit?: string) => (
     <label className="field-in">
       <span>{label}</span>
-      <input value={f[key]} placeholder={placeholder} autoComplete="off" inputMode={key === 'coins' ? 'text' : key === 'risk' ? 'decimal' : 'numeric'} onChange={(e) => setF({ ...f, [key]: e.target.value })} />
+      <input value={f[key]} placeholder={placeholder} autoComplete="off" inputMode={key === 'coins' ? 'text' : key === 'entries' ? 'numeric' : 'decimal'} onChange={(e) => setF({ ...f, [key]: e.target.value })} />
       {unit && <span>{unit}</span>}
     </label>
   )
@@ -161,7 +166,12 @@ function Limits({ k, onSaved }: { k: AgentKeyView; onSaved: (v: Partial<AgentKey
       {box('coins', 'Coins', 'Every coin')}
       {box('risk', 'Most at risk on a trade', 'No limit', '%')}
       {box('entries', 'Entries a day', 'No limit')}
-      <p>These only tighten what the account allows. The account’s own limits always count.</p>
+      {box('loss', 'Most it may lose in all', 'No limit', '$')}
+      <label className="field-in">
+        <span>Last day (UTC)</span>
+        <input type="date" value={f.until} onChange={(e) => setF({ ...f, until: e.target.value })} />
+      </label>
+      <p>These only tighten what the account allows. The account’s own limits always count. Losses count after fees from when you set the amount, and a higher amount starts the count again. Once the amount is lost or the last day is over, the agent opens nothing and what it left waiting won’t open. Orders at the exchange and open positions stay.</p>
       <PressButton
         key={JSON.stringify(f)}
         waiting="Saving…"

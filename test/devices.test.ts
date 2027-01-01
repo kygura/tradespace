@@ -298,6 +298,11 @@ describe("what an agent or a setup may do on an auto account", () => {
     for (const [path, body] of [[`${k}/limits`, { limits: { maxRiskPct: 1, coins: ["BTC", "ETH"] } }], [`${k}/limits`, { limits: { maxRiskPct: 0.5, coins: ["BTC"] } }], [`${k}/pause`, {}], ["/api/agent-keys/all/pause", {}]] as const)
       expect((await c.call("POST", path, body)).status).toBe(200);
     for (const limits of [{}, { maxRiskPct: 1, coins: ["BTC"] }, { maxRiskPct: 0.5 }, { maxRiskPct: 0.5, coins: ["BTC", "SOL"] }]) expect((await c.call("POST", `${k}/limits`, { limits })).status).toBe(403);
+    // A last day and a loss budget are the same: less is free, more or none is not.
+    const held = { maxRiskPct: 0.5, coins: ["BTC"] };
+    expect((await c.call("POST", `${k}/limits`, { limits: { ...held, until: "2099-06-30", lossUsd: 400 } })).status).toBe(200);
+    expect((await c.call("POST", `${k}/limits`, { limits: { ...held, until: "2099-06-29", lossUsd: 300 } })).status).toBe(200);
+    for (const more of [{ until: "2099-06-30", lossUsd: 300 }, { until: "2099-06-29", lossUsd: 301 }, { lossUsd: 300 }, { until: "2099-06-29" }]) expect((await c.call("POST", `${k}/limits`, { limits: { ...held, ...more } })).status).toBe(403);
     expect((await c.call("POST", `${k}/resume`, {})).status).toBe(403);
     expect((await signed(`${k}/resume`, {})).status).toBe(200);
     expect((await c.call("POST", "/api/agent-keys/all/resume", {})).status).toBe(403);

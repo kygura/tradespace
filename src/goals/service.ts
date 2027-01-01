@@ -49,7 +49,7 @@ export const viewOf = (doc: GoalDoc, now: number): GoalView => ({
 });
 
 /** Where a new plan runs. The caller has checked the account; `open` is the trade already there that it takes over. */
-export type PlanStart = { account: string; open: { positionId: string; entry: number } | null; view?: PlanHead["view"] };
+export type PlanStart = { account: string; open: { positionId: string; entry: number } | null; view?: PlanHead["view"]; key?: string };
 
 const slug = (s: string) =>
   s
@@ -99,7 +99,7 @@ export function goalService(kv: Kv, now: () => number = Date.now) {
     const at = iso();
     const id = `${slug(p.title)}-${randomBytes(2).toString("hex")}`;
     const head: PlanHead = { account: x.account, coin: p.coin, side: p.side, timeframe: p.timeframe, until: p.until, on_end: p.on_end, state: "running", startedAt: at, riskPct: 0, thesisNode: "n1", thesisId, positionId: x.open?.positionId ?? null, entry: x.open?.entry ?? null, lastStepAt: null, ...(p.narratives.length ? { narratives: p.narratives } : {}), ...(x.view ? { view: x.view } : {}) };
-    const r = applyRevision({ ...emptyGoal(id, p.title, p.said, at), plan: head }, { reason: x.view ? `Started from the ${x.view.frame.toUpperCase()} view` : "Plan written from what you said", ops }, author, at);
+    const r = applyRevision({ ...emptyGoal(id, p.title, p.said, at), plan: head }, { reason: x.view ? `Started from the ${x.view.frame.toUpperCase()} view` : "Plan written from what you said", ops }, author, at, { key: x.key });
     r.doc.plan!.riskPct = riskOf(r.doc);
     // The first entry of its log is the plan as it was asked for.
     r.doc.revisions[0]!.changes = [...planWords(r.doc).steps.map((s) => `${s.title}: ${s.does}`), ...r.doc.nodes[0]!.checks.map((c) => `Ends if ${thesisCheckText(c.check)}`)];

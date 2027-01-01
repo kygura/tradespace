@@ -461,6 +461,11 @@ export const planOver = (s: ManualSetup, at: string, why: string): Partial<Manua
 
 /** Whether a caller id is an agent's key, not the owner's own page. */
 export const isAgentKey = (k: string | undefined): boolean => k != null && k !== "owner" && k !== "session";
+/** The agent key a setup would open for. None once the owner armed or released it: then it is his. */
+export const agentKeyOf = (s: Pick<ManualSetup, "armKey" | "submitKey">): string | undefined => {
+  const k = s.armKey ?? s.submitKey;
+  return isAgentKey(k) ? k : undefined;
+};
 
 /** The owner submitted it, or armed it himself: no agent retires it by submitting another. */
 const ownersOwn = (s: ManualSetup) => (s.submitKey == null ? s.by === "you" : !isAgentKey(s.submitKey)) || (s.armKey != null && !isAgentKey(s.armKey));

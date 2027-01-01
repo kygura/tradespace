@@ -9,6 +9,8 @@ import { carryOutPlans, tryNow } from "../src/goals/carry.ts";
 import { evaluateLive, liveLevel, parseLiveCheck, parseStep, plainText, type LiveCheck } from "../src/goals/plan.ts";
 import { goalsPass } from "../src/goals/recheck.ts";
 import { goalService } from "../src/goals/service.ts";
+import { keyResults } from "../src/agent/key-limits.ts";
+import { KeyStore } from "../src/core/auth.ts";
 import { Journal } from "../src/journal/store.ts";
 import { createApp } from "../src/journal/app.ts";
 import { lookAtPlans } from "../src/goals/steps.ts";
@@ -275,6 +277,47 @@ describe("the owner's hand on it", () => {
     const events = (await readQueue(w.kv)).queue.items.length;
     await goalsPass({ kv: w.kv, now: w.st.now + DAY, sources: { tape: w.tape() }, reviews: true });
     expect((await readQueue(w.kv)).queue.items.length).toBe(events);
+  });
+});
+
+describe("the key that wrote it is over", () => {
+  const written = async () => {
+    const w = world(RUN);
+    const { record } = await new KeyStore(w.kv).create("claude", ["trade:read", "trade:execute"], "paper");
+    const id = (await w.goals.createPlan(example(), "agent", { account: PAPER_ID, open: null, key: record.id })).goal.id;
+    return { w, id, key: record.id };
+  };
+  test("before it opened: it pauses with the reason and buys nothing, until the owner lets it go on", async () => {
+    const { w, id, key } = await written();
+    await new KeyStore(w.kv).revoke(key);
+    await w.until(10.5);
+    expect(await w.position()).toBeUndefined();
+    expect((await w.goals.read(id)).plan).toMatchObject({ state: "paused", pausedBy: "desk", why: expect.stringContaining("its agent key claude was revoked") });
+    await w.goals.revise(id, { reason: "mine now", ops: [{ op: "update_plan", state: "running" }] }, "operator");
+    await w.look();
+    expect(await w.position()).toBeDefined();
+  }, 60_000);
+  test("with the trade open: its stop, its part close and its trail go on", async () => {
+    const { w, id, key } = await written();
+    await w.until(11);
+    const a = (await w.position())!;
+    await new KeyStore(w.kv).revoke(key);
+    await w.until(38);
+    expect(steps(await w.goals.read(id)).map((n: Row) => n.status)).toEqual(["met", "met", "met", "met"]);
+    expect((await w.position())!.qty).toBeLessThan(a.qty);
+    expect((await keyResults(w.kv))[key]!.paper).toMatchObject({ closed: 0, open: 1, untied: 0 });
+  }, 120_000);
+  test("keys that can't be read: it waits, and isn't paused", async () => {
+    const { w, id } = await written();
+    const get = w.kv.get.bind(w.kv);
+    w.kv.get = (async (k: string) => { if (k === "agent:keys") throw new Error("down"); return get(k); }) as typeof get;
+    w.st.now = MON + 10 * DAY + 60_000;
+    await expect(w.look()).rejects.toThrow("the agent keys can't be read");
+    expect(await w.position()).toBeUndefined();
+    w.kv.get = get;
+    await w.look();
+    expect(await w.position()).toBeDefined();
+    expect((await w.goals.read(id)).plan!.state).toBe("running");
   });
 });
 

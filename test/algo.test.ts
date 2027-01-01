@@ -12,6 +12,8 @@ import { algoPass } from "../src/algo/pass.ts";
 import { SWEEP_CAP_PCT, accrue, dueShare, slotMs, step, sweepMs, type AlgoSpec, type Look, type Progress } from "../src/algo/plan.ts";
 import { roomFor, tickAlgos, withoutOwn } from "../src/algo/run.ts";
 import { ACTIVE_KEY, withAlgos, type Algo } from "../src/algo/store.ts";
+import { keyGate, keyResults, withBudget } from "../src/agent/key-limits.ts";
+import { readQueue } from "../src/watch/queue.ts";
 import { paperCtx } from "../src/paper/index.ts";
 import { slotOf, volumeWeights } from "../src/algo/volume.ts";
 
@@ -432,6 +434,111 @@ describe("entries on paper", () => {
     await new KeyStore(x.kv).revoke(x.key.record.id);
     await x.run(4 * MIN);
     expect((await x.kv.list("paper:algo:done", 5))[0]).toMatchObject({ outcome: "filled" });
+  });
+  const LAST = new Date(T0).toISOString().slice(0, 10);
+  const unreadable = (kv: MemoryKv) => {
+    const get = kv.get.bind(kv);
+    kv.get = (async (k: string) => { if (k === "agent:keys") throw new Error("store down"); return get(k); }) as typeof kv.get;
+    return () => void (kv.get = get);
+  };
+  test("a key past its last day: what it was buying stops, its exit goes on", async () => {
+    const x = await desk();
+    await new KeyStore(x.kv).setLimits(x.key.record.id, { until: LAST });
+    const id = await x.start({ type: "twap", minutes: 10 });
+    await x.run(MIN);
+    expect((await x.algo(id)).status).toBe("running");
+    const held = (await x.position())[0]!;
+    x.st.now = Date.parse(LAST) + 86_400_000 + MIN;
+    await x.pass();
+    expect((await x.kv.list("paper:algo:done", 5))[0]).toMatchObject({ id, outcome: "cancelled", why: `its agent key trader ended on ${LAST}` });
+    expect((await x.position())[0]).toMatchObject({ qty: held.qty, stop: held.stop });
+    expect((await x.call("POST", "algos", { ...BUY, type: "twap", minutes: 10, dry_run: false })).status).toBe(403);
+    expect((await x.call("POST", "algos", { ...EXIT, type: "twap", minutes: 2 })).body.status).toBe("started");
+    await x.run(4 * MIN);
+    expect(await x.position()).toEqual([]);
+  });
+  test("keys that can't be read: an entry waits and goes on after, an exit isn't held", async () => {
+    const x = await desk();
+    const id = await x.start({ type: "twap", minutes: 20 });
+    await x.run(MIN);
+    const before = (await x.algo(id)).filled;
+    const back = unreadable(x.kv);
+    await x.run(MIN);
+    const a = Object.values(((await x.kv.get(`paper:${ACTIVE_KEY}`)) ?? {}) as Record<string, Algo>).flat()[0];
+    expect([a?.filled, a?.note]).toEqual([before, "waiting: the agent keys can't be read"]);
+    back();
+    await x.run(MIN);
+    expect((await x.algo(id)).filled).toBeGreaterThan(before);
+
+    const y = await desk();
+    await y.call("POST", "order", { ...BUY, type: "market", dry_run: false });
+    y.st.now += 10_000;
+    await y.pass();
+    await y.call("POST", "algos", { ...EXIT, type: "twap", minutes: 2 });
+    unreadable(y.kv);
+    await y.run(4 * MIN);
+    expect((await y.kv.list("paper:algo:done", 5))[0]).toMatchObject({ outcome: "filled" });
+  });
+  test("a paused key's algo goes on", async () => {
+    const x = await desk();
+    const id = await x.start({ type: "twap", minutes: 5 });
+    await new KeyStore(x.kv).pause(x.key.record.id, true);
+    await x.run(7 * MIN);
+    expect((await x.kv.list("paper:algo:done", 5))[0]).toMatchObject({ id, outcome: "filled" });
+  });
+  test("an algo's many orders are one trade of its key", async () => {
+    const x = await desk();
+    await x.start({ type: "twap", minutes: 5 });
+    await x.run(7 * MIN);
+    expect((await keyResults(x.kv))[x.key.record.id]!.paper).toMatchObject({ closed: 0, open: 1, untied: 0 });
+    await x.call("POST", "close", { account: "paper", symbol: "BTC", dry_run: false });
+    await x.run(2 * MIN);
+    expect((await keyResults(x.kv))[x.key.record.id]!.paper).toMatchObject({ closed: 1, open: 0, untied: 0 });
+  });
+  test("a loss budget: its trades are its own, the loss ends its entries, tells the owner once, and only he starts it again", async () => {
+    const x = await desk();
+    const { id } = x.key.record, keys = new KeyStore(x.kv);
+    await keys.tie(id, "paper");
+    const allow = async (lossUsd: number) => keys.setLimits(id, await withBudget(x.kv, id, { lossUsd }, x.st.now));
+    const order = () => x.call("POST", "order", { ...BUY, type: "market", dry_run: false });
+    const buy = async () => {
+      // Past the venue's own slot, so that it is a new trade.
+      x.st.now += 15 * MIN;
+      await x.pass();
+      return order();
+    };
+    const of = async () => (await keyResults(x.kv))[id]!;
+    const said = async () => (await readQueue(x.kv)).queue.items.filter((q) => q.id.startsWith("agent-budget-"));
+    await allow(20);
+    expect((await buy()).body.status).toBe("placed");
+    x.st.now += MIN;
+    await x.pass();
+    expect((await of()).paper).toMatchObject({ closed: 0, open: 1, untied: 0 });
+    // The price goes through its stop.
+    x.bar(90_000, 87_000, 90_000);
+    await x.run(3 * MIN);
+    const r = await of();
+    expect(r.paper).toMatchObject({ closed: 1, open: 0, untied: 0 });
+    expect(r.real).toBeUndefined();
+    const { book } = await paperCtx({ env: {}, kv: x.kv, journal: new AgentJournal(x.kv, null), fetch: x.f, now: () => x.st.now, caller: { keyId: "system", name: "t" } }).venue.read();
+    expect(r.paper!.net).toBeCloseTo(book.cash - book.start, 2);
+    expect(r.lost).toBeCloseTo(-r.paper!.net, 4);
+    expect(r.lost).toBeGreaterThan(20);
+    const no = await buy();
+    expect([no.status, no.body.error]).toEqual([403, "This key has lost the $20 it may lose, so it can't open anything new. It can still close, cancel and read."]);
+    expect((await keyGate(x.kv, x.st.now))(id)).toEqual({ why: "its agent key trader has lost the $20 it may lose", over: true });
+    expect((await x.call("POST", "cancel", { account: "paper", symbol: "BTC", dry_run: false })).status).toBe(200);
+    expect(await said()).toHaveLength(1);
+    // The same amount or a lower one goes on from where it was; a higher one starts the count again.
+    for (const same of [20, 19, 19]) {
+      await allow(same);
+      expect((await buy()).status).toBe(403);
+    }
+    await allow(30);
+    expect((await of()).lost).toBe(0);
+    await x.run(2 * MIN);
+    expect(await said()).toHaveLength(1);
+    expect((await buy()).body.status).toBe("placed");
   });
   test("no runner: nothing starts", async () => {
     const x = await desk();

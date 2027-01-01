@@ -121,7 +121,7 @@ export async function readMoney(api: HlApi, owner: string, fresh = false): Promi
   return { equity: num(spot.balances.find((b) => b.coin === "USDC")?.total), upnl, positions };
 }
 
-export type HlFill = { coin: string; px: string; sz: string; side: "A" | "B"; time: number; closedPnl?: string; fee?: string; feeToken?: string; oid: number; tid: number; dir?: string; startPosition?: string };
+export type HlFill = { coin: string; px: string; sz: string; side: "A" | "B"; time: number; closedPnl?: string; fee?: string; feeToken?: string; oid: number; tid: number; dir?: string; startPosition?: string; cloid?: string };
 export const isSpot = (coin: string) => coin.includes("/") || coin.startsWith("@");
 
 /** Every fill since a time, oldest first (Hyperliquid gives 2,000 an answer and keeps the latest 10,000). */

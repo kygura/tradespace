@@ -162,3 +162,35 @@ A run started by hand stops before it reaches Ample and changes nothing on the s
 ### Not proven yet
 
 The Ample login and deploy from a GitHub runner. Everything before them has run there.
+
+## 3. Delegated trading: what an agent may do on its own (1 Jan 2027)
+
+### The owner's words (1 Jan 2027)
+
+> Hyperdash Agents is a good starting point (though we don't want just a gptwrapper that trades for you, we are aiming for
+> autonomously delegated trading)
+
+> Most of these agentic wallets and agentic trading infra want to lock you in their own ecosystem or wallet provider, and so
+> I think building your own is a much better alternative than delegating your trust to someone like Coinbase, for example.
+
+### What is built (1 Jan 2027)
+
+An agent key is the mandate: one account, coins, risk on a trade, entries a day, a last day and the most it may lose. The
+desk's own code holds it to them before anything is sent. A revoked, ended or spent key's waiting setups, algos and plan
+steps open nothing. Each key's results are on the Agents page (`docs/algos.md`).
+
+### Suggestions, not decided: each waits for the owner's yes
+
+1. **Moving up and down by results.** Paper, then ask first, then automatic. Code moves a key down when it breaks a limit;
+   only the owner moves it up. The owner sets the numbers: no product or paper read on 1 Jan 2027 gives tested ones.
+2. **Ideas written by the routine ask first.** `AGENT_KEY` can hand in a conjecture and answer its own checker while it also
+   reads web pages, so a planted page could reach an account on automatic, inside the coin, level and size checks. Capping
+   those at ask first closes that, and ends fully automatic conjectures (`docs/conjecture.md`).
+3. **The guard live.** With `PROPR_GUARD = "dry"` it closes nothing, and the locks on entries a day, losses a day and the
+   rest after a loss stay off. The journal's day and week stops still block new entries.
+4. **Shared positions.** When two keys, or a key and the owner, trade one position, its result is no one's and doesn't count
+   towards a loss budget. One key to an account avoids it.
+5. **The secrets file.** `secrets.enc` is keyed by a fast hash of the password, so a stolen copy can be guessed at quickly.
+   A slow one (scrypt, as the sign-in cookie has) needs a change of format that older releases can't open.
+6. **Wrong passwords from many addresses** lock a new device out for 15 minutes, the owner's too. A delay instead of a stop
+   would avoid that.

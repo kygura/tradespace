@@ -34,6 +34,7 @@ import { scrub } from "../exec/propr.ts";
 import { OPEN_ORDER_STATUSES } from "../exec/propr.ts";
 import { SendUnsure, submitOrders, submitReduce } from "../orders/send.ts";
 import { switchesFromEnv } from "../orders/state.ts";
+import { recordSends } from "../agent/trades.ts";
 import type { Kv } from "../journal/store.ts";
 import type { DeskAccount, Ticket } from "../desk/types.ts";
 import { deskItem, appendItems, type QueuedSignal } from "../watch/queue.ts";
@@ -120,8 +121,9 @@ export interface ExecCtx {
   redecide?: Redecide;
   /** Whether the entry run still holds the desk-wide entry lock (src/engine/entrylock.ts). */
   held?: Held;
-  /** Who queued an approve-mode proposal (the agent API's caller), carried to the proposal. */
-  origin?: { agent: string; keyId?: string };
+  /** Who asked (the agent API's caller, or only the key that armed the setup): carried to a proposal, and its entries are
+   * put down to that key (src/agent/trades.ts). */
+  origin?: { agent?: string; keyId?: string };
 }
 
 export const ENGINE_LOG_KEY = "engine:log";
@@ -321,7 +323,7 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         const d = cur.d;
         if (cur.intent.algo) {
           if (!held()) return finish({ status: "refused", mode, reasons: [LOST] });
-          const a = entryAlgo(d, cur.intent, { proprId: pid, approved: ctx.approved === true, by: ctx.origin ? { name: ctx.origin.agent, ...(ctx.origin.keyId ? { keyId: ctx.origin.keyId } : {}) } : { name: "owner" }, now });
+          const a = entryAlgo(d, cur.intent, { proprId: pid, approved: ctx.approved === true, by: ctx.origin?.agent ? { name: ctx.origin.agent, ...(ctx.origin.keyId ? { keyId: ctx.origin.keyId } : {}) } : { name: "owner" }, now });
           if (!(await runnerAlive({ kv: ctx.kv, now: () => now }))) return finish({ status: "refused", mode, reasons: ["the algo loop is not running on the server (SERVER_LOOPS must include algos): nothing started"] });
           try {
             await addAlgo(ctx.kv, a);
@@ -350,6 +352,12 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
           } catch (e) {
             return finish({ status: "refused", mode, reasons: [`its expiry could not be recorded (${msg(e)}): nothing sent`] });
           }
+        }
+
+        try {
+          await recordSends(ctx.kv, ctx.origin?.keyId, { pid, coin: d.coin, at: now, ids: reqs.map((r) => r.orders[0]!.intentId) });
+        } catch (e) {
+          return finish({ status: "refused", mode, reasons: [`the agent it comes from could not be recorded (${msg(e)}): nothing sent`] });
         }
 
         if (d.setLeverage > 0) {

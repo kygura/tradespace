@@ -28,6 +28,7 @@ function words(x: QueuedSignal): string {
       if (x.id.startsWith("engine-ticket-")) return coin ? `An order on ${coin} is yours to place.` : "An order is yours to place.";
       return coin ? `${coin} needs a look.` : "Something needs a look.";
     case "limit_breach":
+      if (x.id.startsWith("agent-budget-")) return "An agent lost all it may lose.";
       return LIMIT[key] ?? "An account is close to a limit.";
     case "order_failed": {
       const on = coin ? ` on ${coin}` : "";

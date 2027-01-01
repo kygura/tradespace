@@ -71,7 +71,7 @@ import type { Idea } from "../types.ts";
 import { planView, researchBlocked, researchPlan } from "../research/plan.ts";
 import { createAgentApi, readsPrivate, routineOn, type AgentDeps } from "../agent/api.ts";
 import { readActivity } from "../agent/activity.ts";
-import { cleanLimits, loosensLimits } from "../agent/key-limits.ts";
+import { cleanLimits, keyResults, loosensLimits, withBudget } from "../agent/key-limits.ts";
 import type { ManualSetup } from "../desk/inbox.ts";
 import { loosens, mayDo } from "../desk/loosens.ts";
 import { briefingText, getBriefing } from "../news/briefing.ts";
@@ -807,7 +807,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const trades = (k: KeyView) => !k.revoked_at && reaches(k.scopes);
       if (method === "GET" && path === "/api/agent-keys") {
         const [list, paused] = await Promise.all([keys.list(), keys.paused()]);
-        return json({ keys: list.reverse(), scopes: SCOPES, paused, routine: routineOn(env) });
+        return json({ keys: list.reverse(), scopes: SCOPES, paused, routine: routineOn(env), results: await keyResults(journal.kv).catch(() => null) });
       }
       if (method === "POST" && path === "/api/agent-keys") {
         const b = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; scopes?: unknown; confirm_execute?: unknown; account?: unknown; fingerprint?: unknown };
@@ -865,18 +865,18 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         const act = one[2]!;
         try {
           const b = ((await req.json().catch(() => null)) ?? {}) as { limits?: unknown; fingerprint?: unknown };
-          const limits = act === "limits" ? cleanLimits(b.limits) : undefined;
+          const limits = act === "limits" ? cleanLimits(b.limits, deps.agent?.now?.()) : undefined;
           const was = act === "pause" ? undefined : (await keys.list()).find((k) => k.id === one[1] && trades(k));
           if (was && (act === "resume" || loosensLimits(was.limits, limits))) {
             const no = await pressed(agentKeyAct(act, was.id, limits), b.fingerprint);
             if (no) return no;
           }
-          const rec = act === "limits" ? await keys.setLimits(one[1]!, limits) : await keys.pause(one[1]!, act === "pause");
+          const rec = act === "limits" ? await keys.setLimits(one[1]!, await withBudget(journal.kv, one[1]!, limits, deps.agent?.now?.())) : await keys.pause(one[1]!, act === "pause");
           await auditKeyChange(journal.kv, "web", act === "limits" ? "key_limits" : act === "pause" ? "key_pause" : "key_resume", rec);
         } catch (e) {
           return bad(e instanceof Error ? e.message : String(e));
         }
-        return json({ keys: (await keys.list()).reverse(), paused: await keys.paused() });
+        return json({ keys: (await keys.list()).reverse(), paused: await keys.paused(), results: await keyResults(journal.kv).catch(() => null) });
       }
       const m = /^\/api\/agent-keys\/([0-9a-f]{10})\/revoke$/.exec(path);
       if (method === "POST" && m) {

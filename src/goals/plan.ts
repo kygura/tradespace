@@ -66,6 +66,8 @@ export type PlanHead = {
   narratives?: string[];
   /** The trade that had its coin when a step to open came up, so that is logged once and not every few minutes. */
   heldBack?: string;
+  /** The agent key that wrote it or last changed it: it opens nothing once that key is over. Gone when the owner lets a paused plan go on. */
+  key?: string;
   /** The view that suggested it, and when. Absent on a plan the owner asked for in words. */
   view?: { frame: "htf" | "ltf"; at: string };
 };

@@ -15,6 +15,7 @@
 //
 // Every write to a setup is a compare-and-set against the version read, so his cancel or hold between the read and
 // the write wins, and a setup is marked fired before it is routed, so it is never routed twice.
+import { keyGate, type Barred, type KeyGate } from "../agent/key-limits.ts";
 import type { Kv } from "../journal/store.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import type { Severity } from "../watch/types.ts";
@@ -29,7 +30,7 @@ import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type
 import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
 import {
   typeOfInbox,
-  changeInbox, deadBy, freshRead, planOver, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, readUnlocks, rrOf, triggerMet, triggerOf,
+  agentKeyOf, changeInbox, deadBy, freshRead, planOver, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, readUnlocks, rrOf, triggerMet, triggerOf,
   type AccountMode, type AccountView, type ManualSetup,
 } from "./inbox.ts";
 import { barOpen } from "../charts/settings.ts";
@@ -220,7 +221,7 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   const note = market && s.orderType === "limit" ? " (the price went through every rung: at market)" : rungs.length < s.entries.length ? ` (${s.entries.length - rungs.length} rung(s) already through the mark dropped)` : "";
   why = why + note;
   return {
-    origin: s.conjecture ? "conjecture" : "setup", coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
+    origin: s.conjecture ? "conjecture" : "setup", ...(agentKeyOf(s) ? { key: agentKeyOf(s) } : {}), coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
     stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), ...(s.stopAtCluster ? { stopAtCluster: s.stopAtCluster } : {}), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), ...(s.conjecture ? { horizonH: s.conjecture.horizonH } : {}), ...(s.timeframe ? { timeframe: s.timeframe } : {}),
     ...(accounts?.length ? { accounts } : {}),
     trigger: t ? `setup ${s.id}: price ${t.op} ${t.level}` : `setup ${s.id}: market`,
@@ -305,6 +306,13 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
   }
 
   let firedNow = 0;
+  let gate0: Promise<KeyGate> | null = null;
+  /** Whether the key that armed it may still open trades. */
+  const barredBy = async (s: ManualSetup, again = false) => {
+    const key = agentKeyOf(s);
+    if (!key) return null;
+    return (await (again ? keyGate(d.kv, d.ctx.now()) : (gate0 ??= keyGate(d.kv, now))))(key);
+  };
   for (const s of doc.items.filter((x) => LIVE_STATES.includes(x.state))) {
     try {
       const dead = await deadNow(d, s, mids[s.coin], now);
@@ -333,6 +341,18 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       if (s.state !== "armed") continue;
       // A conjecture has its own pass (conjecture-run.ts): no price trigger and no decider.
       if (s.conjecture) continue;
+      const standDown = async (b: Barred) => {
+        if (b.over) {
+          const reason = `${b.why}, so this won't open. Arm it yourself to keep it`;
+          const did = !d.inspect && (await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "skipped", decision: { at, by: "guard", decision: "skip", reason, accounts: null, holdUntil: null } }, at, reason)));
+          if (did || d.inspect) out.push(`setup ${s.id} stood down: ${b.why}`);
+        } else if (waitingSaid.get(s.id) !== b.why) {
+          waitingSaid.set(s.id, b.why);
+          out.push(`setup ${s.id} waits: ${b.why}`);
+        }
+      };
+      const barred = await barredBy(s);
+      if (barred) { await standDown(barred); continue; }
       // The timing layer (src/desk/timing.ts): stale never goes on; armed waits for its trigger and never reaches the
       // decider, though the price may already be there.
       if (s.timingState?.state === "stale") continue;
@@ -416,6 +436,9 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         out.push(`setup ${s.id} skipped by the ${by} decider: ${r.reason}`);
         continue;
       }
+      // The decider may have taken a while: the key is looked at again.
+      const late = await barredBy(s, true);
+      if (late) { await standDown(late); continue; }
       // take: mark fired first, so a lost race or a restart never routes it twice
       const marked = await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "fired", decision, fired: { at, lines: [ROUTING] } }, at, `decider (${by}) takes: ${r.reason}`));
       if (!marked) { out.push(`setup ${s.id} changed under the decision; not routed`); continue; }

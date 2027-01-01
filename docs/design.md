@@ -89,7 +89,7 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   its balance between floor and target, the curve, and how much of each limit is used.
 - **The ticket's types.** Limit, Ladder and Advanced; the list comes from the server, and one it can't work is named with why.
   The button says what happens: "Send long for approval" where the account may send, else "Save long ticket" (`lib/send.ts`).
-- **Agents.** Waiting orders first, then who is connected (what each may do, its limits, Pause, Revoke), then what they
+- **Agents.** Waiting orders first, then who is connected (what each may do, its limits, what its trades made, Pause, Revoke), then what they
   did as sentences from `GET /api/agent-activity`. Older rows go under the others, so the list never moves.
 - **Journal and Accounts.** One quiet panel until a trade has closed. Rates and averages wait for ten closed trades and say
   "Needs more trades" before that. Setup and time frame come from the trade record, never from a form.
