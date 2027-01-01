@@ -384,6 +384,18 @@ describe("each check, pass and fail", () => {
   test("hedge_ban looks at the other accounts too", () => {
     const other = acct({ id: "manual", source: "manual", positions: [{ coin: "BTC", side: "short", qty: 0.1, entry: 101_000, mark: 100_000, stop: 103_000 }] });
     expect(fails(run({}, {}, profile(), [other]), "hedge_ban")).toBe(true);
+    expect(fails(run({ coin: "btc" }, {}, profile(), [other]), "hedge_ban")).toBe(true);
+  });
+  test("a coin is one coin whatever its case, and goes out as it was asked", () => {
+    // The readers give XYZ:TSLA for the market Hyperliquid names xyz:TSLA.
+    const held = acct({ id: "propr-peer", positions: [{ coin: "XYZ:TSLA", side: "short", qty: 1, entry: 100_000, mark: 100_000, stop: 101_000 }] });
+    const resting = acct({ id: "propr-peer", resting: [{ coin: "XYZ:TSLA", side: "short", riskUsd: 10 }] });
+    for (const x of [held, resting]) {
+      const d = run({ coin: "xyz:TSLA" }, {}, profile(), [x]);
+      expect(fails(d, "hedge_ban")).toBe(true);
+      expect(d.coin).toBe("xyz:TSLA");
+    }
+    expect(fails(run({ coin: "xyz:NVDA" }, {}, profile(), [held]), "hedge_ban")).toBe(false);
   });
   test("one_alt: off by default; when set, a second alt across accounts is refused, majors are not", () => {
     const holder = acct({ id: "manual", source: "manual", positions: [{ coin: "LINK", side: "long", qty: 10, entry: 20, mark: 20, stop: 19 }] });
