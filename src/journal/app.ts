@@ -12,7 +12,7 @@ import { LoginLimit } from "./login-limit.ts";
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readDeskBalances } from "../desk/balances.ts";
 import { accountsSource, closedFirms, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
-import { KeyStore, SCOPES, accountFor, auditKeyChange, checkAccount } from "../core/auth.ts";
+import { KeyStore, SCOPES, accountFor, auditKeyChange, checkAccount, type KeyView } from "../core/auth.ts";
 import { PAPER_ID, paperCtx } from "../paper/index.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type ProprLive, type Trade } from "./engine.ts";
@@ -71,7 +71,9 @@ import type { Idea } from "../types.ts";
 import { planView, researchBlocked, researchPlan } from "../research/plan.ts";
 import { createAgentApi, readsPrivate, routineOn, type AgentDeps } from "../agent/api.ts";
 import { readActivity } from "../agent/activity.ts";
-import { cleanLimits } from "../agent/key-limits.ts";
+import { cleanLimits, loosensLimits } from "../agent/key-limits.ts";
+import type { ManualSetup } from "../desk/inbox.ts";
+import { loosens, mayDo } from "../desk/loosens.ts";
 import { briefingText, getBriefing } from "../news/briefing.ts";
 import { getTape, tapeCoins } from "../sources/hl-tape.ts";
 import { cachedDeskSnapshot } from "../sources/desk-snapshot.ts";
@@ -108,9 +110,9 @@ import { goalsPass, passLine } from "../goals/recheck.ts";
 import { liveHolder } from "../server/lease.ts";
 import { appPassword } from "../app-password.ts";
 import { providerKeys, type ProviderKeysDeps } from "../providers/keys.ts";
-import { approveAct, autoAct, Fingerprints, keyAct } from "../devices/fingerprint.ts";
+import { agentKeyAct, approveAct, autoAct, Fingerprints, keyAct, NeedsPrint, setupAct, type Act } from "../devices/fingerprint.ts";
 import { deviceRoutes } from "../devices/routes.ts";
-import { deviceName, isRemoved, looksLikePhone, readDevices, updateDevices, type Devices } from "../devices/store.ts";
+import { deviceName, isRemoved, isSignedOut, looksLikePhone, readDevices, updateDevices, type Devices } from "../devices/store.ts";
 import { phoneRoutes, type PhoneDeps } from "../push/routes.ts";
 
 type Env = Record<string, string | undefined>;
@@ -611,14 +613,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (!v[0] || !Number.isInteger(exp) || exp * 1000 < Date.now()) return null;
     if (!safeEqual(v.at(-1)!, sign(exp, old ? null : v[1]!))) return null;
     const device = old ? deviceOf(req) : v[1]!;
-    if (!known || isRemoved(known, device, old ? exp : undefined)) return null;
+    if (!known || isRemoved(known, device, old ? exp : undefined) || isSignedOut(known, device, issuedAt(exp), old)) return null;
     return { exp, device, old };
   }
+  /** When a cookie's password was typed, in unix seconds. */
+  const issuedAt = (exp: number) => exp - SESSION_DAYS * 86400;
   const sessionOk = (req: Request) => session(req) != null;
 
   /** Puts a sign-in on the list, keeping the fingerprint or the OK this device already had. */
   async function remember(req: Request, id: string, exp: number) {
-    const seen = { name: deviceName(req.headers.get("user-agent") ?? ""), phone: looksLikePhone(req.headers), since: new Date((exp - SESSION_DAYS * 86400) * 1000).toISOString(), exp };
+    const seen = { name: deviceName(req.headers.get("user-agent") ?? ""), phone: looksLikePhone(req.headers), since: new Date(issuedAt(exp) * 1000).toISOString(), exp };
     known = await updateDevices(journal.kv, Date.now(), (d) => void (d.list[id] = { ...d.list[id], ...seen }));
   }
 
@@ -672,15 +676,24 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         await new Promise((r) => setTimeout(r, 800));
         return bad("Wrong password", 401);
       }
-      const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
       // A removed device starts again as a new one.
-      const id = device && !isRemoved(await readDevices(journal.kv), device) ? device : newDevice();
+      const d = await readDevices(journal.kv);
+      const id = device && !isRemoved(d, device) ? device : newDevice();
+      // After its last sign-out, also within the same second: cookies count in whole seconds.
+      const exp = Math.max(Math.floor(Date.now() / 1000), (d.signedOut[id] ?? 0) + 1) + SESSION_DAYS * 86400;
       await remember(req, id, exp);
       return noContent(sessionCookie(req, exp, id), setDevice(req, id));
     }
     if (path === "/api/logout" && req.method === "POST") {
-      const id = session(req)?.device;
-      if (id && known?.list[id]) await updateDevices(journal.kv, Date.now(), (d) => (d.list[id] && !d.list[id].print && !d.list[id].allowed ? void delete d.list[id] : false));
+      const s = session(req);
+      if (s) {
+        // A copy of the cookie ends with it. A phone's fingerprint and an allowed computer stay for the next sign-in.
+        const id = s.device ?? newDevice();
+        await updateDevices(journal.kv, Date.now(), (d) => {
+          d.signedOut[id] = Math.max(Math.floor(Date.now() / 1000), issuedAt(s.exp), d.signedOut[id] ?? 0);
+          if (d.list[id] && !d.list[id].print && !d.list[id].allowed) delete d.list[id];
+        });
+      }
       return noContent(setSession(req, "", 0));
     }
     return null;
@@ -787,18 +800,26 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         const ids = [...r.accounts, ...(r.exitOnly ?? [])].map((a) => a.id);
         if (!ids.includes(account)) throw new Error(ids.length || !r.error ? `account ${account} is not one the desk lists (${[...ids, "paper"].join(", ")})` : `the accounts can't be read now, so the key was not tied: ${r.error}`);
       };
+      // A key that can trade takes the fingerprint to be made or to be let do more. Pausing, tightening and revoking never do.
+      const pressed = (act: Act, answer: unknown) => prints.check(req, session(req)?.device ?? null, act, answer);
+      const trades = (k: KeyView) => !k.revoked_at && k.scopes.includes("trade:execute");
       if (method === "GET" && path === "/api/agent-keys") {
         const [list, paused] = await Promise.all([keys.list(), keys.paused()]);
         return json({ keys: list.reverse(), scopes: SCOPES, paused, routine: routineOn(env) });
       }
       if (method === "POST" && path === "/api/agent-keys") {
-        const b = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; scopes?: unknown; confirm_execute?: unknown; account?: unknown };
-        const scopes = Array.isArray(b.scopes) ? b.scopes.map(String) : [];
+        const b = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; scopes?: unknown; confirm_execute?: unknown; account?: unknown; fingerprint?: unknown };
+        // As the key will hold them, so " trade:execute" is the scope it becomes.
+        const scopes = Array.isArray(b.scopes) ? b.scopes.map((s) => String(s).trim()) : [];
         if (scopes.includes("trade:execute") && b.confirm_execute !== true) return bad("A key with trade:execute can place real orders: confirm it on the page first.");
         let made: Awaited<ReturnType<KeyStore["create"]>>;
         try {
           const account = accountFor(scopes, b.account);
           if (account) await listed(account);
+          if (scopes.includes("trade:execute")) {
+            const no = await pressed(agentKeyAct("create", String(b.name ?? ""), scopes, account), b.fingerprint);
+            if (no) return no;
+          }
           made = await keys.create(String(b.name ?? ""), scopes, account);
         } catch (e) {
           return bad(e instanceof Error ? e.message : String(e));
@@ -808,10 +829,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       }
       const tie = /^\/api\/agent-keys\/([0-9a-f]{10})\/account$/.exec(path);
       if (method === "POST" && tie) {
-        const b = ((await req.json().catch(() => null)) ?? {}) as { account?: unknown };
+        const b = ((await req.json().catch(() => null)) ?? {}) as { account?: unknown; fingerprint?: unknown };
         try {
           const account = checkAccount(b.account);
           await listed(account);
+          if ((await keys.list()).some((k) => k.id === tie[1] && trades(k))) {
+            const no = await pressed(agentKeyAct("account", tie[1], account), b.fingerprint);
+            if (no) return no;
+          }
           await auditKeyChange(journal.kv, "web", "key_account", await keys.tie(tie[1]!, account));
         } catch (e) {
           return bad(e instanceof Error ? e.message : String(e));
@@ -823,6 +848,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (method === "POST" && many) {
         const what = many[1] as "all" | "routine";
         const on = many[2] === "pause";
+        // The routine's own key never holds trade:execute, and a key paused by itself stays paused.
+        if (!on && what === "all" && (await keys.list()).some((k) => trades(k) && !k.paused_at)) {
+          const no = await pressed(agentKeyAct("resume", "all"), ((await req.json().catch(() => null)) as { fingerprint?: unknown } | null)?.fingerprint);
+          if (no) return no;
+        }
         const paused = await keys.pauseMany(what, on);
         const who = { id: what, name: what === "all" ? null : "the research routine" };
         await auditKeyChange(journal.kv, "web", what === "all" ? (on ? "keys_pause" : "keys_resume") : on ? "key_pause" : "key_resume", who);
@@ -832,7 +862,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (method === "POST" && one) {
         const act = one[2]!;
         try {
-          const rec = act === "limits" ? await keys.setLimits(one[1]!, cleanLimits(((await req.json().catch(() => null)) as { limits?: unknown } | null)?.limits)) : await keys.pause(one[1]!, act === "pause");
+          const b = ((await req.json().catch(() => null)) ?? {}) as { limits?: unknown; fingerprint?: unknown };
+          const limits = act === "limits" ? cleanLimits(b.limits) : undefined;
+          const was = act === "pause" ? undefined : (await keys.list()).find((k) => k.id === one[1] && trades(k));
+          if (was && (act === "resume" || loosensLimits(was.limits, limits))) {
+            const no = await pressed(agentKeyAct(act, was.id, limits), b.fingerprint);
+            if (no) return no;
+          }
+          const rec = act === "limits" ? await keys.setLimits(one[1]!, limits) : await keys.pause(one[1]!, act === "pause");
           await auditKeyChange(journal.kv, "web", act === "limits" ? "key_limits" : act === "pause" ? "key_pause" : "key_resume", rec);
         } catch (e) {
           return bad(e instanceof Error ? e.message : String(e));
@@ -875,7 +912,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!me) return bad("Only your signed-in session can do this (set APP_PASSWORD).", 403);
       if (!me.device || !known?.list[me.device]) return bad("Reload the page and try again.", 409);
       if (alerts) return phones(req, path, me.device);
-      const res = await devices!(req, path, { id: me.device, signedInAt: (me.exp - SESSION_DAYS * 86400) * 1000, origin: pageOrigin(req) });
+      const res = await devices!(req, path, { id: me.device, signedInAt: issuedAt(me.exp) * 1000, origin: pageOrigin(req) });
       if (res.ok && path === `/api/devices/${me.device}/remove`) for (const name of [SESSION_COOKIE, DEVICE_COOKIE]) res.headers.append("set-cookie", setSession(req, "", 0, name));
       return res;
     }
@@ -1563,10 +1600,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/desk-modes" && method === "PUT") {
         args = await b();
         if (args.mode === "auto" && !owner(req)) return bad("Only your signed-in session can switch an account to auto (set APP_PASSWORD).", 403);
-        const { fingerprint, ...rest } = args;
-        args = rest;
         if (args.mode === "auto") {
-          const no = await prints.check(req, session(req)?.device ?? null, autoAct(args.account), fingerprint);
+          const no = await prints.check(req, session(req)?.device ?? null, autoAct(args.account), args.fingerprint);
           if (no) return no;
         }
         name = "desk_mode_set";
@@ -1582,13 +1617,34 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       }
       const tool = name ? SETUP_TOOLS.find((x) => x.name === name) : undefined;
       if (!tool) return bad("Not found", 404);
+      const { fingerprint, ...sent } = args;
+      // A change that lets a setup do more on an auto account takes the fingerprint auto itself takes. The guard runs inside
+      // the write, on the setup being replaced, so nothing that changes meanwhile slips past.
+      const autos = Object.entries(await readModes(journal.kv)).flatMap(([id, m]) => (m === "auto" ? [id] : []));
+      let passed: Act | null = null;
+      const guard = (before: ManualSetup | null, after: ManualSetup) => {
+        if (!loosens(before, after, autos)) return;
+        const act = setupAct(tool.name, sent, before && mayDo(before));
+        if (act !== passed) throw new NeedsPrint(act);
+      };
+      const run = () => tool.run(sent, { env: env as Record<string, string | undefined>, kv: journal.kv, journal: null as never, caller: { keyId: owner(req) ? "owner" : "session", name: "you" }, guard });
       try {
-        const out = await tool.run(args, { env: env as Record<string, string | undefined>, kv: journal.kv, journal: null as never, caller: { keyId: owner(req) ? "owner" : "session", name: "you" } });
+        let out: unknown;
+        try {
+          out = await run();
+        } catch (e) {
+          if (!(e instanceof NeedsPrint)) throw e;
+          const no = await prints.check(req, session(req)?.device ?? null, e.act, fingerprint);
+          if (no) return no;
+          passed = e.act;
+          out = await run();
+        }
         return json(out, tool.statusOf?.(out) ?? 200);
       } catch (e) {
         if (e instanceof InputError) return bad(e.message);
         if (e instanceof NotFound) return bad(e.message, 404);
         if (e instanceof Refused) return bad(e.message, 409);
+        if (e instanceof NeedsPrint) return bad("The setup changed meanwhile, so nothing was done. Try again.", 409);
         throw e;
       }
     }

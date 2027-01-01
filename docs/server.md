@@ -17,7 +17,8 @@ ledger, the watch's files and the stop map. There is no Upstash and no second ho
 | The desk loop (`src/desk/`) | an Ample stopgap | loop `desk`, plus `/api/desk/*` for the owner |
 
 **Vercel** is the static web host only. It serves the built page at `https://tradespace-projects-8bb1.vercel.app` and
-forwards every `/api/*` request to this server (`vercel.json`, an external rewrite), so the routines, the MCP connector
+forwards every `/api/*` request to this server (`vercel.json`, an external rewrite; its `headers` are the ones in
+`src/server/page-headers.ts`), so the routines, the MCP connector
 and the hourly brief keep their URLs. It has no cron and touches no store. Because the browser's origin is the Vercel
 site while the request arrives at the ample.run host, `APP_ORIGINS` lists the Vercel origin: sign-in and writes from it
 pass the same-origin check, and the session cookie stays `Secure` (`src/journal/app.ts`, `sameOrigin`, `setSession`).
@@ -227,10 +228,15 @@ Accounts, "This phone", on a phone: Turn on alerts, Send a test, Remove. The pan
 
 Sign-in is the password, for 30 days. Each session cookie names its device, and the server keeps the list
 (`desk:devices`, `src/devices/`). Accounts shows it: "This phone" and "Signed in". Remove ends one device's sign-in,
-alerts and fingerprint. A cookie from before devices had names keeps working and is replaced at the next page load.
+alerts and fingerprint. Sign out ends every copy of that device's cookie and keeps its fingerprint or its OK for the next
+sign-in. A cookie from before devices had names keeps working until any device signs out, and is replaced at the next page
+load.
 
 **What takes a fingerprint** on a phone: approving an order, switching an account to Automatic, saving or removing an
-exchange key, and allowing a computer. The phone's PIN works too. The server answers the press with a challenge (428), the
+exchange key, allowing a computer, letting an agent key trade (making one with `trade:execute`, resuming it, loosening its
+limits, tying it to an account), and a press that lets a setup do more on an account in auto (submitting one armed, arming,
+releasing, loosening an armed one, a "go" read). Pausing, revoking, holding, cancelling and tightening never take one, and
+agent keys are never asked (`src/desk/loosens.ts`). The phone's PIN works too. The server answers the press with a challenge (428), the
 phone signs it, and the page sends the press again. The challenge is made for that order with its numbers, works once and
 lasts 2 minutes. The second question, the fresh check at the live price, the 4 hour expiry and `TRADING_ENABLED` are as
 before.
@@ -251,7 +257,8 @@ Until the first fingerprint is set up everything works as before, except that a 
 - **A lost phone:** remove it from any signed-in device, then sign in on another phone and set up its fingerprint.
 - **A changed `APP_PASSWORD`** signs every device out for good. Set up the phone again, then allow the computers again.
 - **What it doesn't cover:** someone with the password who sets up their own phone, and agent keys, which can't approve
-  an order or switch an account to Automatic.
+  an order or switch an account to Automatic. Making a key without `trade:execute` takes no fingerprint, and one with
+  `journal:write` can submit and arm setups.
 
 ## Hyperliquid
 

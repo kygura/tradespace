@@ -8,11 +8,13 @@
 //   macro      the macro block (src/macro.ts, getMacro): its text lines, risk-off tells and failed sources.
 //   calendar   the release calendar (src/intel/events.ts: FOMC, CPI, NFP and radar/events.json), from 24 h back to 7 days on.
 // GET /api/public/briefing serves it without a key (src/journal/app.ts): JSON, or plain text with ?format=text.
-// Headlines are cached in-process for NEWS_CACHE_MS; the macro block keeps its own 30-minute cache.
+// The feeds and the calendar are read once for everyone and kept NEWS.cacheMs, whatever window is asked for; the macro
+// block keeps its own 30-minute cache.
 // Nothing here reaches the desk's store, the signal queue or any account.
 import { fetchFeeds, isShock, type FeedItem } from "../watch/wire.ts";
 import { getMacro, type MacroGap, type Tell } from "../macro.ts";
 import { loadEvents, type CalEvent } from "../intel/events.ts";
+import { kept } from "../sources/hl-tape.ts";
 
 export type NewsGroup = "policy" | "markets" | "crypto";
 
@@ -88,12 +90,18 @@ export type Briefing = {
 
 const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, "").replace(/\s+/g, " ").trim();
 
-/** Reads every feed (one fetch each, in parallel) and keeps what was published in the last `hours`. Never throws. */
-export async function collectHeadlines(feeds: NewsFeed[], now: number, hours: number, f: typeof fetch = fetch): Promise<{ headlines: Headline[]; feeds: FeedStatus[] }> {
-  const per = await Promise.all(feeds.map(async (feed) => {
+type FeedRead = { feed: NewsFeed; ok: boolean; items: FeedItem[] };
+/** Reads every feed, one fetch each, in parallel. Never throws. */
+const readFeeds = (feeds: NewsFeed[], f: typeof fetch): Promise<FeedRead[]> =>
+  Promise.all(feeds.map(async (feed) => {
     const r = await fetchFeeds([feed.url], f).catch(() => ({ items: [] as FeedItem[], failed: [feed.url] }));
     return { feed, ok: r.failed.length === 0, items: r.items };
   }));
+
+/** Reads every feed and keeps what was published in the last `hours`. */
+export const collectHeadlines = async (feeds: NewsFeed[], now: number, hours: number, f: typeof fetch = fetch) => headlinesOf(await readFeeds(feeds, f), now, hours);
+
+function headlinesOf(per: FeedRead[], now: number, hours: number): { headlines: Headline[]; feeds: FeedStatus[] } {
   const from = now - hours * 3_600_000;
   const best = new Map<string, Headline & { t: number }>();
   const status: FeedStatus[] = [];
@@ -114,7 +122,15 @@ export async function collectHeadlines(feeds: NewsFeed[], now: number, hours: nu
   return { headlines, feeds: status };
 }
 
-let cache: { at: number; hours: number; key: string; value: { headlines: Headline[]; feeds: FeedStatus[] } } | null = null;
+/** The upstream reads. They do not depend on the window asked for, so no caller can add to them. */
+const newsReads = (env: Record<string, string | undefined>, f: typeof fetch) => ({
+  feeds: kept(NEWS.cacheMs, () => readFeeds(newsFeedsFromEnv(env.NEWS_FEEDS), f), (per) => !per.some((x) => x.ok)),
+  // getMacro keeps its answer itself: this only has callers at the same moment share one read.
+  macro: kept(MACRO_SHARE_MS, (now) => getMacro(f, new Date(now))),
+  events: kept(NEWS.cacheMs, () => loadEvents(env, f)),
+});
+const MACRO_SHARE_MS = 60_000;
+let cache: { key: string; reads: ReturnType<typeof newsReads> } | null = null;
 export const resetNewsCache = () => {
   cache = null;
 };
@@ -127,20 +143,16 @@ export async function getBriefing(d: BriefingDeps = {}): Promise<Briefing> {
   const f = d.fetch ?? fetch;
   const now = d.now ?? Date.now();
   const hours = Math.min(NEWS.maxHours, Math.max(1, Math.round(d.hours ?? NEWS.hours)));
-  const feeds = newsFeedsFromEnv(env.NEWS_FEEDS);
-  const key = feeds.map((x) => x.url).join(",");
+  const key = env.NEWS_FEEDS ?? "";
+  if (cache?.key !== key) cache = { key, reads: newsReads(env, f) };
+  const reads = cache.reads;
 
-  const news = cache && cache.key === key && cache.hours === hours && now - cache.at < NEWS.cacheMs && now >= cache.at
-    ? Promise.resolve(cache.value)
-    : collectHeadlines(feeds, now, hours, f).then((value) => {
-      if (value.feeds.some((x) => x.ok)) cache = { at: now, hours, key, value };
-      return value;
-    });
-  const macro = getMacro(f, new Date(now)).then(
-    (m) => ({ asOf: m.asOf, lines: m.lines, tells: m.tells, gaps: m.gaps }),
+  const news = reads.feeds(now).then(({ v }) => headlinesOf(v, now, hours));
+  const macro = reads.macro(now).then(
+    ({ v: m }) => ({ asOf: m.asOf, lines: m.lines, tells: m.tells, gaps: m.gaps }),
     (e: unknown) => ({ asOf: null, lines: [], tells: null, gaps: [], error: e instanceof Error ? e.message : String(e) }),
   );
-  const cal = loadEvents(env, f).then((c) => {
+  const cal = reads.events(now).then(({ v: c }) => {
     const lo = now - NEWS.calendarBackH * 3_600_000;
     const hi = now + NEWS.calendarDays * 86_400_000;
     return { note: c.note, events: c.events.filter((e) => e.t >= lo && e.t <= hi).map(calLine) };

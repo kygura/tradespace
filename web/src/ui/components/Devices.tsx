@@ -65,7 +65,7 @@ function ThisPhone({ on, loadAlerts, here, onList }: { on: boolean | null; loadA
           <Row>
             <p className="m-0 text-text-secondary">
               {here.fingerprint
-                ? 'Your fingerprint is asked for each order you approve here, before an account goes to Automatic and before exchange keys change.'
+                ? 'Your fingerprint is asked for each order you approve here, and before an account goes to Automatic, a plan is armed on one that is, an agent may trade or exchange keys change.'
                 : 'Set up your fingerprint to approve orders here. The phone’s PIN works too. After that, a computer can approve only once you allow it from a phone.'}
             </p>
             {!here.fingerprint && (

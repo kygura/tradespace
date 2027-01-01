@@ -80,7 +80,12 @@ async function call<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-const change = (c: ToolCtx, id: string, fn: Parameters<typeof changeSetup>[3]) => call(() => changeSetup(c.kv, id, now(c), fn));
+const change = (c: ToolCtx, id: string, fn: Parameters<typeof changeSetup>[3]) =>
+  call(() => changeSetup(c.kv, id, now(c), (was, doc) => {
+    const next = fn(was, doc);
+    if (next !== was) c.guard?.(was, next);
+    return next;
+  }));
 
 export const SETUP_TOOLS: Tool[] = [
   {
@@ -152,7 +157,11 @@ export const SETUP_TOOLS: Tool[] = [
     inputSchema: schema(SubmitSchema),
     run: async (a, c) => {
       await storiesOf(a, c, a.coin);
-      const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), key: c.caller.keyId, taken }), c.caller.account)));
+      const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => {
+        const made = newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), key: c.caller.keyId, taken });
+        c.guard?.(null, made);
+        return made;
+      }, c.caller.account)));
       return s.thesisId ? s : { ...s, warnings: ["no thesis_id: no ledger thesis gates this setup; name the one it rests on (theses lists them)"] };
     },
     statusOf: () => 201,
