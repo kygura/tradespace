@@ -6,7 +6,7 @@ import { mapMaxAge, readMarket } from "../market-read.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { calendar, loadEvents, type CalEvent } from "../intel/events.ts";
+import { cachedEvents } from "../intel/events.ts";
 import { qualityConfig } from "./quality.ts";
 import { createSoftGate, deskWakes, narrativeFlips, narrativeView, tuneStore, wakeTuning } from "./wakes.ts";
 import { breakevenStore, runBreakevens } from "./breakeven.ts";
@@ -200,20 +200,6 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
   const call = o.call !== undefined ? o.call : key ? anthropicStream(key) : null;
   const alerts = positionWatch(env, inspect ? null : join(dir, "alerts.json"), now, proprPositionsReader(env, fetch, kv));
   return { env, dir, dry: o.dry || inspect, inspect, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv, propr: conf.propr, alerts };
-}
-
-/** The event calendar for the entry gate and the prompt, read at most every 30 minutes (a failed read keeps the last
- * good list; macro FOMC/CPI/NFP always come from the built-in table, so the blackout never depends on the network). */
-export function cachedEvents(env: Env, now: () => number = Date.now, load: typeof loadEvents = loadEvents): () => Promise<CalEvent[]> {
-  let at = 0;
-  let list: CalEvent[] = calendar();
-  let inflight: Promise<CalEvent[]> | null = null;
-  return () => {
-    if (now() - at < 30 * 60_000) return Promise.resolve(list);
-    if (inflight) return inflight;
-    inflight = load(env).then((r) => { list = r.events; at = now(); return list; }).catch(() => { at = now(); return list; }).finally(() => { inflight = null; });
-    return inflight;
-  };
 }
 
 /** A value refreshed at most every 30 minutes; a failed load keeps the last one. */

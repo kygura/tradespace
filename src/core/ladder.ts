@@ -9,7 +9,7 @@
 //              sent. false runs each account's stored mode (dry, approve or auto).
 //   journal    one trade_review draft per account that actually placed orders.
 import type { AlgoSpec } from "../algo/plan.ts";
-import { calendar } from "../intel/events.ts";
+import { loadEvents } from "../intel/events.ts";
 import { entryGate } from "../desk/windows.ts";
 import { agentResponse, runIntent, type AgentAccount, type AgentResponse, type RunDeps } from "../engine/index.ts";
 import { orderClientOf, queueManualSend } from "../engine/approve.ts";
@@ -139,8 +139,8 @@ async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput
   // The ATR for the stop-distance check, 1h and the ladder's own timeframe, best effort: the check refuses itself when
   // the one it needs is missing. The 1d one is context only (stop_vs_day_range).
   const own = x.timeframe && x.timeframe !== "1h" ? x.timeframe : null;
-  const [bars, tfBars, days] = await Promise.all([hlCandles(x.symbol, "1h", 49, f, now).catch(() => []), own ? hlCandles(x.symbol, own, 49 * TF_HOURS[own], f, now).catch(() => []) : [], closedDays(x.symbol, f, now, ctx.env).catch(() => [])]);
-  const gate = entryGate(now, calendar(), { coin: x.symbol });
+  const [bars, tfBars, days, { events }] = await Promise.all([hlCandles(x.symbol, "1h", 49, f, now).catch(() => []), own ? hlCandles(x.symbol, own, 49 * TF_HOURS[own], f, now).catch(() => []) : [], closedDays(x.symbol, f, now, ctx.env).catch(() => []), loadEvents(ctx.env, f)]);
+  const gate = entryGate(now, events, { coin: x.symbol });
   const limit = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, atr1d: atr(days), blackout: gate.blackout }, accounts, claim);
   const { entry: _none, ...unpriced } = limit;
   const intent: Intent = { ...(market ? { ...unpriced, orderType: "market" as const } : limit), ...(algo ? { algo } : {}), ...(postOnly ? { postOnly: true as const } : {}), ...(maxQty != null ? { maxQty } : {}), ...(ctx.paper && raw.exit === "owner" && !x.targets.length ? { exit: "owner" as const } : {}), ...(ctx.screen ? { setup: SCREEN_SETUP } : {}), ...(ctx.screen?.maxSlipPct != null && market ? { maxSlipPct: ctx.screen.maxSlipPct } : {}) };

@@ -29,7 +29,7 @@ import { tradeClient } from "../exec/client.ts";
 import { scrub, type ProprClient, type ProprOrderRequest } from "../exec/propr.ts";
 import { ulid } from "../exec/ulid.ts";
 import { fetchDeskSettings, mergeSettings } from "../feed.ts";
-import { calendar } from "../intel/events.ts";
+import { loadEvents, type CalEvent } from "../intel/events.ts";
 import type { Kv } from "../journal/store.ts";
 import { mapMaxAge, readMarket } from "../market-read.ts";
 import { SendUnsure, notTaken, statusOf, submitReduce } from "../orders/send.ts";
@@ -70,6 +70,8 @@ export interface RunnerOptions {
   auditKv: Kv;
   /** Keys that no longer work: what they started stops opening positions. */
   revoked?: Set<string>;
+  /** The event calendar, kept between passes; left out, it is read for each clip. */
+  events?: () => Promise<CalEvent[]>;
   log?: (m: string) => void;
 }
 
@@ -565,6 +567,7 @@ class Worker {
     const { a, ctx } = this;
     const deps = engineDeps(ctx);
     const base = a.intent!;
+    const events = await (this.o.events?.() ?? loadEvents(ctx.env, ctx.fetch).then((r) => r.events));
     const at = this.now();
     const { entry: _e, ladder: _l, ...rest } = base;
     const intent: Intent = {
@@ -574,7 +577,7 @@ class Worker {
       // A resting clip is the algo's to take off; this is only for when no algo runs any more.
       restUntil: at + 24 * 60 * MIN,
       ...(a.approved ? { ownerApproved: true as const } : {}),
-      market: { ...base.market, mid, blackout: entryGate(at, calendar(), { coin: a.coin }).blackout, read: await readMarket(ctx.kv, a.coin, mid, at, mapMaxAge(ctx.env)) },
+      market: { ...base.market, mid, blackout: entryGate(at, events, { coin: a.coin }).blackout, read: await readMarket(ctx.kv, a.coin, mid, at, mapMaxAge(ctx.env)) },
     };
     let account: DeskAccount | undefined;
     const decide = async (): Promise<Redecision> => {

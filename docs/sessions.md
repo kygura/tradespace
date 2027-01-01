@@ -22,7 +22,8 @@ Session times are local wall-clock times in each venue's IANA zone, converted th
 per region: NYSE opens 13:30Z in US summer and 14:30Z in winter, London 07:00Z or 08:00Z, and the weeks when the US
 and Europe change on different Sundays come out right (tests in `test/sessions.test.ts`). Weekends have no cash
 edges; NYSE, LSE and Xetra holidays for 2026-2027 and NYSE early closes are listed, Asia only its longest closures.
-CHECK EVERY YEAR, as `src/macro-dates.ts`.
+CHECK EVERY YEAR, as `src/macro-dates.ts`: each list names the last day it covers (`listed.through`, `MACRO_LISTED`), a
+test goes red 60 days before, and the calendar's note (`bun run sessions`, the briefing) says how far the releases go.
 
 ### Outlier coverage
 

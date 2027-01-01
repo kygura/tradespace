@@ -1,5 +1,9 @@
 // Running algos: the pure plans, the volume schedule, and the whole path (tool, engine, runner, gateway) on paper.
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { proprLadder } from "../src/core/ladder.ts";
 import { createApp } from "../src/journal/app.ts";
 import { AgentJournal } from "../src/core/journal.ts";
 import { KeyStore } from "../src/core/auth.ts";
@@ -203,6 +207,22 @@ async function desk(env: Record<string, string | undefined> = {}) {
 const BUY = { symbol: "BTC", side: "long", risk_pct: 0.4, stop: 88_000, targets: [96_000], leverage: 3, reason: "test", accounts: ["paper"] };
 const EXIT = { symbol: "BTC", account: "paper", reduce_only: true, dry_run: false };
 const covered = (os: Array<Record<string, any>>) => os.filter((o) => String(o.type).startsWith("stop")).reduce((t, o) => t + Number(o.qty ?? o.quantity), 0);
+
+describe("the releases in radar/events.json", () => {
+  test("reach the blackout of a new ladder and of an algo's next clip", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "events-"));
+    const env = { RADAR_CONTROL_DIR: dir };
+    const d = await desk(env);
+    const c = paperCtx({ env, kv: d.kv, journal: new AgentJournal(d.kv, null), fetch: d.f, now: () => d.st.now, caller: { keyId: "t", name: "t" } });
+    const strict = { ...c, accounts: async () => { const r = await c.accounts!(); return { ...r, accounts: r.accounts.map((a) => ({ ...a, policy: { ...a.policy, eventBlackout: true } })) }; } };
+    const id = await d.start({ type: "twap", minutes: 5 });
+    writeFileSync(join(dir, "events.json"), JSON.stringify({ events: [{ id: "ecb-x", name: "ECB test", kind: "ecb", at: new Date(T0 + 10 * MIN).toISOString(), impact: "high" }] }));
+    await tickAlgos(strict, { auditKv: d.kv });
+    expect((await d.algo(id)).note).toContain("ECB test");
+    const { accounts: _a, ...one } = BUY;
+    expect(JSON.stringify(await proprLadder(strict, { ...one, range_low: 89_000, range_high: 89_000, orders: 1, dry_run: true }))).toContain("ECB test");
+  });
+});
 
 describe("entries on paper", () => {
   test("twap: the preview starts nothing; live, it buys the whole in parts, one stop and the targets at the end, and one entry of the day", async () => {
