@@ -48,9 +48,11 @@ written unless a `close` comes before it. A coin can have many plans, and one th
    yes, and nothing opens while something that would end the plan can't be read.
 2. **The order loop** claims a step whose conditions hold, reads the levels, sizes it and sends it to the paper account. One more than 15
    minutes old goes back to waiting.
-3. **If a step is refused**, the plan pauses and says why. It isn't tried another way. A coin that already has a trade isn't a refusal: the
+3. **If the agent key that wrote or last changed it was revoked or is past its last day**, the plan pauses before a step that
+   opens. Steps that take risk off go on. When you let it go on, it is yours and the key no longer counts.
+4. **If a step is refused**, the plan pauses and says why. It isn't tried another way. A coin that already has a trade isn't a refusal: the
    step waits, and its conditions are read again.
-4. **Reviews** come round daily, weekly or as you said, through the goals' own review queue. Claude reads the plan against live data and
+5. **Reviews** come round daily, weekly or as you said, through the goals' own review queue. Claude reads the plan against live data and
    may change what is left of it.
 
 It ends when a check that ends it holds, its thesis breaks, its last day passes, the trade is closed or stopped out, or you end it. An open

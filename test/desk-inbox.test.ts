@@ -7,8 +7,9 @@ import { parseAccount } from "../src/desk/rules.ts";
 import { DEFAULT_GUARDS, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { DeskAccount } from "../src/desk/types.ts";
 import type { Bar } from "../src/types.ts";
+import { KeyStore } from "../src/core/auth.ts";
 import { MemoryKv } from "../src/journal/store.ts";
-import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, INBOX_STATE_KEY, newSetup, updateSetup, readInbox, readSetupWrite, readUnlocks, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
+import { addSetup, annotateSetup, armSetup, changeSetup, deadBy, freshRead, holdSetup, releaseSetup, INBOX_STATE_KEY, newSetup, updateSetup, readInbox, readSetupWrite, readUnlocks, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
 import { codeGate, llmDecider, rulesCfg, rulesDecider, type DeciderInput } from "../src/desk/decider.ts";
 import { inboxCfg, liveRecheck, runInbox, type InboxDeps, type Wake } from "../src/desk/inbox-run.ts";
 import { SETUP_TOOLS, ROUTINE_KEY_ID } from "../src/agent/setup-tools.ts";
@@ -340,6 +341,58 @@ describe("runInbox", () => {
     const s = newSetup({ ...PLAN }, { now: NOW, by: "you", taken: new Set() });
     const set = updateSetup(s, { id: s.id, crowd: { stance: "against", why } }, { now: NOW, by: "you" });
     expect([s.crowdClaim, set.crowdClaim, updateSetup(set, { id: s.id, tags: ["x"] }, { now: NOW, by: "you" }).crowdClaim, updateSetup(set, { id: s.id, crowd: null }, { now: NOW, by: "you" }).crowdClaim]).toEqual([null, { stance: "against", why }, { stance: "against", why }, null]);
+  });
+  describe("the key that armed it is over before the trigger", () => {
+    const armed = async (by: "key" | "owner" | "none" = "key") => {
+      const f = fixture();
+      const keys = new KeyStore(f.kv);
+      const { record } = await keys.create("claude", ["journal:write"]);
+      await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "claude", key: by === "none" ? undefined : record.id, taken }));
+      const s = (await readInbox(f.kv)).items[0]!;
+      // The owner holds it and lets it go himself: it is his now.
+      if (by === "owner") await changeSetup(f.kv, s.id, NOW, (x) => releaseSetup(holdSetup(x, { now: NOW, by: "you", reason: "look" }), { now: NOW, by: "you", key: "owner" }));
+      await runInbox(f.deps, f.mids);
+      const state = async () => { const out = await runInbox(f.deps, f.mids); const x = (await readInbox(f.kv)).items[0]!; return { out: out.join(), state: x.state, why: x.decision?.reason }; };
+      return { f, keys, id: record.id, state };
+    };
+    test("revoked or past its last day: it stands down and nothing is sent", async () => {
+      const a = await armed();
+      await a.keys.revoke(a.id);
+      expect(await a.state()).toMatchObject({ state: "skipped", why: expect.stringContaining("its agent key claude was revoked") });
+      const b = await armed();
+      await b.keys.setLimits(b.id, { until: "2026-12-06" });
+      expect(await b.state()).toMatchObject({ state: "skipped", why: expect.stringContaining("ended on 2026-12-06") });
+      expect([...a.f.sent, ...b.f.sent]).toEqual([]);
+      // The owner can still arm it: then it is his.
+      await changeSetup(a.f.kv, (await readInbox(a.f.kv)).items[0]!.id, NOW, (x) => armSetup(x, { now: NOW, by: "you", key: "owner" }));
+      await a.state();
+      expect((await a.state()).state).not.toBe("skipped");
+    });
+    test("on its last day, paused, the owner's own and one with no key on record: fired as before", async () => {
+      const a = await armed();
+      await a.keys.setLimits(a.id, { until: "2026-12-07" });
+      expect((await a.state()).state).toBe("fired");
+      const p = await armed();
+      await p.keys.pause(p.id, true);
+      expect((await p.state()).state).toBe("fired");
+      const o = await armed("owner");
+      await o.keys.revoke(o.id);
+      expect((await o.state()).state).toBe("fired");
+      expect((await (await armed("none")).state()).state).toBe("fired");
+    });
+    test("revoked while the decider was thinking: not sent", async () => {
+      const a = await armed();
+      a.f.deps.decider = { name: "llm", decide: async () => (await a.keys.revoke(a.id), { decision: "take" as const, reason: "looks good" }) };
+      expect((await a.state()).state).toBe("skipped");
+    });
+    test("keys that can't be read: it stays armed and fires once they can", async () => {
+      const a = await armed();
+      const get = a.f.kv.get.bind(a.f.kv);
+      a.f.kv.get = (async (k: string) => { if (k === "agent:keys") throw new Error("down"); return get(k); }) as typeof get;
+      expect(await a.state()).toMatchObject({ state: "armed", out: expect.stringContaining("waits: the agent keys can't be read") });
+      a.f.kv.get = get;
+      expect((await a.state()).state).toBe("fired");
+    });
   });
   test("a price that ran away before the send holds the take", async () => {
     const f = fixture({ live: 101_500 });

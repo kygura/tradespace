@@ -187,7 +187,7 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ConjectureSchema),
-    run: (a, c) => call(() => submitConjecture(c.kv, a, { now: now(c), by: by(c), catalog: (coin) => catalogOf(c, coin), quote: (url, q) => checkQuote(url, q, quoteHosts(c.env), c.fetch) })),
+    run: (a, c) => call(() => submitConjecture(c.kv, a, { now: now(c), by: by(c), key: c.caller.keyId, catalog: (coin) => catalogOf(c, coin), quote: (url, q) => checkQuote(url, q, quoteHosts(c.env), c.fetch) })),
     statusOf: (o) => ((o as { accepted?: boolean }).accepted ? 201 : 200),
   },
   {

@@ -666,7 +666,7 @@ const BARE_TOOLS: Tool[] = [
       const g = goalService(c.kv, c.now ?? Date.now);
       if (!(await g.read(String(a.id ?? ""))).plan) throw new InputError("id: that goal is not a plan");
       await planStories(a, c);
-      const r = await g.revise(String(a.id), { reason: a.reason, ops: a.ops }, "agent");
+      const r = await g.revise(String(a.id), { reason: a.reason, ops: a.ops }, "agent", { key: c.caller.keyId });
       return { status: "changed", paper: true, changes: r.changes, ...planWords(r.goal), if_it_ran_now: await tryNow(c.kv, paperCtx(trade(c)), r.goal) };
     },
   },

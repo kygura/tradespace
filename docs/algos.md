@@ -93,8 +93,12 @@ order left resting is not looked after until the loop is back. Starting one is r
   be tried again. One with no known outcome is an error, so nothing is doubled.
 - Rates per key: 120 reads, 30 orders and 30 exits a minute (30,000, 5,000 and 5,000 a day). Cancels, closes, stops, exits and
   pauses count as exits, so a key that used up its orders can still get out.
-- **A revoked key.** Hyperdash leaves its algos running. Here, what it was buying stops (what filled keeps its stop and gets
-  its targets), and its exits go on. An algo the owner approved by hand also goes on.
+- **A revoked key, or one past its last day.** Hyperdash leaves its algos running. Here, what it was buying stops (what filled
+  keeps its stop and gets its targets), and its exits go on. An algo the owner approved by hand also goes on. Its armed setups
+  are skipped, its conjectures that have no order yet are cancelled, and its plans pause before a step that opens. A waiting
+  instruction only ever takes risk off, so it stays. Orders at the exchange and open positions are not touched. When the key
+  list can't be read, new entries of a key wait and exits go on (`keyGate` in `src/agent/key-limits.ts`). A paused key leaves
+  all of it running.
 
 ## What is left
 

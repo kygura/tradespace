@@ -20,6 +20,7 @@ import { closeRequest, stopsOf, tightenTo, type GuardClient, type StopOrder } fr
 import { tightRound } from "../guard/upkeep.ts";
 import { readModes } from "../engine/modes.ts";
 import type { AccountOutcome } from "../engine/run.ts";
+import { keyGate } from "../agent/key-limits.ts";
 import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import { notTaken, statusOf, submitReduce } from "../orders/send.ts";
@@ -29,7 +30,7 @@ import { TF_HOURS } from "../timeframe.ts";
 import { crowdMoved, factGone, movedText, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type Ended, type EndPart, type LiveAccount } from "./conjecture.ts";
 import { clearOf, edgeOf, marketLine, readMarket } from "../market-read.ts";
 import { withLive } from "./conjecture-store.ts";
-import { typeOfInbox, changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
+import { typeOfInbox, changeInbox, freshRead, isAgentKey, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
 import { costsOf } from "./grade.ts";
 import { planGate } from "./plan.ts";
 import { qtyDecimals } from "./risk.ts";
@@ -211,12 +212,20 @@ async function cutOff(d: ConjectureDeps, s: ManualSetup, live: ConjectureLive, o
 }
 
 /** An armed conjecture: read everything again, then rest its order or say what it waits for. True when an order went out. */
+/** Whether the key that submitted it may still open trades. What the owner armed or released is his. */
+const barredBy = async (d: ConjectureDeps, s: ManualSetup) => {
+  const key = s.armKey ?? s.submitKey;
+  return isAgentKey(key) ? (await keyGate(d.kv, d.ctx.now()))(key) : null;
+};
+
 async function arm(d: ConjectureDeps, s: ManualSetup, c: Conjecture, mark: number, full: boolean, out: string[]): Promise<boolean> {
   const now = d.ctx.now();
   const wait = (why: string) => { if (once(s.id, why)) out.push(`conjecture ${s.id} waits: ${why}`.slice(0, 300)); return false; };
   const drop = async (why: string, part: EndPart) => { if (await commit(d, s, (x) => ({ ...x, state: "cancelled", conjecture: { ...x.conjecture!, ended: { at: iso(now), part, why } } }), `cancelled before any order: ${why}`)) out.push(`conjecture ${s.id} cancelled: ${why}`); return false; };
   const broke = thesisBroke(s);
   if (broke) return drop(broke, "thesis");
+  const barred = await barredBy(d, s);
+  if (barred) return barred.over ? drop(barred.why, "asked") : wait(barred.why);
   const n = noted(s, now, d.readMaxAgeMin);
   if (n) return n.act === "cancel" ? drop(n.why, "note") : wait(n.why);
   const t = s.timingState;
@@ -345,7 +354,8 @@ async function rest(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
     : broke ? { act: "cancel" as const, part: "thesis" as const, why: broke }
     : n ? { act: "cancel" as const, part: "note" as const, why: n.why }
     : restingUpkeep(c, s.side, live.entry, cat, d.forcedMaxAgeMin);
-  if (u.act === "keep") {
+  // A move is a new order. One whose key may open nothing stays where it rests.
+  if (u.act === "keep" || (u.act === "move" && (await barredBy(d, s)))) {
     if (changed) await commit(d, s, (x) => withLive(x, { ...live, accounts: seen }), "accounts read");
     return;
   }

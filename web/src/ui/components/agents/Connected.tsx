@@ -128,7 +128,7 @@ function Agent({ k, accounts, canPause, onChange }: { k: AgentKeyView; accounts:
             Limits
           </Button>
         )}
-        <PressButton tier="danger" waiting="Revoking…" failed="Not revoked" confirm={{ ask: 'It stops working at once, for good.', go: 'Revoke key' }} aria-label={`Revoke ${k.name}`} onPress={revoke}>
+        <PressButton tier="danger" waiting="Revoking…" failed="Not revoked" confirm={{ ask: 'It stops working at once, for good. What it left waiting won’t open. Orders at the exchange and open positions stay.', go: 'Revoke key' }} aria-label={`Revoke ${k.name}`} onPress={revoke}>
           Revoke
         </PressButton>
       </div>
@@ -165,7 +165,7 @@ function Limits({ k, onSaved }: { k: AgentKeyView; onSaved: (v: Partial<AgentKey
         <span>Last day for new trades (UTC)</span>
         <input type="date" value={f.until} onChange={(e) => setF({ ...f, until: e.target.value })} />
       </label>
-      <p>These only tighten what the account allows. The account’s own limits always count.</p>
+      <p>These only tighten what the account allows. The account’s own limits always count. After the last day, what it left waiting won’t open, while orders at the exchange and open positions stay.</p>
       <PressButton
         key={JSON.stringify(f)}
         waiting="Saving…"

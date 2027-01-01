@@ -83,7 +83,7 @@ async function agent(n = net(), env: Record<string, string> = {}, scopes: any = 
     expect([sent.status, sent.body.status]).toEqual([200, "placed"]);
   };
   const positions = async () => (await call("GET", "positions?account=paper")).body.positions as Row[];
-  return { kv, n, call, say, hold, positions, pass, logs, paper: paperKv(kv, PAPER_ID) };
+  return { kv, key, n, call, say, hold, positions, pass, logs, paper: paperKv(kv, PAPER_ID) };
 }
 beforeEach(() => Object.assign(PX, { BTC: 90_000, ETH: 3_000 }));
 
@@ -181,6 +181,18 @@ describe("an instruction that waits", () => {
     expect((await a.positions())[0]!.qty).toBeCloseTo(before / 2, 4);
     expect(await look(a, 2_700)).toEqual({ looked: 0, met: 0 });
     expect(a.n.writes).toEqual([]);
+  });
+  test("the key that left it is revoked: it is a way out, so it still closes", async () => {
+    const a = await set();
+    const before = (await a.positions())[0]!.qty;
+    await look(a, 2_900);
+    const other = (await new KeyStore(a.kv).create("eyes", ["trade:read"])).key;
+    await new KeyStore(a.kv).revoke(a.key.split("_")[1]!);
+    expect((await look(a, 2_790)).met).toBe(1);
+    await a.pass();
+    for (let i = 0; i < 4; i++) await a.pass(Date.now() + i * 5_000);
+    const r = await createApp({ env: { APP_PASSWORD: "pw" }, journal: new Journal(a.kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: null, fetch: a.n.f } })(new Request("https://x.example/api/v1/propr/positions?account=paper", { headers: { authorization: `Bearer ${other}` } }));
+    expect(((await r.json()) as Row).positions[0].qty).toBeCloseTo(before / 2, 4);
   });
   test("true from the start, past its date, or met too long ago: nothing is done", async () => {
     const already = await set();

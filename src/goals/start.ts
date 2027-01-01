@@ -28,6 +28,6 @@ export async function startPlan(c: TradeCtx, plan: Record<string, unknown>, auth
   const other = there && (await planHolding(c.kv, there.position_id));
   if (other) throw new InputError(`The ${coin} ${plan.side} open on paper belongs to "${other.title}" (${other.id}): change that plan instead.`);
   const mine = there;
-  const doc = await goalService(c.kv, c.now ?? Date.now).createPlan(plan, author, { account: PAPER_ID, open: mine ? { positionId: mine.position_id, entry: mine.entry } : null, ...(view ? { view } : {}) });
+  const doc = await goalService(c.kv, c.now ?? Date.now).createPlan(plan, author, { account: PAPER_ID, open: mine ? { positionId: mine.position_id, entry: mine.entry } : null, ...(view ? { view } : {}), key: c.caller?.keyId });
   return { status: "running", paper: true, ...planWords(doc), if_it_ran_now: await tryNow(c.kv, p, doc), ...(mine ? { note: `It takes over the ${coin} ${plan.side} already open on paper.` } : {}) };
 }

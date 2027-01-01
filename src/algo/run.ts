@@ -9,6 +9,7 @@
 //
 // It never adjusts a position it did not make: when the account holds something other than what its clips filled (the stop
 // went, a target went, a hand closed it), the algo ends.
+import type { KeyGate } from "../agent/key-limits.ts";
 import { audit } from "../core/auth.ts";
 import { engineDeps } from "../core/ladder.ts";
 import type { TradeCtx } from "../core/propr.ts";
@@ -68,8 +69,8 @@ const round = (x: number) => Math.round(x * 1e8) / 1e8;
 export interface RunnerOptions {
   /** Where the audit log is: the real store, for paper too. */
   auditKv: Kv;
-  /** Keys that no longer work: what they started stops opening positions. */
-  revoked?: Set<string>;
+  /** Whether a key's algos may still open positions. */
+  barred?: KeyGate;
   log?: (m: string) => void;
 }
 
@@ -149,7 +150,8 @@ class Worker {
     const { a } = this;
     const now = this.now();
     if (a.want === "cancel") return this.end("cancelled", a.wantWhy ?? "cancelled");
-    if (!a.reduce && !a.approved && a.by.keyId && this.o.revoked?.has(a.by.keyId)) return this.end("cancelled", `the key that started it (${a.by.name}) was revoked`);
+    const barred = this.barred();
+    if (barred?.over) return this.end("cancelled", barred.why);
     if (a.want === "pause" && a.status !== "paused") {
       // Stored before its order is pulled: a pull that fails is tried again, and nothing new goes out.
       a.heldFrom = a.status;
@@ -268,12 +270,19 @@ class Worker {
     await this.save();
   }
 
+  /** What the key that started it may no longer do. An exit goes on, and so does what the owner approved. */
+  barred() {
+    return this.a.reduce || this.a.approved ? null : (this.o.barred?.(this.a.by.keyId) ?? null);
+  }
+
   /** Why nothing may be sent now, besides the checks: the switches and the account's mode, as the executor reads them. */
   async stopped(): Promise<string | null> {
     const sw = switchesFromEnv(this.ctx.env);
     if (!sw.tradingEnabled) return "TRADING_ENABLED is not true";
     // The kill switch stops entries. An exit goes on, as a close does.
     if (sw.killed && !this.a.reduce) return "kill switch on (PROPR_KILL, or the desk is paused)";
+    const barred = this.barred();
+    if (barred) return barred.why;
     const m = modeOf(await readModes(this.ctx.kv), this.a.accountId);
     return m === "auto" || (this.a.approved && m === "approve") ? null : `the account is in ${m} mode`;
   }

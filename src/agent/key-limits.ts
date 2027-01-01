@@ -2,7 +2,7 @@
 // many entries a day it may ask for. Checked once here for every tool, before it runs (src/agent/api.ts invoke). This can
 // only refuse a call or lower its risk. Whatever passes still meets every check of the account, so no limit on a key
 // can ever allow what the account doesn't.
-import type { KeyView } from "../core/auth.ts";
+import { KeyStore, type KeyView } from "../core/auth.ts";
 import { activeAlgos } from "../algo/store.ts";
 import { readInbox, type ManualSetup } from "../desk/inbox.ts";
 import { GUARD_KEY, cleanGuard } from "../guard/propr-guard.ts";
@@ -122,6 +122,26 @@ export async function narrow(kv: Kv, key: Pick<KeyView, "limits">, tool: Tool, a
     }
   }
   return { args };
+}
+
+/** Why what a key left waiting may not open anything now. `over`: the key is over, so it never will by itself. Else it waits. */
+export type Barred = { why: string; over: boolean };
+/** Answers that for a key id. Null: it may go on. So may what the owner armed, the routine, the server's own, and a record
+ * from before keys were written down. A pause is not here: it stops calls and leaves what already waits alone. */
+export type KeyGate = (keyId: string | undefined) => Barred | null;
+/** Keys made with KeyStore.create. */
+const KEY_ID = /^[0-9a-f]{10}$/;
+
+/** Read once for a pass. When the key list can't be read, nothing of an agent's opens until it can. Never asked for a way out. */
+export async function keyGate(kv: Kv, now: number): Promise<KeyGate> {
+  const keys = await new KeyStore(kv).all().catch(() => null);
+  return (id) => {
+    if (!id || !KEY_ID.test(id)) return null;
+    const k = keys?.find((x) => x.id === id);
+    if (!k) return { why: keys ? "its agent key isn't on the list of keys" : "the agent keys can't be read", over: false };
+    if (k.revoked_at) return { why: `its agent key ${k.name} was revoked`, over: true };
+    return isOver(k.limits, now) ? { why: `its agent key ${k.name} ended on ${k.limits!.until}`, over: true } : null;
+  };
 }
 
 /** Run an entry within the key's day. One that was refused gives its place back; one that broke off keeps it, because an

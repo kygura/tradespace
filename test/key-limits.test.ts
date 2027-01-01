@@ -1,7 +1,7 @@
 // What a key may do inside its account (src/agent/key-limits.ts), the pause, and what the agents did in plain sentences.
 import { describe, expect, test } from "bun:test";
 import { SAID_TOOLS, activityOf, readActivity, whyNot } from "../src/agent/activity.ts";
-import { COIN_AT, cleanLimits, isEntry, narrow, withinDay } from "../src/agent/key-limits.ts";
+import { COIN_AT, cleanLimits, isEntry, keyGate, narrow, withinDay } from "../src/agent/key-limits.ts";
 import { TOOLS, toolByName } from "../src/agent/tools.ts";
 import { KeyStore, audit, type AuditRow, type Scope } from "../src/core/auth.ts";
 import { createApp } from "../src/journal/app.ts";
@@ -138,6 +138,20 @@ describe("the last day", () => {
     const { error } = (await go(KEY.limits, "setup_arm", { id: "S1" }, AFTER)) as { error: string };
     expect(whyNot({ status: 403, result: { error } })).toBe(error);
   });
+});
+
+test("who may still open what it left: only a revoked or ended key may not, and unknown ones wait", async () => {
+  const kv = new MemoryKv(), keys = new KeyStore(kv);
+  const ids = [];
+  for (const n of ["live", "gone", "past"]) ids.push((await keys.create(n, ["journal:write"])).record.id);
+  await keys.revoke(ids[1]!);
+  await keys.setLimits(ids[2]!, { until: "2026-12-25" });
+  const all = [...ids, "0123456789", undefined, "owner", "env:THESIS_AGENT_KEY", "desk-agent"];
+  const gate = await keyGate(kv, NOW);
+  expect(all.map((id) => gate(id)?.over ?? null)).toEqual([null, true, true, false, null, null, null, null]);
+  kv.get = async () => { throw new Error("down"); };
+  const blind = await keyGate(kv, NOW);
+  expect(all.map((id) => blind(id)?.over ?? null)).toEqual([false, false, false, false, null, null, null, null]);
 });
 
 const row = (i: number, x: Partial<AuditRow> = {}): AuditRow => ({ at: new Date(NOW - i * 60_000).toISOString(), key_id: "a", key_name: "claude", via: "mcp", tool: "goals_list", args: { i }, ok: true, status: 200, result: null, ms: 1, ...x });

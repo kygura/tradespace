@@ -58,7 +58,7 @@ async function keepRefused(kv: Kv, now: number, x: ConjectureInput, cat: Catalog
 export type Submitted = { accepted: true; setup: ManualSetup; /** the past ideas like it, shown again with the answer */ past: Recall | null; ask?: string; /** the clusters, crowd and events around its entry and kill */ market?: string } | { accepted: false; refusals: string[] };
 
 /** Judge a conjecture and, when nothing is missing, store it armed. A refusal lists every reason and stores nothing. */
-export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; by: string; catalog: (coin: string) => Promise<Catalog>; quote: (url: string, quote: string) => Promise<QuoteCheck>; forcedMaxAgeMin?: number }): Promise<Submitted> {
+export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; by: string; key?: string; catalog: (coin: string) => Promise<Catalog>; quote: (url: string, quote: string) => Promise<QuoteCheck>; forcedMaxAgeMin?: number }): Promise<Submitted> {
   const x = ConjectureSchema.parse(raw);
   const n = x.not_priced_in;
   const [cat, thesis, quote] = await Promise.all([o.catalog(x.coin), thesisProblem(kv, x), "url" in n ? o.quote(n.url, n.quote) : undefined]);
@@ -81,7 +81,7 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
     if (busy) throw new SetupError(`conjecture ${busy.id} on ${x.coin} already has ${busy.conjecture!.live!.phase === "open" ? "an open trade" : "an order resting"}`);
     const at = new Date(o.now).toISOString();
     const s: ManualSetup = {
-      ...blankSetup({ now: o.now, by: o.by, taken: new Set(doc.items.map((y) => y.id)) }),
+      ...blankSetup({ now: o.now, by: o.by, taken: new Set(doc.items.map((y) => y.id)) }), ...(o.key ? { submitKey: o.key, armKey: o.key } : {}),
       state: "armed", coin: x.coin, side: x.side, orderType: "limit", entries: [j.entry], stop: j.stop, targets: j.targets, timeframe: x.timeframe,
       expiresAt: new Date(o.now + j.expiresH * 3_600_000).toISOString(),
       rationale: `Priced in: ${crowdText(c.pricedIn.crowd)}${c.pricedIn.stance === "none" ? "" : `, trade ${c.pricedIn.stance} them`}: ${c.pricedIn.why}. Not priced in: ${fact}. ${c.fact.why}`,

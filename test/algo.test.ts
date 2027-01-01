@@ -413,6 +413,57 @@ describe("entries on paper", () => {
     await x.run(4 * MIN);
     expect((await x.kv.list("paper:algo:done", 5))[0]).toMatchObject({ outcome: "filled" });
   });
+  const LAST = new Date(T0).toISOString().slice(0, 10);
+  const unreadable = (kv: MemoryKv) => {
+    const get = kv.get.bind(kv);
+    kv.get = (async (k: string) => { if (k === "agent:keys") throw new Error("store down"); return get(k); }) as typeof kv.get;
+    return () => void (kv.get = get);
+  };
+  test("a key past its last day: what it was buying stops, its exit goes on", async () => {
+    const x = await desk();
+    await new KeyStore(x.kv).setLimits(x.key.record.id, { until: LAST });
+    const id = await x.start({ type: "twap", minutes: 10 });
+    await x.run(MIN);
+    expect((await x.algo(id)).status).toBe("running");
+    const held = (await x.position())[0]!;
+    x.st.now = Date.parse(LAST) + 86_400_000 + MIN;
+    await x.pass();
+    expect((await x.kv.list("paper:algo:done", 5))[0]).toMatchObject({ id, outcome: "cancelled", why: `its agent key trader ended on ${LAST}` });
+    expect((await x.position())[0]).toMatchObject({ qty: held.qty, stop: held.stop });
+    expect((await x.call("POST", "algos", { ...BUY, type: "twap", minutes: 10, dry_run: false })).status).toBe(403);
+    expect((await x.call("POST", "algos", { ...EXIT, type: "twap", minutes: 2 })).body.status).toBe("started");
+    await x.run(4 * MIN);
+    expect(await x.position()).toEqual([]);
+  });
+  test("keys that can't be read: an entry waits and goes on after, an exit isn't held", async () => {
+    const x = await desk();
+    const id = await x.start({ type: "twap", minutes: 20 });
+    await x.run(MIN);
+    const before = (await x.algo(id)).filled;
+    const back = unreadable(x.kv);
+    await x.run(MIN);
+    const a = Object.values(((await x.kv.get(`paper:${ACTIVE_KEY}`)) ?? {}) as Record<string, Algo>).flat()[0];
+    expect([a?.filled, a?.note]).toEqual([before, "waiting: the agent keys can't be read"]);
+    back();
+    await x.run(MIN);
+    expect((await x.algo(id)).filled).toBeGreaterThan(before);
+
+    const y = await desk();
+    await y.call("POST", "order", { ...BUY, type: "market", dry_run: false });
+    y.st.now += 10_000;
+    await y.pass();
+    await y.call("POST", "algos", { ...EXIT, type: "twap", minutes: 2 });
+    unreadable(y.kv);
+    await y.run(4 * MIN);
+    expect((await y.kv.list("paper:algo:done", 5))[0]).toMatchObject({ outcome: "filled" });
+  });
+  test("a paused key's algo goes on", async () => {
+    const x = await desk();
+    const id = await x.start({ type: "twap", minutes: 5 });
+    await new KeyStore(x.kv).pause(x.key.record.id, true);
+    await x.run(7 * MIN);
+    expect((await x.kv.list("paper:algo:done", 5))[0]).toMatchObject({ id, outcome: "filled" });
+  });
   test("no runner: nothing starts", async () => {
     const x = await desk();
     x.st.now += 10 * MIN;
