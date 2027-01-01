@@ -32,6 +32,7 @@
     "goals": "bun run src/goals/cli.ts",
     "desk": "bun run src/desk/cli.ts",
     "mandate": "bun run src/desk/mandate-cli.ts",
+    "secret": "bun run src/server/secret-cli.ts",
     "server": "bun run src/server/main.ts"
   },
   "devDependencies": {

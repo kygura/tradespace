@@ -214,7 +214,7 @@ export const postRoutine = async (text: string, env: Env, f: Fetch = fetch): Pro
 
 /** Whether a routine call may have started a session: sent, or timed out waiting for the answer. A wake is counted
  * (and kept on the queue) unless it definitely did not go. */
-export const routineWent = (result: string) => result === "sent" || result.startsWith("timed out");
+export const routineWent = (result: string) => result.startsWith("sent") || result.startsWith("timed out");
 
 /** A refusal that the next tick will get again: the routine is paused, or the token or the routine is gone (401, 403,
  * 404). Retrying it every tick rewrote the whole signal queue twice a tick (the wake recorded, then taken back), which
