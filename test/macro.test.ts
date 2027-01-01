@@ -65,7 +65,7 @@ function stub(override: Record<string, () => Response> = {}) {
     if (url.includes("fredgraph")) return new Response(fredBody(new URL(url).searchParams.get("id") as FredMacroId));
     if (url.includes("finance.yahoo.com")) return Response.json(dxyFixture);
     if (url.includes("fiscaldata.treasury.gov")) return Response.json(dtsFixture);
-    if (url.includes("polymarket.com")) return Response.json(polyFixture);
+    if (url.includes("polymarket.com")) return Response.json({ events: polyFixture });
     if (url.includes("llama.fi")) return Response.json(stablesFixture);
     if (url.includes("bitcoin-data.com")) return Response.json(etfFixture);
     return new Response("not found", { status: 404 });
@@ -111,7 +111,7 @@ describe("parsers", () => {
   });
 
   test("Polymarket: the month's own event ending on or after the FOMC, fixed labels, hike and cut summed", () => {
-    const odds = parseFedOdds(polyFixture, "2026-12-09")!;
+    const odds = parseFedOdds({ events: polyFixture }, "2026-12-09")!;
     expect(odds.outcomes).toEqual([
       { label: "+25bp", p: 0.705 },
       { label: "hold", p: 0.265 },
@@ -125,11 +125,11 @@ describe("parsers", () => {
   });
 
   test("Polymarket: null when the month has no open event; a malformed price fails the parse", () => {
-    expect(parseFedOdds(polyFixture, "2027-01-27")).toBeNull();
-    expect(parseFedOdds(polyFixture.filter((e) => e.endDate < "2026-01-01"), "2026-12-09")).toBeNull();
+    expect(parseFedOdds({ events: polyFixture }, "2027-01-27")).toBeNull();
+    expect(parseFedOdds({ events: polyFixture.filter((e) => e.endDate < "2026-01-01") }, "2026-12-09")).toBeNull();
     const bad = structuredClone(polyFixture);
     bad.find((e) => e.endDate.startsWith("2026-12-10"))!.markets[0]!.outcomePrices = "0.0045, 0.9955";
-    expect(() => parseFedOdds(bad, "2026-12-09")).toThrow();
+    expect(() => parseFedOdds({ events: bad }, "2026-12-09")).toThrow();
   });
 
   test("calendar: Eastern release times respect daylight saving", () => {
@@ -180,7 +180,7 @@ describe("collectMacro and macroLines", () => {
     const { f, calls } = stub();
     const m = await collectMacro(f, NOW);
     expect(m.gaps).toEqual([]);
-    expect(calls.find((c) => c.url.includes("polymarket.com"))!.url).toContain("end_date_min=2026-12-09");
+    expect(calls.find((c) => c.url.includes("polymarket.com"))!.url).toContain("/events/keyset?limit=20&closed=false&tag_slug=fed-rates&order=endDate&ascending=true&end_date_min=2026-12-09");
     const fred = calls.filter((c) => c.url.includes("fredgraph"));
     expect(fred).toHaveLength(Object.keys(FRED_MACRO).length);
     for (const c of fred) {

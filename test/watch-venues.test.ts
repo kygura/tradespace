@@ -145,6 +145,7 @@ describe("collect with the extra venues", () => {
     expect(btc.perVenue!.okx).toEqual({ apr: null, oiUsd: 1450571192 });
     expect(btc.sources!["funding.kraken"]).toEqual({ venue: "kraken", at: new Date(NOW).toISOString() });
     expect(btc.sources!["oi.deribit"]!.venue).toBe("deribit");
+    expect(Date.parse(btc.sources!["oi.okx"]!.at) - Date.parse(btc.sources!["oi.deribit"]!.at)).toBe(8 * 3_600_000);
     const nope = raws.find((r) => r.coin === "NOPE")!;
     expect(Object.keys(nope.perVenue ?? {}).filter((v) => v !== "okx")).toEqual([]);
     const extraHost = (c: string) => Object.keys(LISTED).some((h) => c.startsWith(h));

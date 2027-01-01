@@ -200,6 +200,9 @@ const htx: VenueAdapter = {
   },
 };
 
+/** Deribit's public open interest is this old by its own rule, on every future and option, since 10 Nov 2026 (its API changelog). */
+export const DERIBIT_OI_DELAY_MS = 8 * H;
+
 /** Deribit: BTC and ETH on their inverse perps (OI in USD), the rest on <BASE>_USDC-PERPETUAL (OI in coins). */
 const deribit: VenueAdapter = {
   venue: "deribit",

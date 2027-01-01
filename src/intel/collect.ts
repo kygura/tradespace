@@ -252,7 +252,7 @@ async function deribit(fetchFn: Fetch, now: number): Promise<Snap> {
     kind: "derivatives",
     title: "Deribit BTC options: DVOL, open interest and skew",
     url: null,
-    text: `BTC DVOL ${last ?? "n/a"}${weekAgo != null && last != null ? ` (a week ago ${weekAgo})` : ""}. Option open interest put/call ${pc ?? "n/a"} (${Math.round(puts).toLocaleString("en-US")} BTC puts, ${Math.round(calls).toLocaleString("en-US")} BTC calls). Largest strikes: ${top.join("; ") || "n/a"}.${skew ? ` Skew: ${skew.text}` : ""}`,
+    text: `BTC DVOL ${last ?? "n/a"}${weekAgo != null && last != null ? ` (a week ago ${weekAgo})` : ""}. Option open interest, as of 8 hours before this read: put/call ${pc ?? "n/a"} (${Math.round(puts).toLocaleString("en-US")} BTC puts, ${Math.round(calls).toLocaleString("en-US")} BTC calls). Largest strikes: ${top.join("; ") || "n/a"}.${skew ? ` Skew: ${skew.text}` : ""}`,
     data: { dvol: last, dvol_week_ago: weekAgo, put_call_oi: pc, put_oi_btc: Math.round(puts), call_oi_btc: Math.round(calls), ...(skew?.data ?? {}) },
   };
 }

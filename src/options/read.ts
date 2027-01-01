@@ -12,6 +12,7 @@
 //
 // Deribit only: OKX, Bybit and the ETF options are not in it.
 import { getJson, settle, type Fetch } from "../http.ts";
+import { DERIBIT_OI_DELAY_MS } from "../sources/venues.ts";
 import { round } from "../stats.ts";
 import { TF_HOURS, type Timeframe } from "../timeframe.ts";
 
@@ -217,7 +218,7 @@ export function optionsBoard(f: Fetch, now: number): Promise<OptionsBoard> {
   return read;
 }
 
-export interface ChartOptions { at: string; source: "Deribit"; assumes: { dealers: string; flow: string }; coins: Record<string, OptionsView>; gaps: string[] }
+export interface ChartOptions { at: string; /** When the open interest is from: Deribit publishes it 8 hours late. */ oi_at: string; source: "Deribit"; assumes: { dealers: string; flow: string }; coins: Record<string, OptionsView>; gaps: string[] }
 
 /** One chart's options for the coins asked, or for every coin Deribit lists. */
 export function chartOptions(b: OptionsBoard, tf: Timeframe, coins?: readonly string[]): ChartOptions {
@@ -228,7 +229,7 @@ export function chartOptions(b: OptionsBoard, tf: Timeframe, coins?: readonly st
     const v = short(c) ? null : optionsView(tf, c, b.rows, b.noFlow.includes(c) ? null : b.trades, b.at);
     if (v) out[c] = v;
   }
-  return { at: new Date(b.at).toISOString(), source: "Deribit", assumes: { dealers: NET_ASSUMES, flow: FLOW_ASSUMES }, coins: out, gaps: b.gaps };
+  return { at: new Date(b.at).toISOString(), oi_at: new Date(b.at - DERIBIT_OI_DELAY_MS).toISOString(), source: "Deribit", assumes: { dealers: NET_ASSUMES, flow: FLOW_ASSUMES }, coins: out, gaps: b.gaps };
 }
 
 /** The charts an agent may ask for. */

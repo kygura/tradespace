@@ -18,7 +18,7 @@ import { binanceFunding, binanceLongShort, binanceOiHistory, binanceTakerFlow } 
 import { bybitFunding, bybitLongShort, bybitOiHistory } from "../sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingRows } from "../sources/hyperliquid.ts";
 import { okxFunding, okxLiquidations, okxLongShort, okxOiHistory, okxOpenInterestUsd, okxTakerFlow } from "../sources/okx.ts";
-import { EXTRA_VENUES, NotListed, type VenueQuote } from "../sources/venues.ts";
+import { DERIBIT_OI_DELAY_MS, EXTRA_VENUES, NotListed, type VenueQuote } from "../sources/venues.ts";
 import { binanceSymbol, bybitSymbol } from "../sources/symbols.ts";
 import type { Bar, HlCtx, OiPoint } from "../types.ts";
 import { hlDex, type Asset } from "./assets.ts";
@@ -154,7 +154,7 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
       if (!q || (q.apr == null && q.oiUsd == null)) return;
       perVenue[v] = { apr: q.apr, oiUsd: q.oiUsd };
       if (q.apr != null) sources[`funding.${v}`] = { venue: v, at };
-      if (q.oiUsd != null) sources[`oi.${v}`] = { venue: v, at };
+      if (q.oiUsd != null) sources[`oi.${v}`] = { venue: v, at: v === "deribit" ? new Date(now - DERIBIT_OI_DELAY_MS).toISOString() : at };
     });
     if (cex && open("okx")) note("okx:oi.now", okxOi);
     if (okxOi.ok && okxOi.value != null) {
