@@ -142,12 +142,13 @@ describe("Propr reader: every page, not the first", () => {
   test("an API that ignores offset does not hand the same rows back ten times: a stop is counted once", async () => {
     // A stop for a tenth of the position among a hundred orders. Ten identical pages would add up to full cover.
     const stop = { orderId: "S", type: "stop_market", status: "open", base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.002", triggerPrice: "67000" };
+    const fills = (k: number) => Array.from({ length: k }, (_, i) => ({ tradeId: `T${i}`, orderId: "one order, many fills", executedAt: new Date(NOW - i * 1000).toISOString(), realizedPnl: "-1", fee: "0" }));
     const { c, urls } = paged(
       {
         "/challenge-attempts": [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }],
         "/positions": [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }],
         "/orders": [stop, ...filler(150)],
-        "/trades": Array.from({ length: 150 }, (_, i) => ({ tradeId: `T${i}`, orderId: "one order, many fills", executedAt: new Date(NOW - i * 1000).toISOString(), realizedPnl: "-1", fee: "0" })),
+        "/trades": fills(99),
       },
       true,
     );
@@ -159,7 +160,14 @@ describe("Propr reader: every page, not the first", () => {
     expect(a.positions[0]!.stop).toBeNull();
     expect(openRisk(a)).toBe(Infinity); // an open position without a stop reads as unbounded risk
     // Trades are told apart by their own id, not their order's: the day's loss is counted once, fill by fill.
-    expect(a.dayStartBalance).toBe(25_100);
+    expect(a.dayStartBalance).toBe(25_099);
+    // A hundred and fifty: the second page repeats the first, so fifty losses are missing. An error, never a short list.
+    const since = NOW - 86_400_000;
+    await expect(paged({ "/trades": fills(150) }, true).c.trades("A", since)).rejects.toThrow(/more than 100 trades since .*not read whole/);
+    await expect(paged({ "/trades": fills(150) }, true).c.trades("A")).rejects.toThrow(/not read whole/);
+    // A first page that already reaches back far enough is whole, and an API that pages is not affected.
+    expect(await paged({ "/trades": fills(150) }, true).c.trades("A", NOW - 50_000)).toHaveLength(100);
+    for (const k of [100, 150, 200]) expect(await paged({ "/trades": fills(k) }).c.trades("A", since)).toHaveLength(k);
   });
   test("the journal's sync reads trades back to the start of the day or its oldest open row, not every page", async () => {
     const trades = Array.from({ length: 450 }, (_, i) => ({ tradeId: `T${i}`, executedAt: new Date(NOW - i * 3 * 60_000).toISOString(), realizedPnl: "-1", fee: "0" }));
