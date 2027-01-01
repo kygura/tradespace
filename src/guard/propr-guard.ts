@@ -38,7 +38,7 @@ import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, proprFigures, scrub, ty
 import { estimateDayStart } from "../exec/execute.ts";
 import { floorUsdOf, highWaterOf, limitsOf } from "../exec/propr-limits.ts";
 import { firmDayStart, keepDayStart, keptDayStart } from "../exec/day-start.ts";
-import { reduces, restingGroups } from "../exec/match.ts";
+import { actsOn, coinOf, isEntry, isOpen, reduces, restingGroups } from "../exec/match.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
 import { notTaken, statusOf, submitReduce } from "../orders/send.ts";
@@ -648,6 +648,42 @@ async function protectDay(d: TickDeps, memo: GuardMemo, v: AcctView, s: AcctStat
   };
 }
 
+/** Close a position at market, under the account's lock. What still rests of an entry on its coin and side goes first:
+ * filling after the close, it would open the position again. Stops stay until the close has filled; then those of the
+ * withdrawn entries that never filled go too. An entry that can't be withdrawn does not hold up the close. */
+async function closeNow(d: TickDeps, accountId: string, asked: LivePosition): Promise<string> {
+  const { client, now } = d;
+  return accountLock(
+    { PROPR_API_URL: d.apiUrl },
+    async () => {
+      const notes: string[] = [];
+      const orders = await client.orders(accountId).catch(() => (notes.push("resting entries could NOT be read"), []));
+      const entries = orders.filter((o) => isOpen(o) && isEntry(o) && coinOf(o) === asked.coin && actsOn(o) === asked.side && o.orderId);
+      for (const o of entries) await client.cancelOrder(accountId, String(o.orderId)).catch(() => notes.push(`entry ${String(o.orderId)} could NOT be withdrawn`));
+      let pos = asked;
+      let after: typeof orders = [];
+      if (entries.length) {
+        // One may have filled more before its cancel landed. Unreadable: the first read is closed.
+        try {
+          after = await client.orders(accountId);
+          pos = toLivePositions(await client.positions(accountId), after).find((p) => p.key === asked.key) ?? asked;
+        } catch {}
+      }
+      const req = closeRequest(accountId, pos, now);
+      const sent = await submitReduce(client, accountId, { orders: [req] });
+      const st = statusOf(sent, req.intentId);
+      const note = notes.length ? `; ${notes.join("; ")}` : "";
+      if (notTaken(st)) throw new Error(`Propr ${st} the close; the position is still open${note}`);
+      if (st === "filled") {
+        const unfilled = new Set(entries.flatMap((e) => after.filter((o) => o.orderId === e.orderId && !isOpen(o) && o.status !== "filled" && !Number(o.cumulativeQuantity ?? 0) && o.orderGroupId).map((o) => o.orderGroupId)));
+        for (const o of after) if (o.reduceOnly === true && isOpen(o) && o.orderId && unfilled.has(o.orderGroupId)) await client.cancelOrder(accountId, String(o.orderId)).catch(() => false);
+      }
+      return `${st === "filled" ? "closed" : `close sent (${st || "no status"})`}${sent.reconciled ? " (the send errored, Propr has the order)" : ""}${note}`;
+    },
+    { kv: d.kv, reduce: true, log: d.log, accountId },
+  );
+}
+
 /** One pass over every tradable Propr account. Returns a short note for the loop's heartbeat. */
 export async function guardTick(d: TickDeps): Promise<string> {
   const { kv, client, cfg, now } = d;
@@ -739,10 +775,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
       try {
         if (a.kind === "close") {
           // Through the order gateway's reduce lane, under the account's lock (src/orders/send.ts, src/exec/lock.ts).
-          const sent = await accountLock({ PROPR_API_URL: d.apiUrl }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }), { kv, reduce: true, log: d.log, accountId: v.accountId });
-          const st = String(sent.rows[0]?.status ?? "");
-          if (["rejected", "cancelled", "expired"].includes(st)) throw new Error(`Propr ${st} the close; the position is still open`);
-          result = `${st === "filled" ? "closed" : `close sent (${st || "no status"})`}${sent.reconciled ? " (the send errored, Propr has the order)" : ""}`;
+          result = await closeNow(d, v.accountId, a.pos);
           // Its loss, if any, is the guard's, not his: no cooldown, coin lock or loss count from it (locksFor).
           s.guardClosed[a.pos.key] = iso(now);
         } else result = (await client.cancelOrder(v.accountId, a.order.orderId)) ? "cancelled" : "already gone";
