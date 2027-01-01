@@ -69,6 +69,15 @@ describe("the desk inside a mandate", () => {
     expect(await one(d.kv, id)).toMatchObject({ state: "armed", mandate: true, accounts: ["propr-10k"] });
   });
 
+  test("a daily plan with no level to close on waits for the owner", async () => {
+    const d = deskFixture();
+    await d.kv.set(MANDATES_KEY, mandate());
+    const s = newSetup({ ...PLAN, rest: false, invalidation_level: undefined, timeframe: "1d" }, { now: T0, by: "routine", key: ROUTINE_KEY_ID, taken: new Set() });
+    await addSetup(d.kv, T0, () => ({ ...s, needsPreview: false, checkDue: null, check: { at: new Date(T0).toISOString(), by: "routine", call: "keep" as const, objection: "thin", why: "w", past: "p", found: [], unknown: [], sources: [], dataAt: new Date(T0).toISOString(), on: s } }));
+    await runInbox(d.deps, d.mids);
+    expect((await one(d.kv, s.id)).state).toBe("logged");
+  });
+
   test("its resting order goes out at once and is asked back when its invalidation trades", async () => {
     const d = deskFixture();
     await d.kv.set(MANDATES_KEY, mandate());

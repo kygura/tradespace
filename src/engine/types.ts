@@ -48,7 +48,7 @@ export interface Intent {
   targets: number[];
   /** "owner": no take-profit on purpose, the owner decides when to sell (a daily or weekly bottom or top catch). The
    * size then comes from the stop alone. Without it an intent with no target is refused. */
-  exit?: "owner";
+  exit?: "owner" | "trail";
   reason: string;
   /** Why the stop belongs at the cluster it sits at. Without it an account on auto refuses such an entry. */
   stopAtCluster?: StopAtCluster;

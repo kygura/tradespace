@@ -53,6 +53,18 @@ bun run mandate end <account>
   Code asks it back when that level trades, its thesis closes, the mandate ends or is spent, or the desk is stopped.
 - The kill switch, the desk's pause and a pause on agents stop all of it.
 
+### Exits on daily and weekly trades
+
+For a `1d` or `1w` setup that armed itself (`src/desk/exit.ts`). It needs an `invalidation_level`, or it waits for the
+owner.
+
+- A take-profit for half rests at the first target. The rest has none.
+- A daily or weekly close past the invalidation level closes what is held. A wick doesn't.
+- After the first target trades, the stop trails behind the chart's last swing. It only tightens.
+- Off auto, each step is a `setup_exit` wake asking the owner.
+
+It runs on Propr accounts only. A swing at a liquidation cluster is not stepped past, as it is for a conjecture.
+
 Limits: conjectures are not restricted by mandates. A spent budget stops new trades and pulls resting entries but
 closes nothing (positions keep their stops). A proposal already in the approval queue can still be approved, and is
 asked back on the next pass. Hand-listed accounts' tickets can't be cancelled by code.

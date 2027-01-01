@@ -2,6 +2,7 @@
 // it polls prices every DESK_POLL_SECONDS, runs the code-side upkeep (expired tickets, stops and targets crossed, room
 // near a limit, Propr balances) and waits for a wake trigger (loop.ts). Run exactly one per state dir: two loops send
 // every ticket twice.
+import { runExits } from "./exit.ts";
 import { mapMaxAge, readMarket } from "../market-read.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
@@ -556,6 +557,7 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
         for (const l of lines) d.ctx.journal(l);
       }
       if (conj) for (const l of await runConjectures(conj, mids).catch((e) => [`conjecture pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
+      if (conj) for (const l of await runExits(conj, mids).catch((e) => [`exit pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
       await sweep();
       // The trade record: read and graded on its own clock. It feeds nothing back into this loop.
       if (d.kv && !d.inspect && d.ctx.now() - casesReadAt >= casesEveryMs(d.env)) {

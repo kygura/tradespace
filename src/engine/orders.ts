@@ -51,7 +51,7 @@ export function slices(qty: number, k: number, szDecimals: number): number[] {
   return out;
 }
 
-export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderType" | "postOnly" | "market" | "idSalt" | "clip">, proprAccountId: string, now: number): EngineRequest[] {
+export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderType" | "postOnly" | "market" | "idSalt" | "clip" | "exit">, proprAccountId: string, now: number): EngineRequest[] {
   const long = d.side === "long";
   const exit = long ? "sell" : "buy";
   const sz = decimalsOf(d, intent);
@@ -78,7 +78,8 @@ export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderT
       ? { ...common, intentId: engineId(t, seed, i, "entry"), type: "market", side: long ? "buy" : "sell", timeInForce: "IOC", quantity: String(leg.qty), reduceOnly: false }
       : { ...common, intentId: engineId(t, seed, i, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: intent.postOnly ? "GTX" : "GTC", price: String(leg.price), quantity: String(leg.qty), reduceOnly: false };
     const orders: ProprOrderRequest[] = [entry, { ...common, intentId: engineId(t, seed, i, "stop"), type: "stop_market", side: exit, timeInForce: "GTC", triggerPrice: String(d.stop), quantity: String(leg.qty), reduceOnly: true }];
-    slices(leg.qty, d.targets.length, sz).forEach((q, j) => {
+    // "trail": half comes off at the first target, and the rest has no take-profit (src/desk/exit.ts trails its stop).
+    (intent.exit === "trail" ? [floorQty(leg.qty / 2, sz)] : slices(leg.qty, d.targets.length, sz)).forEach((q, j) => {
       if (!(q > 0)) return;
       orders.push({ ...common, intentId: engineId(t, seed, i, `tp${j}`), type: "take_profit_market", side: exit, timeInForce: "GTC", triggerPrice: String(d.targets[j]), quantity: String(q), reduceOnly: true });
     });

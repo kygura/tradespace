@@ -168,6 +168,8 @@ export interface ManualSetup {
   rest?: boolean;
   /** It armed itself inside a mandate, so the mandate is checked again when it goes out and while its entry rests. */
   mandate?: boolean;
+  /** The exit rule's progress on a daily or weekly mandate trade (src/desk/exit.ts). */
+  runner?: { since?: string; taken?: string; done?: string } | null;
   /** Its resting entries were asked back, when and why. */
   withdrawn?: { at: string; why: string } | null;
   /** The setups it replaced when it was submitted (supersede below). */

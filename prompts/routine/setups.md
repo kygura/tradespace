@@ -11,6 +11,7 @@ A `desk_wake` whose `detail.type` starts with `setup_`, `plan_` or `checker_`:
 - `setup_review`: `setups` lists the live ones. Write a read for each.
 - `setup_fired`: `lines` says what happened per account (dry, queued, sent, refused). Report it.
 - `setup_interrupted`: the server restarted during a send. Report `lines` verbatim; it is not sent again.
+- `setup_exit`: code wants a trade closed or its stop moved, and the account isn't on auto. Put it first in the summary.
 - `setup_withdrawn`: code asked a resting entry back (`why`). Report it; a filled part keeps its stop.
 
 - `plan_check`: `setups` lists plans that waited half an hour without the checker's answer. Do the Checker step of `prompts/routine.md` once; if it fails again, say so in the summary. You are not woken for them again.
@@ -37,6 +38,10 @@ Read each named setup with `GET /api/v1/inbox/<id>` (all live: `GET /api/v1/inbo
 ## Resting orders
 
 Only inside a live mandate. Add `"rest": true` and `invalidation_level` to a limit setup, with no `trigger`: once armed, its limits go out at once and rest, however far from price. `invalidation_level` sits past the nearest entry on the stop's side and is what cancels them: code does that with or without a run. Set `expires_in_hours` (at most 720, default 72); the mandate's end caps it. Revisit every one each run. You can't cancel one yourself.
+
+## Daily and weekly exits
+
+A `1d` or `1w` setup arms inside a mandate only with `invalidation_level`: the level that breaks its thesis, taken from the thesis and checked against this run's data. Code then takes half at `targets[0]`, closes on a daily or weekly close past that level, and trails the rest behind the chart's swings. On an account not on auto it asks the owner instead (`setup_exit`).
 
 ## A stop at a cluster
 
