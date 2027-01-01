@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The United States carries out an air or missile strike that hits Iranian territory between Jan 1 and the end of Jan 8 2027, Iran time, confirmed by the US government or by two major news outlets",
   "expectedBy": "2027-01-08",
-  "odds": 0.65,
+  "odds": 0.85,
   "assets": [
     {
       "symbol": "BTC",
@@ -40,6 +40,11 @@
       "at": "2027-01-01T20:29:00Z",
       "odds": 0.65,
       "note": "Added as a dated catalyst inside two weeks. Polymarket (read Jan 1 20:27Z) prices a US strike on Iranian soil at 52% by Jan 2, 56% by Jan 3 and 65% by Jan 8; volume is $280K on the first date and only $20K on the last, so the Jan 8 number is rough. The first tell shows: Britain said on Jan 1 it has withdrawn its embassy staff from Tehran (LBC 18:34, ITV 19:55Z). Against it: President Trump said on Dec 31 nothing is imminent, and Iran hosts five foreign ministers on Sunday (Al Jazeera, Jan 1). No strike was reported on Jan 1 in what this run read. The WTI perp rose about 2% from 17Z while BTC was about flat."
+    },
+    {
+      "at": "2027-01-01T21:10:00Z",
+      "odds": 0.85,
+      "note": "Odds 0.65 to 0.85: Polymarket (read Jan 1 21:09Z) prices a US strike on Iran at 71.5% by Jan 2, 78.5% by Jan 3 and 85% by Jan 8, each up about 20 points in an hour. Volume is $301K on the first date and $22K on the last, so the Jan 8 number is rough. Two more tells show: the odds are over 80%, and the Brent perp passed its earlier Jan 1 high, trading to 94.08 in the 20:45Z quarter hour. Background: Israel's Channel 12 says Israel is on maximal alert and a decision by President Trump could come within hours (Times of Israel, Jan 1 20:22, its local time). No report that explains the 20:45Z jump itself was found, and no US strike is confirmed: US Central Command denied the explosions reported overnight. BTC fell from 48,901 to a low of 48,333 between 20:45 and 21:08Z."
     }
   ]
 }
