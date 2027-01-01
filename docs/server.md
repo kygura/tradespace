@@ -62,7 +62,8 @@ whose last three or more ticks all failed; that alone stays 200, since a restart
 from inside the process (a promise can't be stopped): it shows as stale; restart the service.
 
 The owner is told once when a loop goes down (three failed ticks in a row, one failed scan or goals job, two failed
-session-end sweeps, three crashes in a row, or no beat for its `staleSec`) and once when it works again: a `server_loop`
+session-end sweeps, three crashes in a row, no beat for its `staleSec`, or two lease lengths in `standby`, which stays 200 on
+`/healthz`) and once when it works again: a `server_loop`
 item on the signal queue. When the watch is the loop that is down, or the queue cannot be written, the server wakes the
 routine itself (`CLAUDE_ROUTINE_TOKEN`). A process that is gone altogether tells nobody: watch `/healthz` from outside.
 
@@ -70,7 +71,9 @@ An off-server backup that is not set up (monthly) or whose last snapshot is over
 `server_backup` item on the same queue.
 
 A scheduled loop keeps its last slot in the store (`server:slot:<loop>`). The newest slot that passed while the server
-was down, or whose run a restart cut off, is run at the next start.
+was down, or whose run or retry a restart cut off, is run at the next start. A failed scan or goals job is run once more 10
+minutes later; a failed session-end sweep is taken up by its next hourly slot, since it cancels orders. A scan that finds
+the lock of a run that died waits for it to expire (6 minutes from its start) and then runs; a live run renews its lock.
 
 ## The desk's owner commands from the phone
 
