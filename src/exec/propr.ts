@@ -17,6 +17,10 @@ export class ProprError extends Error {
   }
 }
 
+/** Propr lists the account but refuses to open it (403, code 10010): seen once an evaluation has ended. A key that lost
+ * its rights to the account answers the same, so callers say it once and keep asking. */
+export const accountShut = (e: unknown): boolean => e instanceof ProprError && e.status === 403 && Number(e.code) === 10010;
+
 /** Drop anything that looks like a Propr key from text that may end up in a log, a report or a summary. */
 export const scrub = (s: string) => s.replace(/pk_(live|test)_[A-Za-z0-9_\-]+/g, "pk_***");
 

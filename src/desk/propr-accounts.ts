@@ -8,7 +8,7 @@ import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
 import { tradeClient } from "../exec/client.ts";
 import { hlDeskId, isHlAccount } from "../hyperliquid/ids.ts";
-import { proprFigures, scrub, type ProprClient } from "../exec/propr.ts";
+import { accountShut, proprFigures, scrub, type ProprClient } from "../exec/propr.ts";
 import { DD } from "../journal/firms.ts";
 import { rulesFor } from "./rules.ts";
 import type { DeskAccount, OwnLimits, Stage } from "./types.ts";
@@ -52,7 +52,7 @@ const k = (usd: number) => (usd >= 1000 ? `${Math.round(usd / 1000)}K` : `$${usd
 
 export interface ProprDiscovery {
   accounts: DeskAccount[];
-  /** Accounts whose floor cannot be worked out (no starting balance from Propr): not sized, never traded in, but cancel, close, positions,
+  /** Accounts whose floor cannot be worked out (no starting balance from Propr), and those Propr refuses to open: not sized, never traded in, but cancel, close, positions,
    * orders and the session sweep still reach them (src/core/propr.ts). */
   exitOnly: DeskAccount[];
   /** Plain-language notes for the journal (plan unknown, a balance unreadable...). Never holds the key. */
@@ -88,6 +88,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
     const stage: Stage = hl ? "funded" : stageOf(at.status);
     const limits = limitsOf(at, named ?? (fallback && fallback in DD ? fallback : null));
     let lastRead: DeskAccount["lastRead"];
+    let shut = false;
     try {
       const a = await client.account(proprAccountId);
       const figures = proprFigures(a);
@@ -102,12 +103,13 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
         }
       } else notes.push(`Propr account ${short(proprAccountId)}: balance missing from Propr's answer`);
     } catch (e) {
-      notes.push(`Propr account ${short(proprAccountId)}: balance unreadable (${scrub(e instanceof Error ? e.message : String(e))})`);
+      shut = accountShut(e);
+      notes.push(shut ? `Propr account ${short(proprAccountId)}: Propr refuses to open it (403), ended or the key lost its rights; no entry is sized on it` : `Propr account ${short(proprAccountId)}: balance unreadable (${scrub(e instanceof Error ? e.message : String(e))})`);
     }
     const label = hl ? `Hyperliquid (${short(proprAccountId)})` : `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${limits.trailing ? " 2-Step" : ""}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
     const id = deskIdOf(proprAccountId);
     const own = o.own?.[id];
-    (noStart ? exitOnly : accounts).push({
+    (noStart || shut ? exitOnly : accounts).push({
       id,
       label,
       platform: hl ? "hyperliquid" : "propr",
@@ -119,7 +121,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       policy,
       ...(own ? { own } : {}),
       status: "active",
-      enabled: !noStart,
+      enabled: !noStart && !shut,
       proprAccountId,
       ...(lastRead ? { lastRead } : {}),
     });

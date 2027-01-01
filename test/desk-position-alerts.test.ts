@@ -10,6 +10,7 @@ import { alertMemory, NEAR_STOP_LEFT, positionAlerts, positionWatch, proprPositi
 import { discoverPropr } from "../src/desk/propr-accounts.ts";
 import type { AlertSink, Ticket } from "../src/desk/types.ts";
 import { tradeClient } from "../src/exec/client.ts";
+import { ProprError } from "../src/exec/propr.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { fakeHl } from "./hyperliquid.fixture.ts";
 
@@ -195,6 +196,18 @@ describe("Propr's own positions", () => {
     r = await watchedPositions(w, [acct], [], clock.t);
     expect(r.positions).toEqual([]);
     expect(r.notes[0]).toContain("unreadable");
+  });
+
+  test("an account Propr refuses to open is named once, and again after it has worked", async () => {
+    let shut = true;
+    const w = positionWatch({}, null, () => T0, { positions: async () => { if (shut) throw new ProprError(403, 10010, "403 forbidden"); return []; }, orders: async () => [] } as never);
+    const acct = { id: "propr-abc12345", label: "Propr 10K", platform: "propr", proprAccountId: P, enabled: true } as never;
+    const notes = async () => (await watchedPositions(w, [acct], [], T0)).notes.length;
+    expect([await notes(), await notes()]).toEqual([1, 0]);
+    shut = false;
+    expect(await notes()).toBe(0);
+    shut = true;
+    expect(await notes()).toBe(1);
   });
 
   test("an account with its own Propr id is read live; a hand-listed one (no id) uses the ledger, PROPR_ACCOUNT_ID or not; without a key the ledger is used", async () => {

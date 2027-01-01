@@ -70,7 +70,7 @@ export async function readAccounts(deps: StateDeps, now: number, opts: { only?: 
   out.notes.push(...read.notes);
   for (const m of read.manual) if (m.status !== "active" && (!opts.only || m.id === opts.only)) out.skipped.push({ accountId: m.id, reason: `status ${m.status}` });
   // Listed for exits only (Propr gives no starting balance): named in an intent it is refused with that reason.
-  for (const x of read.exitOnly ?? []) if (!opts.only || x.id === opts.only) out.skipped.push({ accountId: x.id, reason: "Propr gives no starting balance for it: exits only, no entry is sized" });
+  for (const x of read.exitOnly ?? []) if (!opts.only || x.id === opts.only) out.skipped.push({ accountId: x.id, reason: `${x.size ? "Propr refuses to open it" : "Propr gives no starting balance for it"}: exits only, no entry is sized` });
   const listed = opts.only ? read.accounts.filter((a) => a.id === opts.only) : read.accounts;
 
   // readModes never throws: a store that cannot be read leaves every account dry.

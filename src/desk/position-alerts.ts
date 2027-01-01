@@ -15,7 +15,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Fetch } from "../http.ts";
 import { tradeClient } from "../exec/client.ts";
 import { isHlAccount } from "../hyperliquid/ids.ts";
-import { scrub, type ProprClient } from "../exec/propr.ts";
+import { accountShut, scrub, type ProprClient } from "../exec/propr.ts";
 import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import { tfEnv } from "../timeframe.ts";
@@ -130,6 +130,8 @@ export interface PositionWatch {
   orders: Map<string, { rows: Array<Record<string, unknown>>; at: number; keys: string }>;
   /** Accounts watched and nothing more, as last listed (discoverPropr's exitOnly): the desk places nothing on them. */
   only: DeskAccount[];
+  /** Accounts Propr refuses to open, named in the notes once until a read works again. */
+  shut: Set<string>;
 }
 
 export function positionWatch(env: Env, file: string | null, now: () => number = Date.now, reader: ProprPositionsReader | null = proprPositionsReader(env)): PositionWatch {
@@ -140,6 +142,7 @@ export function positionWatch(env: Env, file: string | null, now: () => number =
     ordersEveryMs: tfEnv(env, ["DESK_PROPR_ORDERS_EVERY"], PROPR_ORDERS_EVERY_DEFAULT_MIN, 1, 60) * MIN,
     orders: new Map(),
     only: [],
+    shut: new Set(),
   };
 }
 
@@ -170,7 +173,12 @@ export async function watchedPositions(w: PositionWatch, accounts: DeskAccount[]
     if (pid) {
       try {
         for (const p of await readProprPositions(w, pid, now)) positions.push({ accountId: a.id, label: a.label, key: p.key, coin: p.coin, side: p.side, qty: p.qty, entry: p.entry, stop: p.stop, mark: p.mark, source: "propr" });
+        w.shut.delete(pid);
       } catch (e) {
+        if (accountShut(e)) {
+          if (w.shut.has(pid)) continue;
+          w.shut.add(pid);
+        }
         notes.push(`${a.id}: positions unreadable (${scrub(e instanceof Error ? e.message : String(e)).slice(0, 160)})`);
       }
       continue;

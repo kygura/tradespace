@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ProprError } from "../src/exec/propr.ts";
 import { keptDayStart } from "../src/exec/day-start.ts";
 import { LIMITS_DEFAULT } from "../src/journal/limits.ts";
 import { Journal, MemoryKv, type Kv } from "../src/journal/store.ts";
@@ -171,6 +172,26 @@ describe("guardTick", () => {
     expect(await keptDayStart(kv, "a1", NOW + 12 * 3_600_000)).toBeNull();
   });
 
+  test("an account Propr refuses to open is said once and does not fail the loop; with a trade last seen open it fails for a day", async () => {
+    const no = async () => { throw new ProprError(403, 10010, "403 10010 forbidden"); };
+    const shut = { ...client([]), account: no, positions: no, orders: no, trades: no } as never;
+    const logs: string[] = [];
+    const log = (m: string) => void logs.push(m);
+    const ended = new MemoryKv();
+    for (const t of [0, 60_000]) expect(await guardTick({ kv: ended, client: shut, cfg, now: NOW + t, log })).toContain("refused by Propr");
+    expect(logs.length).toBe(1);
+
+    const kv = new MemoryKv();
+    await guardTick({ kv, client: client([]) as never, cfg, now: NOW });
+    await expect(guardTick({ kv, client: shut, cfg, now: NOW + 60_000, log })).rejects.toThrow("no account could be read");
+    expect(logs[1]).toContain("1 trade(s) open when last read");
+    expect(await guardTick({ kv, client: shut, cfg, now: NOW + 60_000 + 24 * 3_600_000 })).toContain("refused by Propr");
+    await guardTick({ kv, client: client([]) as never, cfg, now: NOW + 25 * 3_600_000 });
+    expect(((await kv.get(GUARD_KEY)) as ReturnType<typeof emptyGuard>).accounts.a1!.shut).toBeUndefined();
+    // Any other refusal still fails.
+    const other = async () => { throw new ProprError(401, null, "401"); };
+    await expect(guardTick({ kv: new MemoryKv(), client: { ...client([]), account: other } as never, cfg, now: NOW })).rejects.toThrow("no account could be read");
+  });
   test("live closes the oversized trade", async () => {
     const kv = new MemoryKv();
     const calls: string[] = [];
