@@ -73,17 +73,21 @@ export function proprBroker(d: BrokerDeps): Broker {
       const dry = dryReduce(a);
       if (dry) return { ok: false, note: `dry: ${orderIds.length} order(s) not cancelled` };
       const notes: string[] = [];
+      let filled = false;
       for (const id of orderIds) {
         try {
-          const r = (await ops.proprCancel(tradeCtx(a), { symbol, order_id: id, dry_run: false, account: a.proprAccountId })) as { status: string };
-          notes.push(`${id}: ${r.status}`);
+          const r = (await ops.proprCancel(tradeCtx(a), { symbol, order_id: id, dry_run: false, account: a.proprAccountId })) as { status: string; filled?: number | null };
+          // An entry that filled in part is not withdrawn: the caller must not enter again on top of it.
+          const took = r.filled !== undefined && r.filled !== 0;
+          filled ||= took;
+          notes.push(`${id}: ${r.status}${took ? (r.filled == null ? ", what it filled could not be read" : ` after filling ${r.filled}`) : ""}`);
           if (r.status !== "cancelled") return { ok: false, note: notes.join("; ") };
         } catch (e) {
           notes.push(`${id}: ${err(e)}`);
           return { ok: false, note: notes.join("; ") };
         }
       }
-      return { ok: true, note: notes.join("; ") };
+      return { ok: !filled, note: notes.join("; ") };
     },
     async refresh(a) {
       if (!hasTradeKey(d.env)) return null;

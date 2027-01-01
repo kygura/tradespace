@@ -177,6 +177,46 @@ describe("guardTick", () => {
     await guardTick({ kv, client: client(calls) as never, cfg: { ...cfg, mode: "live" }, now: NOW });
     expect(calls).toEqual(["close sell"]);
   });
+  test("a close first withdraws what rests on its coin and side, keeps every stop until it has filled, and closes what is held by then", async () => {
+    const row = (o: Record<string, unknown>) => ({ base: "BTC", positionSide: "long", type: "limit", reduceOnly: false, status: "open", quantity: "0.1", ...o });
+    const rig = (o: { stuck?: boolean } = {}) => {
+      const calls: string[] = [];
+      let qty = "0.3";
+      const orders = [
+        { orderId: "s1", base: "BTC", positionSide: "long", positionId: "p1", type: "stop_market", triggerPrice: "49700", quantity: "0.3", reduceOnly: true, status: "open" },
+        row({ orderId: "e2", orderGroupId: "g2", price: "49800" }), row({ orderId: "s2", orderGroupId: "g2", type: "stop_market", triggerPrice: "49700", reduceOnly: true }),
+        row({ orderId: "e3", orderGroupId: "g3", price: "49850" }), row({ orderId: "s3", orderGroupId: "g3", type: "stop_market", triggerPrice: "49700", reduceOnly: true }),
+        row({ orderId: "eth", base: "ETH", orderGroupId: "g4" }),
+      ] as Array<Record<string, unknown>>;
+      const c = {
+        ...client(calls),
+        positions: async () => [{ positionId: "p1", base: "BTC", positionSide: "long", quantity: qty, entryPrice: "50000", markPrice: "49900", createdAt: new Date(NOW - 600_000).toISOString() }],
+        orders: async () => orders.map((x) => ({ ...x })),
+        cancelOrder: async (_a: string, id: string) => {
+          calls.push(`cancel ${id}`);
+          if (o.stuck && id.startsWith("e")) throw new Error("Propr is down");
+          const r = orders.find((x) => x.orderId === id)!;
+          r.status = "cancelled";
+          // e3 filled in part before its cancel landed.
+          if (id === "e3") (r.cumulativeQuantity = "0.05"), (qty = "0.35");
+          return true;
+        },
+        createOrders: async (_a: string, b: { orders: Array<Record<string, unknown>> }) => (calls.push(`close ${b.orders[0]!.quantity}`), b.orders.map((x) => ({ ...x, orderId: "c1", status: "filled" }))),
+      };
+      return { calls, c: c as never };
+    };
+    const a = rig();
+    await guardTick({ kv: new MemoryKv(), client: a.c, cfg: { ...cfg, mode: "live" }, now: NOW });
+    expect(a.calls).toEqual(["cancel e2", "cancel e3", "close 0.35", "cancel s2"]);
+    // An entry that can't be withdrawn does not hold up the close, and is named.
+    const b = rig({ stuck: true }), kv = new MemoryKv();
+    await guardTick({ kv, client: b.c, cfg: { ...cfg, mode: "live" }, now: NOW });
+    expect(b.calls).toEqual(["cancel e2", "cancel e3", "close 0.3"]);
+    expect(((await kv.get(GUARD_KEY)) as ReturnType<typeof emptyGuard>).events.find((e) => e.kind === "close")!.result).toContain("entry e2 could NOT be withdrawn");
+    const dry = rig();
+    await guardTick({ kv: new MemoryKv(), client: dry.c, cfg, now: NOW });
+    expect(dry.calls).toEqual([]);
+  });
 });
 
 describe("guardTick with a memo (the store spared)", () => {

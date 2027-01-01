@@ -3,7 +3,10 @@
 // the guard's closes (src/guard/propr-guard.ts). Each one finishes before the next reads the account, so two of them
 // cannot each pass a guard (entries a day, open positions, room to the floors) that only one of them fits under.
 //
-// Two layers. In this process, runs on one account queue behind each other. Across processes (a warm Vercel function,
+// Two layers. In this process, runs on one account queue behind each other; a run that only pulls risk waits there at
+// most its waitMs (shared with its wait for the lease), then goes ahead of an entry that hangs. That entry reads as not
+// holding the lock from then on, so it sends nothing more; a request already on its way can still land, with its own stop.
+// The next run waits for both. Across processes (a warm Vercel function,
 // the Ample server, the GitHub Actions scan), a run given the store also holds a lease in it: one key per account, set
 // only if absent, renewed while the run lasts, gone LEASE_TTL_MS after its holder dies. Every deployment that trades
 // shares the one Upstash store, so they take turns.
@@ -42,6 +45,16 @@ export type LockOpts = {
 export type LeaseOpts = Omit<LockOpts, "accountId" | "kv"> & { /** What the other holder is doing, for the refusal. */ what?: string };
 
 const chains = new Map<string, Promise<unknown>>();
+/** How many times a reduce-only run went ahead of the queue, per account. */
+const overtaken = new Map<string, number>();
+
+/** False once `p` settles, true when `ms` passed first. */
+function late(p: Promise<unknown>, ms: number): Promise<boolean> {
+  return new Promise((done) => {
+    const t = setTimeout(() => done(true), ms);
+    void p.then(() => (clearTimeout(t), done(false)));
+  });
+}
 
 function lockKey(env: Env, accountId: string): string {
   let base = env.PROPR_API_URL?.trim() ?? "";
@@ -59,9 +72,26 @@ export type Held = () => boolean;
 
 export function accountLock<T>(env: Env, fn: (held: Held) => Promise<T>, opts: LockOpts): Promise<T> {
   const key = lockKey(env, opts.accountId);
-  const body = opts.kv ? () => withLease(opts.kv!, `lock:propr:${key}`, fn, opts) : () => fn(() => true);
-  const run = (chains.get(key) ?? Promise.resolve()).then(body, body);
-  const tail = run.catch(() => {});
+  const count = () => overtaken.get(key) ?? 0;
+  const own = (held: Held) => {
+    const at = count();
+    return fn(() => held() && count() === at);
+  };
+  const body = (waitMs?: number) => (opts.kv ? withLease(opts.kv, `lock:propr:${key}`, own, { ...opts, waitMs }) : own(() => true));
+  const ahead = chains.get(key);
+  const reduce = async (): Promise<T> => {
+    const waitMs = opts.waitMs ?? LEASE_WAIT_MS;
+    const t0 = Date.now();
+    if (ahead && (await late(ahead, waitMs))) {
+      overtaken.set(key, count() + 1);
+      opts.log?.("account lock: a run in this process still holds it; reduce-only run goes ahead");
+      return body(0);
+    }
+    return body(Math.max(0, waitMs - (Date.now() - t0)));
+  };
+  const run = opts.reduce ? reduce() : (ahead ?? Promise.resolve()).then(() => body(opts.waitMs));
+  // The next run waits for this one and for everything before it, also when this one went ahead.
+  const tail = Promise.allSettled([ahead, run]);
   chains.set(key, tail);
   void tail.then(() => {
     if (chains.get(key) === tail) chains.delete(key);

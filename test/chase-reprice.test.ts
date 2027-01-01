@@ -3,6 +3,8 @@
 // order has filled, or it has filled in part. Stubs: a mutable venue and the engine's own run.
 import { describe, expect, test } from "bun:test";
 import { chaseConfig, chaseEntry, chaseStore, DEFAULT_CHASE } from "../src/desk/chase.ts";
+import { proprAccount, proprCancel, proprClose, type TradeCtx } from "../src/core/propr.ts";
+import { proprBroker } from "../src/desk/broker-propr.ts";
 import { runPlans } from "../src/desk/main.ts";
 import { DEFAULT_GUARDS, proposeOpen, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { Trigger } from "../src/desk/loop.ts";
@@ -15,6 +17,22 @@ const T0 = Date.UTC(2026, 11, 8, 14, 15); // the start of a 15-minute id bucket,
 const MIN = 60_000;
 const BIAS = "## Bias\nBTC: BIAS long above 90,000\n";
 const bars = (): Bar[] => Array.from({ length: 48 }, (_, i) => ({ t: T0 - (48 - i) * 3_600_000, o: 100_000, h: 100_300, l: 99_700, c: 100_000, v: 1 }));
+
+const ENV = { ...LIVE, PROPR_API_KEY: "pk_test_x" };
+/** The venue behind Propr's REST paths, as the cancel path reads them. */
+const http = (v: Awaited<ReturnType<typeof setup>>["v"]) =>
+  (async (input: RequestInfo | URL) => {
+    const p = decodeURIComponent(new URL(String(input)).pathname).replace("/v1", "");
+    const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
+    const [, id, what, order, act] = /^\/accounts\/([^/]+)(?:\/([a-z-]+))?(?:\/([^/]+)\/(cancel))?$/.exec(p) ?? [];
+    if (act) return (await v.port.cancelOrder(id!, order!)) ? json({}) : json({ message: "not cancellable" }, 400);
+    if (p === "/challenge-attempts") return json({ data: await v.src.activeAttempts() });
+    if (what === "orders") return json({ data: await v.src.orders(id!) });
+    if (what === "positions") return json({ data: await v.src.positions(id!) });
+    if (what === "trades") return json({ data: [] });
+    if (id && !what) return json(await v.src.account(id));
+    return json({ message: p }, 404);
+  }) as typeof fetch;
 
 async function rig() {
   const t = await setup();
@@ -32,27 +50,8 @@ async function rig() {
   const ctx = {
     accounts: [account],
     book: { states: () => [], has: () => false, record: () => {} },
-    // What the Propr broker does for a chase's withdrawal (src/desk/broker-propr.ts cancelOrders): by order id, stops at the
-    // first one that is refused. A stop that is the only cover of an open position is refused (propr_cancel: "close the
-    // position instead"), so a partly filled entry's chase ends there.
-    broker: () => ({
-      kind: "propr",
-      send: async () => ({ status: "refused", detail: "no" }),
-      cancelOrders: async (_a: unknown, _s: string, ids: string[]) => {
-        const notes: string[] = [];
-        for (const id of ids) {
-          const row = t.v.orders.get(PA)!.find((o) => o.orderId === id);
-          if (row?.type === "stop_market") {
-            const entry = t.v.orders.get(PA)!.find((o) => o.orderGroupId === row.orderGroupId && o.reduceOnly === false);
-            if (entry && Number(entry.cumulativeQuantity ?? 0) > 0) return { ok: false, note: `${id}: that is the only stop on an open position` };
-          }
-          const ok = await t.v.port.cancelOrder(PA, id);
-          notes.push(`${id}: ${ok ? "cancelled" : "no open order"}`);
-          if (!ok) return { ok: false, note: notes.join("; ") };
-        }
-        return { ok: true, note: notes.join("; ") };
-      },
-    }),
+    // The desk's own Propr broker over the fake venue: a withdrawal is judged by the code that runs live.
+    broker: () => proprBroker({ env: ENV, kv: t.kv, dry: () => false, propr: { proprCancel: (c: TradeCtx, b: Record<string, unknown>) => proprCancel({ ...c, accounts: async () => ({ accounts: [account], manual: [], notes: [], error: null, at: "" }), fetch: http(t.v), now: () => now }, b), proprClose, proprAccount } } as never),
     engine: (intent: Parameters<typeof runIntent>[0], opts?: Parameters<typeof runIntent>[2]) => runIntent(intent, { ...t.deps, now: () => now }, opts),
     market: { mids: async () => ({ BTC: mid }), candles: async () => bars(), radar: async () => radar },
     guards: DEFAULT_GUARDS, journal: (l: string) => void log.push(`journal ${l.slice(0, 60)}`), thesisFile: "/tmp/none/THESIS.md", now: () => now,
@@ -160,5 +159,3 @@ describe("the chase price", () => {
     }
   });
 });
-
-void LIVE;

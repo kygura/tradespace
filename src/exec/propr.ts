@@ -204,11 +204,12 @@ export class ProprClient {
     const path = `/accounts/${encodeURIComponent(accountId)}/orders`;
     return (await Promise.all(WORKING.map((status) => this.whole<Record<string, unknown>>(path, ["orderId"], { status })))).flat();
   }
-  /** Trades, newest first; with `since`, only back to that time (the day's realized P&L). */
+  /** Trades, newest first; with `since`, only back to that time (the day's realized P&L). A list that stops short of it
+   * is an error, as is a page that only repeats the one before (Propr did not go on from `offset`). */
   async trades(accountId: string, since?: number) {
     const path = `/accounts/${encodeURIComponent(accountId)}/trades`;
     const { rows, cut } = await this.all<Record<string, string>>(path, ["tradeId", "id"], {}, since == null ? undefined : (r) => Date.parse(String(r.executedAt ?? r.createdAt ?? "")) < since, TRADE_PAGES);
-    if (cut && since != null && rows.length >= TRADE_PAGES * PAGE) throw new ProprError(0, null, `GET ${path}: more than ${rows.length} trades since ${new Date(since).toISOString()}, not read whole`);
+    if (cut && (since != null || rows.length < TRADE_PAGES * PAGE)) throw new ProprError(0, null, `GET ${path}: more than ${rows.length} trades${since != null ? ` since ${new Date(since).toISOString()}` : ""}, not read whole`);
     return rows;
   }
   marginConfig(accountId: string, asset: string) {
