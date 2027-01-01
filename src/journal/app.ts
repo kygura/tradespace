@@ -802,7 +802,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       };
       // A key that can trade takes the fingerprint to be made or to be let do more. Pausing, tightening and revoking never do.
       const pressed = (act: Act, answer: unknown) => prints.check(req, session(req)?.device ?? null, act, answer);
-      const trades = (k: KeyView) => !k.revoked_at && k.scopes.includes("trade:execute");
+      // journal:write counts: it can arm a setup, and a second such key can write the read that lets an auto account take it.
+      const reaches = (scopes: readonly string[]) => scopes.includes("trade:execute") || scopes.includes("journal:write");
+      const trades = (k: KeyView) => !k.revoked_at && reaches(k.scopes);
       if (method === "GET" && path === "/api/agent-keys") {
         const [list, paused] = await Promise.all([keys.list(), keys.paused()]);
         return json({ keys: list.reverse(), scopes: SCOPES, paused, routine: routineOn(env) });
@@ -816,7 +818,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         try {
           const account = accountFor(scopes, b.account);
           if (account) await listed(account);
-          if (scopes.includes("trade:execute")) {
+          if (reaches(scopes)) {
             const no = await pressed(agentKeyAct("create", String(b.name ?? ""), scopes, account), b.fingerprint);
             if (no) return no;
           }

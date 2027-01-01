@@ -233,7 +233,7 @@ sign-in. A cookie from before devices had names keeps working until any device s
 load.
 
 **What takes a fingerprint** on a phone: approving an order, switching an account to Automatic, saving or removing an
-exchange key, allowing a computer, letting an agent key trade (making one with `trade:execute`, resuming it, loosening its
+exchange key, allowing a computer, letting an agent key trade (making one with `trade:execute` or `journal:write`, which can arm setups, resuming it, loosening its
 limits, tying it to an account), and a press that lets a setup do more on an account in auto (submitting one armed, arming,
 releasing, loosening an armed one, a "go" read). Pausing, revoking, holding, cancelling and tightening never take one, and
 agent keys are never asked (`src/desk/loosens.ts`). The phone's PIN works too. The server answers the press with a challenge (428), the
@@ -257,8 +257,7 @@ Until the first fingerprint is set up everything works as before, except that a 
 - **A lost phone:** remove it from any signed-in device, then sign in on another phone and set up its fingerprint.
 - **A changed `APP_PASSWORD`** signs every device out for good. Set up the phone again, then allow the computers again.
 - **What it doesn't cover:** someone with the password who sets up their own phone, and agent keys, which can't approve
-  an order or switch an account to Automatic. Making a key without `trade:execute` takes no fingerprint, and one with
-  `journal:write` can submit and arm setups.
+  an order or switch an account to Automatic. Making a key that only reads takes no fingerprint.
 
 ## Hyperliquid
 

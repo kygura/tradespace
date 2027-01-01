@@ -302,6 +302,10 @@ describe("what an agent or a setup may do on an auto account", () => {
     expect((await signed(`${k}/resume`, {})).status).toBe(200);
     expect((await c.call("POST", "/api/agent-keys/all/resume", {})).status).toBe(403);
     expect((await signed("/api/agent-keys/all/resume", {})).status).toBe(200);
+    // One that writes setups can arm them, and a second one can write the read an auto account waits for.
+    const writer = { name: "w", scopes: ["journal:write"] };
+    expect((await c.call("POST", "/api/agent-keys", writer)).body.code).toBe("allow_first");
+    expect((await signed("/api/agent-keys", writer)).status).toBe(201);
     const loose = await agentKey(x, ["trade:execute"]);
     expect((await c.call("POST", `/api/agent-keys/${loose}/account`, { account: "paper" })).status).toBe(403);
     expect((await signed(`/api/agent-keys/${loose}/account`, { account: "paper" })).status).toBe(200);
