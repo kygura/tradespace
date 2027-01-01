@@ -18,7 +18,8 @@ import { toLivePositions } from "../src/journal/propr-sync.ts";
 import { LoginLimit } from "../src/journal/login-limit.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { nextRun, parseTimes } from "../src/schedule.ts";
-import { loopAlerts } from "../src/server/main.ts";
+import { LOCK_STALE_MS } from "../src/scan-job.ts";
+import { cronJob, loopAlerts } from "../src/server/main.ts";
 import { slotLoop, staleLine, Supervisor, type LoopCtx, type SlotMark } from "../src/server/supervisor.ts";
 
 const H = 3_600_000;
@@ -325,6 +326,78 @@ describe("a loop the owner should hear of", () => {
     await send({ loop: "scan", down: true, text: "scan down", at: NOW });
     expect(posts).toHaveLength(2);
     await expect(loopAlerts({ kv, env: {}, watchHere: true })({ loop: "scan", down: true, text: "x", at: NOW })).rejects.toThrow("queue not written");
+  });
+});
+
+describe("a loop stuck in standby", () => {
+  test("is told once after two lease lengths, and once when it gets the lease; /healthz stays ok", async () => {
+    const kv = new MemoryKv();
+    const held = (until: number) => ({ owner: "other", host: "old-box", since: 0, until });
+    await kv.setIfVersion("server:lease:scan", 0, held(Date.now() + 60_000));
+    const got: Array<[string, boolean]> = [];
+    const t0 = Date.now();
+    let first = 0;
+    const sup = new Supervisor([{ name: "scan", staleMs: 10_000, run: async (c) => { while (await c.sleep(5)); } }], { kv, leaseTtlMs: 60, standbyRetryMs: 10, beatMs: 5, watchEveryMs: 5, log: () => {}, onAlert: (a) => { first ||= Date.now(); got.push([a.text, a.down]); } });
+    const until = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await Bun.sleep(5); };
+    sup.start();
+    await until(() => got.length > 0);
+    await Bun.sleep(60);
+    expect(got).toHaveLength(1);
+    expect(got[0]![0]).toContain("in standby");
+    expect(got[0]![0]).toContain("held by old-box");
+    expect(first - t0).toBeGreaterThan(120);
+    expect(sup.health().ok).toBe(true);
+    await kv.setIfVersion("server:lease:scan", 1, held(0));
+    await until(() => got.length > 1);
+    expect(got[1]).toEqual(["The server's scan loop works again", false]);
+    await sup.stop();
+  });
+});
+
+describe("a scan lock left by a run that died", () => {
+  const answers = (...list: Array<[number, Record<string, unknown>]>) => {
+    let n = 0;
+    return { call: async () => { const [status, body] = list[n++]!; return Response.json(body, { status }); }, calls: () => n };
+  };
+  const since = new Date(Date.now() - 60_000).toISOString();
+  const ctx = (slept: number[], go = true) => ({ log() {}, sleep: async (ms: number) => (slept.push(ms), go) });
+  test("is waited out, then the scan runs", async () => {
+    const a = answers([409, { startedAt: since }], [200, { ideas: 2 }]);
+    const slept: number[] = [];
+    expect(await cronJob(a.call, "/api/cron/scan", ctx(slept))).toBe("done, 2 idea(s)");
+    expect(slept).toHaveLength(1);
+    expect(Math.abs(slept[0]! - (LOCK_STALE_MS - 60_000))).toBeLessThan(5_000);
+  });
+  test("still held by the same run: a failure; taken by another: that run does the work; stopped: no second call", async () => {
+    await expect(cronJob(answers([409, { startedAt: since }], [409, { startedAt: since }]).call, "/api/cron/scan", ctx([]))).rejects.toThrow("still held");
+    expect(await cronJob(answers([409, { startedAt: since }], [409, { startedAt: "2026-12-16T09:05:00.000Z" }]).call, "/api/cron/scan", ctx([]))).toContain("busy since 2026-12-16T09:05");
+    const a = answers([409, { startedAt: since }], [200, {}]);
+    await expect(cronJob(a.call, "/api/cron/scan", ctx([], false))).rejects.toThrow("stopped");
+    expect(a.calls()).toBe(1);
+  });
+});
+
+describe("a scheduled job that fails", () => {
+  const D = Date.UTC(2026, 11, 16), nine = D + 9 * H + 5 * 60_000, RETRY = 10 * 60_000;
+  /** The 09:05 slot is due and was missed; `stopAt`: the sleep in which the server stops. */
+  const run = async (o: { fails: number; retryMs?: number; stopAt: number; times?: string }) => {
+    let now = nine + 60_000, sleeps = 0, runs = 0, told = 0;
+    let m: SlotMark | null = { slot: D + H };
+    const ac = new AbortController();
+    const at: number[] = [];
+    const ctx = { signal: ac.signal, beat() {}, ok() {}, fail: () => void told++, log() {}, sleep: async (ms: number) => (++sleeps === o.stopAt ? (ac.abort(), false) : ((now += ms), true)) } as unknown as LoopCtx;
+    await slotLoop({ times: parseTimes(o.times ?? "01:05,09:05"), nextRun, now: () => now, retryMs: o.retryMs, job: async () => { at.push(now); if (runs++ < o.fails) throw new Error("down"); return "done"; }, store: { get: async () => m, set: async (x) => void (m = x) } })(ctx);
+    return { at, told, m };
+  };
+  test("is run once more after the wait, and the failure is still reported", async () => {
+    expect(await run({ fails: 9, retryMs: RETRY, stopAt: 2 })).toEqual({ at: [nine + 60_000, nine + 60_000 + RETRY], told: 2, m: { slot: nine } });
+  });
+  test("without retryMs, or with the next slot sooner, it is not", async () => {
+    expect((await run({ fails: 9, stopAt: 1 })).at).toHaveLength(1);
+    expect((await run({ fails: 9, retryMs: RETRY, stopAt: 1, times: "09:05,09:10" })).at).toHaveLength(1);
+  });
+  test("a stop during the wait leaves the slot open for the next start", async () => {
+    expect((await run({ fails: 9, retryMs: RETRY, stopAt: 1 })).m).toEqual({ slot: nine, tries: 1 });
   });
 });
 

@@ -24,7 +24,7 @@ export const FAILING_AFTER = 3;
 /** How often the loops are looked over for one the owner should hear of. */
 const WATCH_EVERY_MS = 60_000;
 
-/** A loop that keeps failing, crashes again and again or hangs (`down`), or one that works again. */
+/** A loop that keeps failing, crashes again and again, hangs or stays in standby (`down`), or one that works again. */
 export interface LoopAlert {
   loop: string;
   down: boolean;
@@ -111,6 +111,8 @@ interface Slot {
   /** Crashes in a row, and when the current run began. */
   crashes: number;
   runSince: number | null;
+  /** Since when it has waited for the lease; null when it has it. */
+  standbySince: number | null;
   /** The owner has been told it is down. */
   told: boolean;
   lease: Lease | null;
@@ -157,7 +159,7 @@ export class Supervisor {
 
   #slot(spec: LoopSpec): Slot {
     if (this.#slots.has(spec.name)) throw new Error(`supervisor: two loops named ${spec.name}`);
-    const s: Slot = { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, failed: 0, restarts: 0, crashes: 0, runSince: null, told: false, lease: null, leaseVersion: null, holder: null, ac: null, done: null };
+    const s: Slot = { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, failed: 0, restarts: 0, crashes: 0, runSince: null, standbySince: null, told: false, lease: null, leaseVersion: null, holder: null, ac: null, done: null };
     this.#slots.set(spec.name, s);
     return s;
   }
@@ -194,6 +196,9 @@ export class Supervisor {
     const st = this.#status(s);
     const err = s.lastError ? `: ${s.lastError.message}` : "";
     if (st.stale) return `has not answered for ${ageTf(st.ageSec ?? (this.#o.now() - this.startedAt) / 1000)} (restart the service)`;
+    // Two leases long: a clean hand-over or a dead holder is over by then. Only the alert says it: /healthz stays 200, since
+    // a restart gives this process no lease and a deploy's new process may well be waiting for the old one's.
+    if (s.standbySince != null && this.#o.now() - s.standbySince > 2 * this.#o.leaseTtlMs) return `has been in standby for ${ageTf((this.#o.now() - s.standbySince) / 1000)}: ${s.holder ? `the lease is held by ${s.holder.host}` : "the store did not answer"}`;
     if (s.crashes >= FAILING_AFTER) return `crashed ${s.crashes} times in a row${err}`;
     if (s.failed >= (s.spec.alertAfter ?? FAILING_AFTER)) return `failed${s.failed > 1 ? ` ${s.failed} times in a row` : ""}${err}`;
     return null;
@@ -368,12 +373,14 @@ export class Supervisor {
       if (!(await this.#lease(s))) {
         if (s.state !== "standby") o.log(`${name}: standby, ${s.holder ? `the lease is held by ${s.holder.host}` : "the store did not answer"}`);
         s.state = "standby";
+        s.standbySince ??= o.now();
         s.lastBeat = o.now();
         // Wake just after the holder's lease runs out when that is sooner (a holder that died stops renewing).
         const toExpiry = s.holder ? s.holder.until - o.now() + STANDBY_EXPIRY_MARGIN_MS : Infinity;
         await this.#wait(s, Math.max(0, Math.min(o.standbyRetryMs, toExpiry)));
         continue;
       }
+      s.standbySince = null;
       const ac = new AbortController();
       s.ac = ac;
       s.state = "running";
@@ -446,27 +453,36 @@ function lastSlot(now: number, times: number[], next: (now: number, times: numbe
 }
 
 /** A loop that runs `job` at each UTC slot (minutes after midnight, src/schedule.ts), beating while it waits. A failed
- * job is recorded and the next slot still runs. `onStart` runs it once at boot too. With `store`, the newest slot that
- * passed while the server was down, or whose run a restart cut off, is run at the start; a loop with no mark yet has
+ * job is recorded and the next slot still runs; with `retryMs` it is run once more that much later, unless the next slot
+ * comes first (only for a job that is safe to repeat). `onStart` runs it once at boot too. With `store`, the newest slot that
+ * passed while the server was down, or whose run or retry a restart cut off, is run at the start; a loop with no mark yet has
  * missed nothing. */
-export function slotLoop(o: { times: number[]; job: (ctx: LoopCtx) => Promise<string>; nextRun: (now: number, times: number[]) => number; onStart?: boolean; now?: () => number; store?: SlotStore }) {
+export function slotLoop(o: { times: number[]; job: (ctx: LoopCtx) => Promise<string>; nextRun: (now: number, times: number[]) => number; onStart?: boolean; retryMs?: number; now?: () => number; store?: SlotStore }) {
   const now = o.now ?? Date.now;
   const mark = (ctx: LoopCtx, m: SlotMark) => o.store?.set(m).catch((e) => ctx.log(`its slot is not recorded (${msg(e)})`));
   return async (ctx: LoopCtx) => {
     let last = "";
-    const once = async () => {
+    const once = async (): Promise<boolean> => {
       try {
         last = await o.job(ctx);
         ctx.ok(last);
+        return true;
       } catch (e) {
         last = "failed";
         ctx.fail(e);
+        return false;
       }
     };
     const slot = async (at: number, tries = 0) => {
       await mark(ctx, { slot: at, tries: tries + 1 });
-      await once();
-      await mark(ctx, { slot: at });
+      let done = await once();
+      const again = now() + (o.retryMs ?? Infinity);
+      if (!done && again < o.nextRun(now(), o.times)) {
+        ctx.beat(`failed; again at ${new Date(again).toISOString()}`);
+        if (await ctx.sleep(again - now())) done = await once();
+      }
+      // Stopped before it was done: left open, so the next start runs it. A clean stop is not counted as a try.
+      await mark(ctx, !done && ctx.signal.aborted ? { slot: at, tries: Math.max(1, tries) } : { slot: at });
     };
     const due = o.store ? lastSlot(now(), o.times, o.nextRun) : null;
     const had = due == null ? null : await o.store!.get().catch(() => null);

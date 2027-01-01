@@ -3,6 +3,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { backfillHistory } from "../src/history/backfill.ts";
 import { DOC_KEYS, docKind, snapshotDocs } from "../src/history/docs.ts";
+import { ACTIVE_KEY } from "../src/algo/store.ts";
+import { outsideKey } from "../src/engine/outside.ts";
+import { LEDGER_KEY } from "../src/flow-ledger.ts";
+import { STANDING_KEY } from "../src/say/waiting.ts";
 import { MODES_KEY } from "../src/engine/modes.ts";
 import { ENGINE_LOG_KEY } from "../src/engine/executor.ts";
 import { RESTING_KEY } from "../src/engine/expiry.ts";
@@ -317,6 +321,25 @@ describe("the daily document snapshot and its restore", () => {
     expect([await kv.get("desk:frame:htf"), await framesVersion(kv)]).toEqual([{ bias: "long" }, 1]);
     await applyRestore(kv, (await planRestore(h, kv, "thesis:s:asset:ETH"))!);
     expect((await kv.getVersioned("thesis:s:asset:ETH")).value).toEqual({ subject: "asset:ETH", theses: [] });
+  });
+});
+
+describe("the records of orders and instructions in the snapshot", () => {
+  test("are taken for the accounts on the roster and go back; running algos go back paused", async () => {
+    const t = fakeTurso();
+    const h = new TursoHistory("libsql://db-org.turso.io", "tok", 90 * D, t.client, () => {});
+    const src = new MemoryKv();
+    await src.set("desk:roster", { accounts: [{ id: "hl-1" }, { id: "m1" }] });
+    const docs: Record<string, unknown> = { [STANDING_KEY]: [{ id: "s1" }], [outsideKey("m1")]: [{ id: "T1" }], "hl:orders:hl-1": [{ intentId: "i1" }], [ACTIVE_KEY]: { a: { id: "a", status: "running" }, b: { id: "b", want: "cancel" } } };
+    for (const [k, v] of Object.entries(docs)) await src.setIfVersion(k, 0, v);
+    await src.set(LEDGER_KEY, [{ id: "e1" }]);
+    const at = Date.parse("2026-12-16T10:00:00Z");
+    expect((await snapshotDocs(h, src, at))!.sort()).toEqual([...Object.keys(docs), LEDGER_KEY, "desk:roster"].sort());
+    const kv = new MemoryKv();
+    for (const k of [...Object.keys(docs), LEDGER_KEY]) await applyRestore(kv, (await planRestore(h, kv, k))!);
+    for (const k of Object.keys(docs).filter((x) => x !== ACTIVE_KEY)) expect((await kv.getVersioned(k)).value).toEqual(docs[k]);
+    expect(await kv.get(LEDGER_KEY)).toEqual([{ id: "e1" }]);
+    expect((await kv.getVersioned(ACTIVE_KEY)).value).toEqual({ a: { id: "a", status: "running", want: "pause" }, b: { id: "b", want: "cancel" } });
   });
 });
 

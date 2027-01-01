@@ -32,6 +32,8 @@ export const STATE_KEY = "scan:state";
 export const LOCK_KEY = "scan:run-lock";
 /** The lock expires in the store after this long, so a run that died (Vercel stops the function at 300 s) frees the next slot. */
 export const LOCK_STALE_MS = 6 * 60_000;
+/** A run still going this long after it took the lock renews it, so an expired lock means its run is over. */
+const LOCK_RENEW_MS = LOCK_STALE_MS - 60_000;
 
 export type ScanJobDeps = {
   env: Env;
@@ -57,8 +59,10 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     const held = (await kv.get(LOCK_KEY).catch(() => null)) as { startedAt?: number } | null;
     return { status: "busy", startedAt: new Date(held?.startedAt ?? now).toISOString() };
   }
+  const renew = setInterval(() => void kv.renewIf(LOCK_KEY, mine, LOCK_STALE_MS).catch(() => {}), LOCK_RENEW_MS);
   try {
-    const raw = (await kv.get(STATE_KEY).catch(() => null)) as Partial<State> | null;
+    // A read that fails ends the run: an empty state would be saved over the real one.
+    const raw = (await kv.get(STATE_KEY)) as Partial<State> | null;
     const state: State = { ...emptyState(), ...(raw ?? {}) };
     const cycle = env.CYCLE?.trim().toLowerCase() !== "off";
     const narratives = await (deps.narrativesFn ?? loadNarratives)(env, f).catch((e) => ({ list: [], note: `failed (${e instanceof Error ? e.message : String(e)})` }));
@@ -111,6 +115,7 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     });
     return { status: "done", report, log };
   } finally {
+    clearInterval(renew);
     // Only our own lock: a run that outlived the expiry must not free the lock of the run that took over.
     const held = (await kv.get(LOCK_KEY).catch(() => null)) as { id?: string } | null;
     if (held?.id === mine.id) await kv.del(LOCK_KEY).catch(() => {});
