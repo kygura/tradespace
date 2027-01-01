@@ -93,16 +93,32 @@ order left resting is not looked after until the loop is back. Starting one is r
   be tried again. One with no known outcome is an error, so nothing is doubled.
 - Rates per key: 120 reads, 30 orders and 30 exits a minute (30,000, 5,000 and 5,000 a day). Cancels, closes, stops, exits and
   pauses count as exits, so a key that used up its orders can still get out.
-- **A revoked key, or one past its last day.** Hyperdash leaves its algos running. Here, what it was buying stops (what filled
+- **A revoked key, or one past its last day or its loss limit.** Hyperdash leaves its algos running. Here, what it was buying stops (what filled
   keeps its stop and gets its targets), and its exits go on. An algo the owner approved by hand also goes on. Its armed setups
   are skipped, its conjectures that have no order yet are cancelled, and its plans pause before a step that opens. A waiting
   instruction only ever takes risk off, so it stays. Orders at the exchange and open positions are not touched. When the key
   list can't be read, new entries of a key wait and exits go on (`keyGate` in `src/agent/key-limits.ts`). A paused key leaves
   all of it running.
 
+## What each key's trades made
+
+`src/agent/trades.ts`. Before an entry goes out for a key, its order ids are written down with the key: an order or ladder, an
+algo's clips, a setup or conjecture the key armed, a plan it wrote, and a proposal of its own that the owner approved. Once a
+minute the algo loop reads that account's positions, orders and fills, and the Agents page shows closed trades, net and open ones
+per key, paper apart.
+
+- A trade is a key's only when every entry fill in the position is that key's and the fills add up. Otherwise it is counted as
+  not attributed, with no money put down to it, and it doesn't count towards the loss.
+- Net is realised P&L less fees, part closes of an open trade included. Funding is not in it.
+- Not seen: trades from before this was kept, tickets placed by hand (Breakout), and what the owner armed or released himself.
+- **The most it may lose** is in dollars, from when the owner set it. A new amount starts the count again. A key made for paper
+  counts its paper trades, any other key its real ones. Once it is lost the key opens nothing, what it left waiting stands down as
+  after a revoke, and the owner gets one alert. If an entry went out and the account hasn't been read for ten minutes, the key
+  opens nothing until it has. A loss counts when it is realised and read, so an open trade can still take it past the amount.
+
 ## What is left
 
-1. Limits per key: IP addresses. Accounts, coins, the most risk, entries a day and a last day are there.
+1. Limits per key: IP addresses. Accounts, coins, the most risk, entries a day, a last day and the most it may lose are there.
 2. Browser sign-in (OAuth) for the MCP server.
 3. On a real account: see what Propr does with a post-only order that would cross (a rejection and an instant cancel are both
    handled), for a chase and for a post-only limit alike, whether a chase saves any fee, and whether many small orders draw the frequency clause. Start small, and leave

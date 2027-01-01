@@ -30,7 +30,7 @@ import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type
 import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
 import {
   typeOfInbox,
-  changeInbox, deadBy, freshRead, isAgentKey, planOver, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, readUnlocks, rrOf, triggerMet, triggerOf,
+  agentKeyOf, changeInbox, deadBy, freshRead, planOver, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, readUnlocks, rrOf, triggerMet, triggerOf,
   type AccountMode, type AccountView, type ManualSetup,
 } from "./inbox.ts";
 import { barOpen } from "../charts/settings.ts";
@@ -221,7 +221,7 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   const note = market && s.orderType === "limit" ? " (the price went through every rung: at market)" : rungs.length < s.entries.length ? ` (${s.entries.length - rungs.length} rung(s) already through the mark dropped)` : "";
   why = why + note;
   return {
-    origin: s.conjecture ? "conjecture" : "setup", coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
+    origin: s.conjecture ? "conjecture" : "setup", ...(agentKeyOf(s) ? { key: agentKeyOf(s) } : {}), coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
     stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), ...(s.stopAtCluster ? { stopAtCluster: s.stopAtCluster } : {}), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), ...(s.conjecture ? { horizonH: s.conjecture.horizonH } : {}), ...(s.timeframe ? { timeframe: s.timeframe } : {}),
     ...(accounts?.length ? { accounts } : {}),
     trigger: t ? `setup ${s.id}: price ${t.op} ${t.level}` : `setup ${s.id}: market`,
@@ -307,10 +307,10 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
 
   let firedNow = 0;
   let gate0: Promise<KeyGate> | null = null;
-  /** Whether the key that armed it may still open trades. What the owner armed or released is his. */
+  /** Whether the key that armed it may still open trades. */
   const barredBy = async (s: ManualSetup, again = false) => {
-    const key = s.armKey ?? s.submitKey;
-    if (!isAgentKey(key)) return null;
+    const key = agentKeyOf(s);
+    if (!key) return null;
     return (await (again ? keyGate(d.kv, d.ctx.now()) : (gate0 ??= keyGate(d.kv, now))))(key);
   };
   for (const s of doc.items.filter((x) => LIVE_STATES.includes(x.state))) {

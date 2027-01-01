@@ -9,6 +9,7 @@ import { carryOutPlans, tryNow } from "../src/goals/carry.ts";
 import { evaluateLive, liveLevel, parseLiveCheck, parseStep, plainText, type LiveCheck } from "../src/goals/plan.ts";
 import { goalsPass } from "../src/goals/recheck.ts";
 import { goalService } from "../src/goals/service.ts";
+import { keyResults } from "../src/agent/key-limits.ts";
 import { KeyStore } from "../src/core/auth.ts";
 import { Journal } from "../src/journal/store.ts";
 import { createApp } from "../src/journal/app.ts";
@@ -304,6 +305,7 @@ describe("the key that wrote it is over", () => {
     await w.until(38);
     expect(steps(await w.goals.read(id)).map((n: Row) => n.status)).toEqual(["met", "met", "met", "met"]);
     expect((await w.position())!.qty).toBeLessThan(a.qty);
+    expect((await keyResults(w.kv))[key]!.paper).toMatchObject({ closed: 0, open: 1, untied: 0 });
   }, 120_000);
   test("keys that can't be read: it waits, and isn't paused", async () => {
     const { w, id } = await written();

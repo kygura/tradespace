@@ -17,7 +17,7 @@ import type { Fetch } from "../http.ts";
 import type { AccountsRead } from "./accounts.ts";
 import type { DeskAccount } from "./types.ts";
 
-export type DeskEngine = (intent: Intent, o?: { preview?: boolean; asSent?: boolean; maxMode?: AccountMode }) => Promise<AccountOutcome[]>;
+export type DeskEngine = (intent: Intent, o?: { preview?: boolean; asSent?: boolean; maxMode?: AccountMode; /** the agent key that armed it */ key?: string }) => Promise<AccountOutcome[]>;
 
 export interface DeskEngineDeps {
   env: Record<string, string | undefined>;
@@ -46,6 +46,6 @@ export function deskEngine(d: DeskEngineDeps): DeskEngine {
     const kv = d.kv ?? fallback;
     const state = liveDeps(d.env, d.kv, { fetch: d.fetch });
     const now = d.now;
-    return runIntent(intent, { state: { ...state, accounts: async () => accountsRead(d.accounts(), now()) }, env: d.env, kv, client: orderClientOf(d.env, d.fetch, kv), manual: d.manual, mid: async (coin) => (await hlMids(d.fetch))[coin] ?? null, now }, o);
+    return runIntent(intent, { state: { ...state, accounts: async () => accountsRead(d.accounts(), now()) }, env: d.env, kv, client: orderClientOf(d.env, d.fetch, kv), manual: d.manual, mid: async (coin) => (await hlMids(d.fetch))[coin] ?? null, now, ...(o?.key ? { origin: { keyId: o.key } } : {}) }, o);
   };
 }

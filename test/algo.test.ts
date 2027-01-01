@@ -8,6 +8,8 @@ import { algoPass } from "../src/algo/pass.ts";
 import { SWEEP_CAP_PCT, accrue, dueShare, slotMs, step, sweepMs, type AlgoSpec, type Look, type Progress } from "../src/algo/plan.ts";
 import { roomFor, tickAlgos, withoutOwn } from "../src/algo/run.ts";
 import { ACTIVE_KEY, withAlgos, type Algo } from "../src/algo/store.ts";
+import { keyGate, keyResults, withBudget } from "../src/agent/key-limits.ts";
+import { readQueue } from "../src/watch/queue.ts";
 import { paperCtx } from "../src/paper/index.ts";
 import { slotOf, volumeWeights } from "../src/algo/volume.ts";
 
@@ -463,6 +465,58 @@ describe("entries on paper", () => {
     await new KeyStore(x.kv).pause(x.key.record.id, true);
     await x.run(7 * MIN);
     expect((await x.kv.list("paper:algo:done", 5))[0]).toMatchObject({ id, outcome: "filled" });
+  });
+  test("an algo's many orders are one trade of its key", async () => {
+    const x = await desk();
+    await x.start({ type: "twap", minutes: 5 });
+    await x.run(7 * MIN);
+    expect((await keyResults(x.kv))[x.key.record.id]!.paper).toMatchObject({ closed: 0, open: 1, untied: 0 });
+    await x.call("POST", "close", { account: "paper", symbol: "BTC", dry_run: false });
+    await x.run(2 * MIN);
+    expect((await keyResults(x.kv))[x.key.record.id]!.paper).toMatchObject({ closed: 1, open: 0, untied: 0 });
+  });
+  test("a loss budget: its trades are its own, the loss ends its entries, tells the owner once, and only he starts it again", async () => {
+    const x = await desk();
+    const { id } = x.key.record, keys = new KeyStore(x.kv);
+    await keys.tie(id, "paper");
+    const allow = async (lossUsd: number) => keys.setLimits(id, await withBudget(x.kv, id, { lossUsd }, x.st.now));
+    const order = () => x.call("POST", "order", { ...BUY, type: "market", dry_run: false });
+    const buy = async () => {
+      // Past the venue's own slot, so that it is a new trade.
+      x.st.now += 15 * MIN;
+      await x.pass();
+      return order();
+    };
+    const of = async () => (await keyResults(x.kv))[id]!;
+    const said = async () => (await readQueue(x.kv)).queue.items.filter((q) => q.id.startsWith("agent-budget-"));
+    await allow(20);
+    expect((await buy()).body.status).toBe("placed");
+    x.st.now += MIN;
+    await x.pass();
+    expect((await of()).paper).toMatchObject({ closed: 0, open: 1, untied: 0 });
+    // The price goes through its stop.
+    x.bar(90_000, 87_000, 90_000);
+    await x.run(3 * MIN);
+    const r = await of();
+    expect(r.paper).toMatchObject({ closed: 1, open: 0, untied: 0 });
+    expect(r.real).toBeUndefined();
+    const { book } = await paperCtx({ env: {}, kv: x.kv, journal: new AgentJournal(x.kv, null), fetch: x.f, now: () => x.st.now, caller: { keyId: "system", name: "t" } }).venue.read();
+    expect(r.paper!.net).toBeCloseTo(book.cash - book.start, 2);
+    expect(r.lost).toBeCloseTo(-r.paper!.net, 4);
+    expect(r.lost).toBeGreaterThan(20);
+    const no = await buy();
+    expect([no.status, no.body.error]).toEqual([403, "This key has lost the $20 it may lose, so it can't open anything new. It can still close, cancel and read."]);
+    expect((await keyGate(x.kv, x.st.now))(id)).toEqual({ why: "its agent key trader has lost the $20 it may lose", over: true });
+    expect((await x.call("POST", "cancel", { account: "paper", symbol: "BTC", dry_run: false })).status).toBe(200);
+    expect(await said()).toHaveLength(1);
+    // The same amount goes on from where it was; another one starts the count again.
+    await allow(20);
+    expect((await buy()).status).toBe(403);
+    await allow(30);
+    expect((await of()).lost).toBe(0);
+    await x.run(2 * MIN);
+    expect(await said()).toHaveLength(1);
+    expect((await buy()).body.status).toBe("placed");
   });
   test("no runner: nothing starts", async () => {
     const x = await desk();

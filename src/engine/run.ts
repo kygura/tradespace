@@ -37,7 +37,7 @@ export interface RunDeps {
   /** The entry lock's waits (tests). */
   entryLock?: LeaseOpts;
   /** Who is asking, when it is the agent API (carried to an approve-mode proposal, so its approval can journal the ladder). */
-  origin?: { agent: string; keyId?: string };
+  origin?: { agent?: string; keyId?: string };
 }
 
 /** How old the intent's price may be when it is sent. */

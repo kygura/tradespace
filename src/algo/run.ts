@@ -620,7 +620,7 @@ class Worker {
       if ("unreadable" in first) return { status: "refused", reasons: [first.unreadable] };
       if (!first.decision.accepted) return { status: "refused", reasons: first.decision.reasons };
       await this.save();
-      const r = await executeDecision(first.decision, { env: ctx.env, kv: ctx.kv, now: this.now, intent, account: account!, client: deps.client, ...(a.approved ? { approved: true } : {}), redecide: decide, held });
+      const r = await executeDecision(first.decision, { env: ctx.env, kv: ctx.kv, now: this.now, intent, account: account!, client: deps.client, origin: { agent: a.by.name, keyId: a.by.keyId }, ...(a.approved ? { approved: true } : {}), redecide: decide, held });
       const ids = r.orderIds?.length ? { order_ids: r.orderIds } : {};
       if (r.stopRefused) return { status: "stop_refused", reasons: r.reasons, ...ids };
       if (r.unsure) return { status: "unsure", reasons: r.reasons, ...ids };

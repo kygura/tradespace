@@ -193,7 +193,8 @@ export async function carryOutPlans(kv: TradeCtx["kv"], c: TradeCtx): Promise<vo
       if (s.act !== "open" && !p.positionId) throw new Refused(`no ${p.coin} ${p.side} of this plan is open.`);
       const taken = s.act === "open" ? await takenBy(kv, c, p.coin) : null;
       if (taken) throw new Taken(taken.by, taken.words);
-      did = await send(c, d, s, `Plan "${d.goal.title}": ${n.title}`);
+      // An opening is the key's that wrote the plan: it is counted as its trade (src/agent/trades.ts).
+      did = await send(s.act === "open" && p.key ? { ...c, caller: { ...c.caller, keyId: p.key } } : c, d, s, `Plan "${d.goal.title}": ${n.title}`);
     } catch (e) {
       if (e instanceof Taken)
         return settle(id, (x) => {

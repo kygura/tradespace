@@ -380,6 +380,15 @@ describe("runInbox", () => {
       expect((await o.state()).state).toBe("fired");
       expect((await (await armed("none")).state()).state).toBe("fired");
     });
+    test("what it opens is put down to it, and what the owner took over is not", async () => {
+      for (const by of ["key", "owner"] as const) {
+        const a = await armed(by);
+        const keys: unknown[] = [], engine = a.f.deps.ctx.engine;
+        a.f.deps.ctx.engine = (i, o) => (o?.preview || keys.push(o?.key), engine(i, o));
+        await a.state();
+        expect(keys).toEqual([by === "key" ? a.id : undefined]);
+      }
+    });
     test("revoked while the decider was thinking: not sent", async () => {
       const a = await armed();
       a.f.deps.decider = { name: "llm", decide: async () => (await a.keys.revoke(a.id), { decision: "take" as const, reason: "looks good" }) };
