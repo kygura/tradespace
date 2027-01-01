@@ -4472,10 +4472,15 @@ button.book-row:focus-visible {
 .cal > * {
   display: grid;
   place-items: center;
-  height: 32px;
+  align-content: center;
+  height: 38px;
   border-radius: var(--radius-badge);
   font-size: var(--text-xs);
+  line-height: 15px;
   color: var(--color-text-secondary);
+}
+.cal b {
+  font-weight: 600;
 }
 .cal > [data-day] {
   background: var(--color-hover);
@@ -4499,6 +4504,19 @@ button.book-row:focus-visible {
   grid-template-columns: 62px minmax(0, 1fr) 56px;
   align-items: center;
   gap: 10px;
+}
+/* All seven names stay in sight: a second row instead of a hidden end. */
+.made .tabs {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.bars--made > div {
+  grid-template-columns: 88px minmax(0, 1fr) 56px 46px;
+}
+.bars small {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  text-align: right;
 }
 .bars dt {
   color: var(--color-text-muted);

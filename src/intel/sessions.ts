@@ -131,9 +131,14 @@ export const WINDOW: WindowCfg = { beforeMin: 15, afterMin: 60 };
 /** One open or close at a UTC instant. `id` is "<venue>-<edge>" (nyse-open); `key` adds the instant. */
 export type SessionEdge = { id: string; venue: string; name: string; region: Region; edge: EdgeKind; t: number; label: string; key: string; early?: boolean };
 
+/** One formatter a zone: making one costs far more than using it. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+
 /** How far `tz` is ahead of UTC at the instant `t`, in ms, from the wall clock Intl reports there. */
 function offsetAt(t: number, tz: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(new Date(t));
+  let clock = clocks.get(tz);
+  if (!clock) clocks.set(tz, (clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })));
+  const parts = clock.formatToParts(new Date(t));
   const p = Object.fromEntries(parts.map((x) => [x.type, Number(x.value)])) as Record<string, number>;
   return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!) - Math.floor(t / 1000) * 1000;
 }

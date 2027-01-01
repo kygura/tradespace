@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { belowPeak, byCoin, byDay, byNote, byWeekday, closedRows, drawdown, equityCurve, lastDays, monthDays, perfStats, rBuckets, rCurve, ticks } from "./perf";
+import { belowPeak, byCoin, byDay, byHold, byNote, bySession, bySide, byWeekday, closedRows, drawdown, equityCurve, lastDays, monthDays, perfStats, rBuckets, rCurve, ticks } from "./perf";
 import type { Row } from "./types";
 
 let n = 0;
@@ -157,5 +157,22 @@ describe("the Journal's pictures", () => {
     expect(ticks(-2, 13, 6)).toEqual([0, 2.5, 5, 7.5, 10, 12.5]);
     expect(ticks(9400, 10200, 4)).toEqual([9400, 9600, 9800, 10000, 10200]);
     expect(ticks(1, 1)).toEqual([1]);
+  });
+});
+
+describe("side, hold time and session", () => {
+  const counts = (g: { key: string; trades: number }[]) => g.map((x) => [x.key, x.trades]);
+  test("by side", () => {
+    expect(counts(bySide([row({ side: "short" }), row({}), row({ side: "short" })]))).toEqual([["Long", 1], ["Short", 2]]);
+  });
+  test("by hold time, shortest first; an edge counts as the longer one and a row without an entry time is named", () => {
+    const held = (h: number) => row({ opened: "2026-11-02T00:00:00.000Z", closed: new Date(Date.UTC(2026, 10, 2) + h * 3_600_000).toISOString() });
+    expect(counts(byHold([held(100), held(0.5), held(1), held(24), held(5), row({ opened: null })]))).toEqual([["Under 1 h", 1], ["1 to 4 h", 1], ["4 to 24 h", 1], ["1 to 3 days", 1], ["Over 3 days", 1], ["No entry time", 1]]);
+  });
+  test("by session of the entry, following daylight saving", () => {
+    const at = (opened: string) => row({ opened, closed: "2026-12-01T00:00:00.000Z" });
+    // New York opens 13:30 UTC in July and 14:30 in November; Saturday has no session.
+    const rows = ["2026-07-07T14:00:00Z", "2026-11-03T14:00:00Z", "2026-11-03T15:00:00Z", "2026-11-04T03:00:00Z", "2026-11-07T15:00:00Z"].map(at);
+    expect(counts(bySession(rows))).toEqual([["Asia", 1], ["Europe", 1], ["US", 2], ["Markets shut", 1]]);
   });
 });
