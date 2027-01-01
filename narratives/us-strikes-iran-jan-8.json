@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The United States carries out an air or missile strike that hits Iranian territory between Jan 1 and the end of Jan 8 2027, Iran time, confirmed by the US government or by two major news outlets",
   "expectedBy": "2027-01-08",
-  "odds": 0.85,
+  "odds": 0.98,
   "assets": [
     {
       "symbol": "BTC",
@@ -55,6 +55,11 @@
       "at": "2027-01-01T22:23:00Z",
       "odds": 0.85,
       "note": "Odds 0.75 to 0.85: Polymarket (read Jan 1 22:22Z) prices a US strike on Iran at 74% by Jan 2, 77.5% by Jan 3 and 85.5% by Jan 8, back near the 21:09Z read. Volume is $373K on the first date and $26K on the last, so the Jan 8 number is rough. The tell of odds over 80% shows again. A report that fits the 20:45Z oil jump was found: the New York Post, relayed by Israel National News (23:00 Israel time, 21:00Z) and the Jerusalem Post (23:19, no timezone given), cites two sources who say President Trump has decided to resume airstrikes and a third who says he is inclined to, with the timing unclear. The White House has not confirmed it, the Post itself notes he has changed course before, and the Post's own page could not be opened. No strike is confirmed. The Brent perp is about 93.0 (HL 22:22Z), up from a 91.53 low in the 21Z hour. BTC is about 47,900, little changed since 22:03Z while the odds rose."
+    },
+    {
+      "at": "2027-01-01T23:04:00Z",
+      "odds": 0.98,
+      "note": "Odds 0.85 to 0.98: the strikes are reported as under way. Axios (22:43Z, relayed by Reuters 22:48Z) cites US and Israeli officials that both forces struck several targets in Iran on Friday, and the New York Post reported new US airstrikes from its own source (22:46Z, by Iran International). Iranian state media report explosions in Tehran from 22:39Z, then Karaj, Qom, Tabriz and Isfahan. Not resolved yet: no on-record statement from the US or Israeli government was found by 23:04Z, and US Central Command denied last night's reports. The number is a judgement; the Polymarket strike market was not read in this run. BTC fell from 47,816 to 47,093 in the five minutes from 22:40Z and closed the hour at 47,557. The Brent perp traded to 94.50 and the S&P 500 and Nasdaq-100 perps closed the hour under their Dec 31 lows. Next: Iran's response, any hit on oil sites or the Strait of Hormuz, and the futures reopening on Jan 3 at 23:00Z."
     }
   ]
 }
