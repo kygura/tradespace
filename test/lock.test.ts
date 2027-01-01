@@ -21,6 +21,50 @@ class DownKv extends MemoryKv {
   }
 }
 
+describe("accountLock in one process", () => {
+  const until = () => {
+    let open = () => {};
+    return { p: new Promise<void>((r) => (open = r)), open: () => open() };
+  };
+  const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  for (const store of [true, false]) {
+    test(`a close waits its waitMs behind a hanging entry, then goes; that entry sends nothing more and no other entry overlaps (${store ? "with" : "without"} a store)`, async () => {
+      const o = { accountId: `q-${store}`, ...(store ? { kv: new MemoryKv() } : {}) };
+      const log: string[] = [];
+      const entry = until(), close = until();
+      let held = [true];
+      const first = accountLock(ENV, async (h) => {
+        log.push("entry 1");
+        held = [h()];
+        await entry.p;
+        held.push(h());
+        log.push("entry 1 done");
+      }, o);
+      const t0 = Date.now();
+      const reduce = accountLock(ENV, async () => (log.push("close"), await close.p, log.push("close done")), { ...o, reduce: true, waitMs: 60 });
+      const second = accountLock(ENV, async (h) => void log.push(`entry 2 ${h()}`), o);
+      while (!log.includes("close") && Date.now() - t0 < 2_000) await nap(5);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(55);
+      expect(log).toEqual(["entry 1", "close"]);
+      entry.open();
+      await first;
+      await nap(20);
+      // The close still runs: the next entry waits for it too.
+      expect(log).toEqual(["entry 1", "close", "entry 1 done"]);
+      close.open();
+      await Promise.all([reduce, second]);
+      expect(log.slice(3)).toEqual(["close done", "entry 2 true"]);
+      expect(held).toEqual([true, false]);
+    });
+  }
+  test("a close behind a quick entry waits its turn", async () => {
+    const log: string[] = [];
+    const o = { accountId: "q-quick", kv: new MemoryKv() };
+    await Promise.all([accountLock(ENV, async (h) => (await nap(20), log.push(`entry ${h()}`)), o), accountLock(ENV, async () => log.push("close"), { ...o, reduce: true, waitMs: 1_000 })]);
+    expect(log).toEqual(["entry true", "close"]);
+  });
+});
+
 describe("accountLock across processes", () => {
   test("holds the lease for the run and frees it after, also when the run throws", async () => {
     const kv = new MemoryKv();
