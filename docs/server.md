@@ -64,7 +64,8 @@ from inside the process (a promise can't be stopped): it shows as stale; restart
 The owner is told once when a loop goes down (three failed ticks in a row, one failed scan or goals job, two failed
 session-end sweeps, three crashes in a row, or no beat for its `staleSec`) and once when it works again: a `server_loop`
 item on the signal queue. When the watch is the loop that is down, or the queue cannot be written, the server wakes the
-routine itself (`CLAUDE_ROUTINE_TOKEN`). A process that is gone altogether tells nobody: watch `/healthz` from outside.
+routine itself (`CLAUDE_ROUTINE_TOKEN`). A process that is gone altogether
+can't tell anyone, so `.github/workflows/health.yml` asks `/healthz` from outside twice an hour and fails, which GitHub emails.
 
 An off-server backup that is not set up (monthly) or whose last snapshot is over 36 hours old (weekly) is a
 `server_backup` item on the same queue.
