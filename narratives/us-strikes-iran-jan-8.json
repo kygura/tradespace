@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The United States carries out an air or missile strike that hits Iranian territory between Jan 1 and the end of Jan 8 2027, Iran time, confirmed by the US government or by two major news outlets",
   "expectedBy": "2027-01-08",
-  "odds": 0.85,
+  "odds": 0.75,
   "assets": [
     {
       "symbol": "BTC",
@@ -45,6 +45,11 @@
       "at": "2027-01-01T21:10:00Z",
       "odds": 0.85,
       "note": "Odds 0.65 to 0.85: Polymarket (read Jan 1 21:09Z) prices a US strike on Iran at 71.5% by Jan 2, 78.5% by Jan 3 and 85% by Jan 8, each up about 20 points in an hour. Volume is $301K on the first date and $22K on the last, so the Jan 8 number is rough. Two more tells show: the odds are over 80%, and the Brent perp passed its earlier Jan 1 high, trading to 94.08 in the 20:45Z quarter hour. Background: Israel's Channel 12 says Israel is on maximal alert and a decision by President Trump could come within hours (Times of Israel, Jan 1 20:22, its local time). No report that explains the 20:45Z jump itself was found, and no US strike is confirmed: US Central Command denied the explosions reported overnight. BTC fell from 48,901 to a low of 48,333 between 20:45 and 21:08Z."
+    },
+    {
+      "at": "2027-01-01T22:04:00Z",
+      "odds": 0.75,
+      "note": "Odds 0.85 to 0.75: Polymarket (read Jan 1 22:03Z) prices a US strike on Iran at 58.5% by Jan 2, 65.5% by Jan 3 and 75% by Jan 8, each down 10 to 14.5 points in an hour. Volume is $343K on the first date and $25K on the last, so the Jan 8 number is rough. The tell of odds over 80% no longer shows. The Brent perp gave back part of its jump, from 94.08 to about 92.4, still over where it stood before 20:45Z. No strike and no report that explains the jump was found; the newest reports still carry US Central Command's denial of the overnight explosions. BTC fell on while the odds came down: a 47,431 low in the 21Z hour and about 47,800 at 22:03Z, so the headline alone does not explain the drop."
     }
   ]
 }
