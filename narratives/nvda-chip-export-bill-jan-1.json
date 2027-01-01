@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The Export Controls Modernization Act becomes law, signed or without a signature, by Jan 2 2027",
   "expectedBy": "2027-01-02",
-  "odds": 0.95,
+  "odds": 0.97,
   "assets": [
     {
       "symbol": "NVDA",
@@ -70,6 +70,11 @@
       "at": "2026-12-28T14:18:00Z",
       "odds": 0.95,
       "note": "14:15Z radar wake (NVDA move_2sigma): Polymarket veto 6.4% ($426K volume), 4.2% at 08:06Z, too small a change to move the odds. Correction to the last note's reading of the 07:00Z hour: US strikes on Havana began at 07:00Z (CBS News, 2 a.m. ET) and BTC, the index perps and NVDA fell from 07:05Z, so that leg was not the bill's alone. Reuters (Dec 28) names both causes for the fall in futures and says China is weighing rare-earth export restrictions; no official Chinese step found. NVDA 139.33 (HL xyz), -1.7% over 24h against -0.3% for XYZ100. Odds stay 0.95."
+    },
+    {
+      "at": "2027-01-01T10:01:00Z",
+      "note": "Odds 0.95 to 0.97: CBS News (Dec 31) says the bill becomes law on Jan 1 without a signature, after President Trump said on Dec 27 he would not sign it but would let it move forward. Not resolved yet: no confirmation dated after it took effect was found. NVDA 135.3 (HL xyz), a lower low of 133.98 on Dec 31 in a broad fall tied to Iran and oil, not to the bill.",
+      "odds": 0.97
     }
   ]
 }

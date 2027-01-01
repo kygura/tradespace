@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "Tesla first reports Q4 2026 vehicle deliveries of 481,871 or more, the analyst average it published on Dec 29 2026",
   "expectedBy": "2027-01-04",
-  "odds": 0.5,
+  "odds": 0.95,
   "assets": [
     {
       "symbol": "TSLA",
@@ -18,12 +18,17 @@
     "Banks move their estimates in the last days before the report",
     "Tesla announces the release date"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-12-30T06:55:00Z",
       "odds": 0.5,
       "note": "Added as a dated catalyst inside two weeks. Tesla's own compiled average is 481,871 and the median 484,831 (28 analysts, Dec 29, read through search only); Visible Alpha is 479,600 and the banks Electrek lists run from 482,500 to 510,000 (Dec 28). No release date is announced: Electrek says the first few days of January, so Jan 4 is an estimate. No market odds found, so 0.50 is a prior, not a read."
+    },
+    {
+      "at": "2027-01-01T10:01:00Z",
+      "note": "Odds 0.50 to 0.95: a market on the number was found, so it replaces the prior. Polymarket (read Jan 1 09:57Z, $319K volume) puts 500,000-525,000 at 95% and everything under 500,000 at about 4%, so a beat of the published 481,871 average is mostly expected. No release was found yet and Tesla has announced no date; last year's came on Jan 2. TSLA 393.4 (HL xyz), +1.8% since the Dec 30 close while XYZ100 fell 1.1%, so part of a beat may be priced.",
+      "odds": 0.95
     }
   ]
 }

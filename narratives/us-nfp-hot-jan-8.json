@@ -4,12 +4,28 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Fri Jan 8 2027 13:30 UTC jobs report: December nonfarm payrolls first print at +100K or more",
-  "odds": 0.44,
+  "odds": 0.4,
   "assets": [
-    { "symbol": "BTC", "ifYes": "down", "note": "A hot print supports the Jan 27 hike, already 89.3% priced, so the bigger surprise may be a weak one" },
-    { "symbol": "ETH", "ifYes": "down" },
-    { "symbol": "SP500", "ifYes": "down" },
-    { "symbol": "XYZ100", "ifYes": "down" }
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "A hot print supports the Jan 27 hike, already 89.3% priced, so the bigger surprise may be a weak one"
+    },
+    {
+      "symbol": "ETH",
+      "ifYes": "down",
+      "note": "A hot print supports the Jan 27 hike and higher yields, which weighs on ETH as it does on BTC. The direction is a judgement, not measured."
+    },
+    {
+      "symbol": "SP500",
+      "ifYes": "down",
+      "note": "A hot print supports the hike and pushes yields up, which weighs on share prices. The direction is a judgement, not measured."
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "down",
+      "note": "The same rate channel as the S&P 500, with a larger effect on technology shares. The direction is a judgement, not measured."
+    }
   ],
   "expectedBy": "2027-01-08",
   "tells": [
@@ -28,6 +44,11 @@
       "at": "2026-12-30T17:36:00Z",
       "odds": 0.44,
       "note": "Odds 0.30 to 0.44: a market on the number now exists, so it replaces the prior. Polymarket's December jobs market (read Dec 30 17:33Z) prices 100-125K at 9.5% and 125K or more at 31.5%, 41% together and 44% once its seven ranges are scaled to 100%. Volume is thin, under $20K in all, so it is a rough read. No published consensus or ADP figure was read."
+    },
+    {
+      "at": "2027-01-01T10:01:00Z",
+      "note": "Odds 0.44 to 0.40: Polymarket (read Jan 1 09:57Z) prices 100-125K at 10.5% and 125K or more at 30%, 40% once its seven ranges are scaled to 100%. Volume is still thin, $18K. The 2-year yield is 4.83 (Dec 31), under the 4.95 tell. No ADP or published consensus was read.",
+      "odds": 0.4
     }
   ]
 }

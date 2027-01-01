@@ -1,11 +1,11 @@
 {
   "slug": "lit-cliff-unlock-dec-30",
   "title": "LIT team and investor cliff unlock, about Dec 30",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.03,
+  "odds": 0,
   "assets": [
     {
       "symbol": "LIT",
@@ -234,6 +234,13 @@
       "at": "2026-12-30T06:10:00Z",
       "odds": 0.03,
       "note": "06:05Z radar wake: LIT 2.194 (HL 06:09Z), back over the 2.1526 low after a 2.1187 low, about 22% over the 1.80 line. The tell against the outcome shows: HL funding went from -62% APR at 05Z to the +11% baseline by 06:09Z while OI fell (-2.6% in 1h at 05:15Z). The tracker dates still disagree and no Lighter source was found. Odds 0.05 to 0.03: further from the line, less hedging and little time left; a judgement and not a measured number."
+    },
+    {
+      "at": "2027-01-01T10:01:00Z",
+      "note": "The window closed without the outcome. LIT's lowest trade on Hyperliquid in the last days of December was 2.1187 on Dec 30, about 18% over the 1.80 line, and Dec 31 traded 2.3323 to 2.609. No Lighter schedule was found, so whether and when the tokens unlocked is still not known from a primary source.",
+      "odds": 0
     }
-  ]
+  ],
+  "resolvedAt": "2027-01-01T00:00:00Z",
+  "resolution": "No. LIT did not trade under 1.80 before Dec 31 2026; its low on Hyperliquid on Dec 30 was 2.1187 and on Dec 31 2.3323."
 }
