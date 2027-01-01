@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "China's Commerce Ministry has not formally extended the suspension of its October 2025 rare-earth export controls (Announcements 55, 56, 57, 58, 61 and 62 of 2025) by Jan 10 2027, 11:59 PM ET, so they come back into force",
-  "odds": 0.14,
+  "odds": 0.1,
   "assets": [
     {
       "symbol": "NVDA",
@@ -24,7 +24,7 @@
     "The chip export bill becomes law on Jan 1 and Beijing answers with a named measure",
     "NVDA perp gaps 2% or more against XYZ100 on a rare-earth headline"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-12-28T17:33:00Z",
@@ -35,6 +35,11 @@
       "at": "2027-01-01T10:01:00Z",
       "note": "Odds 0.24 to 0.14: Polymarket's market on a formal delay by Jan 10 moved from 76% to 86% (read Jan 1 09:57Z, $24K volume, thin). No Commerce Ministry extension was found. The chip export bill becomes law today, which is one of the tells only if Beijing answers with a named measure; none was found.",
       "odds": 0.14
+    },
+    {
+      "at": "2027-01-01T13:56:00Z",
+      "note": "Odds 0.14 to 0.10: Polymarket's market on a formal delay by Jan 10 is at 90.5% (read Jan 1 13:52Z), from 86% at 09:57Z, so the tell of a move over 90% shows. Volume is about unchanged at $24K, so the move is thin. One search found no Commerce Ministry announcement after the November one that set the Jan 10 date, and no named countermeasure to the chip export bill.",
+      "odds": 0.1
     }
   ]
 }
