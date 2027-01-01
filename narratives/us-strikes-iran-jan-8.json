@@ -1,11 +1,11 @@
 {
   "slug": "us-strikes-iran-jan-8",
   "title": "New US strikes on Iran by Jan 8",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "The United States carries out an air or missile strike that hits Iranian territory between Jan 1 and the end of Jan 8 2027, Iran time, confirmed by the US government or by two major news outlets",
   "expectedBy": "2027-01-08",
-  "odds": 0.98,
+  "odds": 1,
   "assets": [
     {
       "symbol": "BTC",
@@ -60,6 +60,13 @@
       "at": "2027-01-01T23:04:00Z",
       "odds": 0.98,
       "note": "Odds 0.85 to 0.98: the strikes are reported as under way. Axios (22:43Z, relayed by Reuters 22:48Z) cites US and Israeli officials that both forces struck several targets in Iran on Friday, and the New York Post reported new US airstrikes from its own source (22:46Z, by Iran International). Iranian state media report explosions in Tehran from 22:39Z, then Karaj, Qom, Tabriz and Isfahan. Not resolved yet: no on-record statement from the US or Israeli government was found by 23:04Z, and US Central Command denied last night's reports. The number is a judgement; the Polymarket strike market was not read in this run. BTC fell from 47,816 to 47,093 in the five minutes from 22:40Z and closed the hour at 47,557. The Brent perp traded to 94.50 and the S&P 500 and Nasdaq-100 perps closed the hour under their Dec 31 lows. Next: Iran's response, any hit on oil sites or the Strait of Hormuz, and the futures reopening on Jan 3 at 23:00Z."
+    },
+    {
+      "at": "2027-01-01T23:50:00Z",
+      "odds": 1,
+      "note": "Odds 0.98 to 1, resolved yes: President Trump confirmed the strikes on record at about 23:16Z and cited the mining and closure of the Strait of Hormuz (NBC News). The Israeli military says Iran has fired missiles at Israel (23:28Z). BTC made a 47,000 low in the 23Z hour, 93 under its low on the first reports, and was about 47,320 at 23:48Z. The Brent perp is about 94.1. No hit on an oil site was found. Iran's response is followed in iran-hits-gulf-state-jan-15."
     }
-  ]
+  ],
+  "resolvedAt": "2027-01-01T23:50:00Z",
+  "resolution": "Yes. President Trump announced joint US and Israeli strikes on Iran on Jan 1 (about 23:16Z, NBC News live blog), and a US official confirmed them to NBC. The Israeli military says military targets across Iran were hit."
 }
