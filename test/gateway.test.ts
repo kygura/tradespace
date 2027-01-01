@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ProprOrderRequest } from "../src/exec/propr.ts";
 import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders, submitReduce, type LimitAccount } from "../src/orders/gateway.ts";
+import { SendUnsure } from "../src/orders/send.ts";
 import { Glob } from "bun";
 import { LIMITS_DEFAULT } from "../src/journal/limits.ts";
 import { GUARD_KEY } from "../src/guard/propr-guard.ts";
@@ -75,16 +76,25 @@ describe("readLimits", () => {
 });
 
 describe("submitOrders", () => {
-  const req = { orderGroupId: "G", orders: [{ intentId: "I1" }, { intentId: "I2" }] as unknown as ProprOrderRequest[] };
+  const req = { orderGroupId: "G", orders: [{ intentId: "I1", reduceOnly: false }, { intentId: "I2", reduceOnly: true }] as unknown as ProprOrderRequest[] };
+  const ROWS = [{ intentId: "I1", orderId: "O1", status: "open" }, { intentId: "I2", orderId: "O2", status: "open" }];
   const client = (create: () => Promise<Array<Record<string, unknown>>>, orders: () => Promise<Array<Record<string, unknown>>>) => ({ createOrders: create, orders }) as never;
 
   test("a clean send returns Propr's rows", async () => {
-    const r = await submitOrders(client(async () => [{ intentId: "I1", orderId: "O1" }], async () => []), "A", req);
-    expect(r).toEqual({ rows: [{ intentId: "I1", orderId: "O1" }], reconciled: false });
+    const r = await submitOrders(client(async () => ROWS, async () => Promise.reject(new Error("not asked"))), "A", req);
+    expect(r).toEqual({ rows: ROWS, reconciled: false });
+  });
+  test("an answer that leaves an order out is read back by id; an entry still unknown is unsure, never failed", async () => {
+    expect(await submitOrders(client(async () => [], async () => ROWS), "A", req)).toEqual({ rows: ROWS, reconciled: false });
+    expect(await submitOrders(client(async () => [ROWS[0]!], async () => ROWS), "A", req)).toEqual({ rows: ROWS, reconciled: false });
+    // The stop is the one missing: the entry is known, the caller undoes it.
+    expect((await submitOrders(client(async () => [ROWS[0]!], async () => [ROWS[0]!]), "A", req)).rows).toEqual([ROWS[0]!]);
+    for (const rows of [[], [ROWS[1]!], [{ orderId: "?" }]]) await expect(submitOrders(client(async () => rows, async () => []), "A", req)).rejects.toBeInstanceOf(SendUnsure);
+    await expect(submitOrders(client(async () => [], async () => Promise.reject(new Error("down"))), "A", req)).rejects.toBeInstanceOf(SendUnsure);
   });
   test("an error with the orders at the venue: they are returned, reconciled", async () => {
-    const r = await submitOrders(client(async () => Promise.reject(new Error("504")), async () => [{ intentId: "I1", orderId: "O1" }, { intentId: "X", orderId: "O9" }]), "A", req);
-    expect(r).toEqual({ rows: [{ intentId: "I1", orderId: "O1" }], reconciled: true });
+    const r = await submitOrders(client(async () => Promise.reject(new Error("504")), async () => [...ROWS, { intentId: "X", orderId: "O9" }]), "A", req);
+    expect(r).toEqual({ rows: ROWS, reconciled: true });
   });
   test("an error and nothing at the venue: the error stands", async () => {
     await expect(submitOrders(client(async () => Promise.reject(new Error("400 bad qty")), async () => []), "A", req)).rejects.toThrow("400 bad qty");

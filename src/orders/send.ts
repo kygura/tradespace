@@ -14,29 +14,38 @@ const refused = (e: unknown) => e instanceof ProprError && e.status >= 400 && e.
 export type Submitted = { rows: Array<Record<string, unknown>>; reconciled: boolean };
 
 /**
- * Send one request (one entry with its stop and targets, or one close). When the send errors, the account's orders are
- * read back: orders carrying this request's intentIds were taken by Propr, and they are returned (reconciled) instead
- * of the error, so the caller never reports as unsent, or sends again, what is already at the venue. When none of them
- * is there, a refusal stands as it is; any other error is thrown as SendUnsure, as is a failed read-back.
+ * Send one request (one entry with its stop and targets, or one close). When the send errors, or Propr's answer leaves
+ * out one of the orders, the account's orders are read back: orders carrying this request's intentIds were taken by
+ * Propr, and they are returned (reconciled, after an error) so the caller never reports as unsent, or sends again, what
+ * is already at the venue. After an error with none of them there, a refusal stands as it is. An entry whose fate is
+ * still unknown is thrown as SendUnsure, as is a failed read-back after an error; a reduce-only order Propr answered
+ * without naming comes back with no status.
  */
 export async function submitOrders(client: SendClient, accountId: string, req: { orderGroupId?: string; orders: ProprOrderRequest[] }): Promise<Submitted> {
+  const named = (rows: Array<Record<string, unknown>>, o: ProprOrderRequest) => rows.some((r) => r.intentId === o.intentId && r.status != null);
+  let rows: Array<Record<string, unknown>> = [];
+  let error: unknown;
   try {
-    return { rows: await client.createOrders(accountId, req), reconciled: false };
+    rows = await client.createOrders(accountId, req);
+    // One order, one row: it is that order's, with or without the id.
+    if (req.orders.every((o) => named(rows, o)) || (req.orders.length === 1 && rows.length === 1 && rows[0]!.intentId == null && rows[0]!.status != null)) return { rows, reconciled: false };
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    const ids = new Set(req.orders.map((o) => o.intentId));
-    let seen: Array<Record<string, unknown>>;
-    try {
-      seen = (await client.orders(accountId)).filter((o) => ids.has(String(o.intentId)));
-    } catch {
-      throw new SendUnsure(`${msg} (the orders could not be read back: check the account before sending again)`);
-    }
-    if (!seen.length) {
-      if (refused(e)) throw e;
-      throw new SendUnsure(`${msg} (not on the account yet: Propr may still take it)`);
-    }
-    return { rows: seen, reconciled: true };
+    error = e ?? new Error("the send failed");
   }
+  const msg = !error ? "Propr answered without naming every order" : error instanceof Error ? error.message : String(error);
+  const ids = new Set(req.orders.map((o) => o.intentId));
+  const entry = req.orders.find((o) => o.reduceOnly !== true);
+  let seen: Array<Record<string, unknown>>;
+  try {
+    seen = (await client.orders(accountId)).filter((o) => ids.has(String(o.intentId)));
+  } catch {
+    if (!error && (!entry || named(rows, entry))) return { rows, reconciled: false };
+    throw new SendUnsure(`${msg} (the orders could not be read back: check the account before sending again)`);
+  }
+  if (!seen.length && refused(error)) throw error;
+  const all = [...seen, ...rows.filter((r) => !seen.some((x) => x.intentId === r.intentId))];
+  if (entry ? !named(all, entry) : error && !seen.length) throw new SendUnsure(`${msg} (not on the account yet: Propr may still take it)`);
+  return { rows: all, reconciled: !!error };
 }
 
 /** Statuses that mean the venue did not keep the order. */
