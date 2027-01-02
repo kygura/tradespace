@@ -176,6 +176,8 @@ The server is one Ample app (`tradespace`, service `desk`, deployed from `ample.
    `ample.toml` is part of it, so a merged change to `TRADING_ENABLED` or `PROPR_GUARD` goes live with this. Pass no
    `env`: the app keeps its saved secrets. Compare the server's variable names before and after; never print a value.
    `PROPR_API_KEY` and the Turso pair live in the owner secrets file on the volume (`/setup/turso`), not in the deploy.
+   The web page is Vercel's and a merge doesn't publish it at once. When `web/` changed, also make a production
+   deployment of project `tradespace` from that `main` commit.
 2. **Check**: `GET $URL/healthz` is 200 and lists the loops; the log's first line names the loops, the store
    (`sqlite`) and "password on". Through Vercel: `GET https://tradespace-projects-8bb1.vercel.app/api/session` answers.
 3. **Change the loops**: edit `SERVER_LOOPS` and redeploy, or set it on the service and restart.
