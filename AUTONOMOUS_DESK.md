@@ -17,6 +17,7 @@ Without a mandate nothing arms by itself, as before.
 | API-key fallback when the Claude plan refuses a wake | `src/watch/fallback.ts`, `src/server/secret-cli.ts` | `docs/routine.md`, "API fallback" |
 | Agents page: Mandates and Exits | `web/src/ui/components/DeskRules.tsx`, `/api/desk-rules` in `src/journal/app.ts` | |
 | Routine prompt | `prompts/routine.md`, `prompts/routine/` | |
+| Deploys | Ample tools, by hand | `docs/server.md`, "Ample runbook" |
 
 ## Rules the owner set
 

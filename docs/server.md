@@ -168,19 +168,13 @@ setups to anyone, with no account, size or balance in them (docs/routine.md, "Th
 
 The server is one Ample app (`tradespace`, service `desk`, deployed from `ample.toml`).
 
-1. **Deploy**: by hand. A merge to `main` deploys nothing. Actions > ample deploy > Run workflow
-   (`.github/workflows/ample-deploy.yml`) runs the typecheck and the tests, waits for the owner's click (Review deployments
-   on the run), deploys and checks `/healthz`. `ample.toml` is part of it, so a merged change to `TRADING_ENABLED` or
-   `PROPR_GUARD` goes live with the next deploy. It stops before the tests unless the
-   environment `production` (Settings > Environments) has a required reviewer; limit its deployment branches to `main`. The
-   secrets go in that environment, not in the repo's own secrets, so only an approved run reads them:
-   - `AMPLE_CLIENT_ID`, `AMPLE_CLIENT_SECRET`: from `ample auth agent create --name github-deploy --scope
-     servers:read,servers:write` (`ample auth agent revoke` ends it).
-   - `APP_PASSWORD`, `CLAUDE_ROUTINE_TOKEN`, `AGENT_KEY`: what `ample.toml` declares. A deploy builds the env
-     from the manifest and Ample unsets any secret it isn't given, so a deploy from anywhere else must pass all three
-     with `--name tradespace`. To rotate one, change the environment secret and run the workflow (`AGENT_KEY` also
-     in the Vercel project).
+1. **Deploy**: with the Ample tools, from the `main` he wants live, when he asks. A merge deploys nothing.
+   - `ample_workspace_create` with `from_app` = the `tradespace` app, so the deploy updates that app and not a second desk.
+   - `ample_upload_create` with that workspace and `archive`, then PUT `git archive --format=tar.gz HEAD` to it.
+   - `ample_deploy` with that workspace, `name` `tradespace`, `health_path` `/healthz`.
 
+   `ample.toml` is part of it, so a merged change to `TRADING_ENABLED` or `PROPR_GUARD` goes live with this. Pass no
+   `env`: the app keeps its saved secrets. Compare the server's variable names before and after; never print a value.
    `PROPR_API_KEY` and the Turso pair live in the owner secrets file on the volume (`/setup/turso`), not in the deploy.
 2. **Check**: `GET $URL/healthz` is 200 and lists the loops; the log's first line names the loops, the store
    (`sqlite`) and "password on". Through Vercel: `GET https://tradespace-projects-8bb1.vercel.app/api/session` answers.
