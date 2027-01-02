@@ -45,6 +45,19 @@ export function cleanExitPolicy(raw: Record<string, string>, now: number): ExitP
   return p;
 }
 
+export async function setExitPolicy(kv: Kv, raw: Record<string, string>, now: number): Promise<ExitPolicy> {
+  const p = cleanExitPolicy(raw, now);
+  await kv.set(EXITS_KEY, p);
+  return p;
+}
+
+/** No new trade takes the record after this; trades already held keep following it. */
+export async function endExitPolicy(kv: Kv, now: number): Promise<void> {
+  const p = await readExitPolicy(kv);
+  if (!p) throw new Error("there is no exit record");
+  await kv.set(EXITS_KEY, { ...p, until: new Date(now - 86_400_000).toISOString().slice(0, 10) });
+}
+
 /** A submitted setup with no target gets the owner's fallback for its timeframe, measured from the nearest entry and the
  * stop. With no record, no value for that chart or a market entry it is left as it is, and refused for having none. */
 export function withFallbackTarget(raw: Record<string, unknown>, p: ExitPolicy | null, now: number): Record<string, unknown> {

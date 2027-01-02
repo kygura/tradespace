@@ -7,6 +7,9 @@
 //
 // No timers: the Propr read (every 5 minutes at most, JOURNAL_PROPR_SYNC) and the regime read (hourly) run when the page
 // asks for its state and they're due, and their results are kept in the store, so a cold instance starts from the last read.
+import { endExitPolicy, isCurrent, readExitPolicy, setExitPolicy } from "../desk/exit-policy.ts";
+import { endMandate, readMandates, setMandate, stoppedWhy, viewMandates } from "../desk/mandate.ts";
+import { readInboxState } from "../desk/inbox.ts";
 import { chartOf } from "../charts/settings.ts";
 import { LoginLimit } from "./login-limit.ts";
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
@@ -110,7 +113,7 @@ import { goalsPass, passLine } from "../goals/recheck.ts";
 import { liveHolder } from "../server/lease.ts";
 import { appPassword } from "../app-password.ts";
 import { providerKeys, type ProviderKeysDeps } from "../providers/keys.ts";
-import { agentKeyAct, approveAct, autoAct, Fingerprints, keyAct, NeedsPrint, setupAct, type Act } from "../devices/fingerprint.ts";
+import { agentKeyAct, approveAct, autoAct, Fingerprints, keyAct, NeedsPrint, rulesAct, setupAct, type Act } from "../devices/fingerprint.ts";
 import { deviceRoutes } from "../devices/routes.ts";
 import { deviceName, isRemoved, isSignedOut, looksLikePhone, readDevices, updateDevices, type Devices } from "../devices/store.ts";
 import { phoneRoutes, type PhoneDeps } from "../push/routes.ts";
@@ -789,6 +792,35 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // ---------- Agent keys (src/core/auth.ts): the same create, list and revoke as `bun run agent key`, from the page ----------
     // His password session only. The plain key is in the create answer once and never stored or logged; a key that can
     // place trades (trade:execute) needs confirm_execute, so it is never made by a stray click.
+
+    // ---------- Mandates and the exit record (src/desk/mandate.ts, exit-policy.ts): the Agents page ----------
+    // The records the desk and the routine read. His session writes them, never an agent key; setting one takes the
+    // fingerprint that switching to auto takes, ending one takes none.
+    if (path === "/api/desk-rules" || path.startsWith("/api/desk-rules/")) {
+      if (!owner(req)) return bad("Only your signed-in session can use mandates and exits (set APP_PASSWORD).", 403);
+      const what = path.slice("/api/desk-rules/".length);
+      const now = Date.now();
+      if (method === "GET" && path === "/api/desk-rules") {
+        const [mandates, modes, state, stopped, exits] = await Promise.all([readMandates(journal.kv), readModes(journal.kv), readInboxState(journal.kv), stoppedWhy(journal.kv, env as Record<string, string | undefined>), readExitPolicy(journal.kv)]);
+        return json({ mandates: viewMandates(mandates, modes, state.accounts, { now, at: state.at, stopped }), accounts: state.accounts.map((a) => ({ id: a.id, label: a.label })), exits: exits && { ...exits, current: isCurrent(exits, now) } });
+      }
+      const { fingerprint, account, ...sent } = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+      const id = String(account ?? "");
+      if (method === "PUT") {
+        const no = await prints.check(req, session(req)?.device ?? null, rulesAct(what, { ...sent, account: id }), fingerprint);
+        if (no) return no;
+      }
+      try {
+        if (what === "mandate" && method === "PUT") await setMandate(journal.kv, id, sent, now);
+        else if (what === "mandate" && method === "DELETE") await endMandate(journal.kv, id);
+        else if (what === "exits" && method === "PUT") await setExitPolicy(journal.kv, sent as Record<string, string>, now);
+        else if (what === "exits" && method === "DELETE") await endExitPolicy(journal.kv, now);
+        else return bad("Not found", 404);
+      } catch (e) {
+        return bad(e instanceof Error ? e.message : String(e));
+      }
+      return json({ saved: true });
+    }
 
     if (path === "/api/agent-keys" || path.startsWith("/api/agent-keys/")) {
       if (!owner(req)) return bad("Only your signed-in session can manage agent keys (set APP_PASSWORD).", 403);

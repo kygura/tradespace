@@ -5,6 +5,7 @@ import { KeyStore } from "../core/auth.ts";
 import type { AccountMode } from "../engine/modes.ts";
 import type { Kv } from "../journal/store.ts";
 import { switchesFromEnv } from "../orders/state.ts";
+import { readInboxState } from "./inbox.ts";
 import type { AccountView } from "./inbox.ts";
 
 export const MANDATES_KEY = "desk:mandates";
@@ -67,6 +68,23 @@ export function cleanMandate(raw: Record<string, unknown>, equity: number, now: 
 export async function readMandates(kv: Kv): Promise<Mandates> {
   const v = await kv.get(MANDATES_KEY);
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Mandates) : {};
+}
+
+/** Write one account's mandate as the owner typed it, counting its loss budget from the equity the desk read last. The
+ * owner's shell (mandate-cli.ts) and signed-in session (journal/app.ts) are the only callers. */
+export async function setMandate(kv: Kv, account: string, raw: Record<string, unknown>, now: number): Promise<Mandate> {
+  const state = await readInboxState(kv);
+  const a = state.accounts.find((x) => x.id === account);
+  if (!a || !state.at || now - Date.parse(state.at) > STATE_MAX_MS) throw new Error(`no fresh read of ${account || "that account"}; the desk lists: ${state.accounts.map((x) => x.id).join(", ") || "none"}`);
+  const m = cleanMandate(raw, a.equity ?? 0, now);
+  await kv.set(MANDATES_KEY, { ...(await readMandates(kv)), [account]: m });
+  return m;
+}
+
+export async function endMandate(kv: Kv, account: string): Promise<void> {
+  const { [account]: gone, ...left } = await readMandates(kv);
+  if (!gone) throw new Error(`${account} has no mandate`);
+  await kv.set(MANDATES_KEY, left);
 }
 
 /** Why nothing new may open at all now: the kill switch, the desk's pause or a pause on agents. */

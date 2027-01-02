@@ -36,7 +36,8 @@ the repo is public.
 ## Mandates
 
 A mandate is the owner's standing permission for one account: coins, last day, loss budget, risk per trade, open
-trades. Only the server's shell writes one; no API or tool can.
+trades. It is written on the Agents page (signed in, with the fingerprint that Automatic takes) or from the server's
+shell. The exit record below is on the same page. No agent key or tool can write either.
 
 ```
 bun run mandate list

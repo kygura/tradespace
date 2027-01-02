@@ -30,6 +30,8 @@ export const keyAct = (what: string, key?: unknown, provider?: unknown): Act => 
 export const agentKeyAct = (...what: unknown[]): Act => `agent-key:${digest(what)}`;
 /** One press on a setup, with the setup as it was before it. */
 export const setupAct = (tool: string, args: unknown, before: unknown): Act => `setup:${digest([tool, args, before])}`;
+/** Writing a mandate or the exit record: which, and exactly what. */
+export const rulesAct = (what: string, body: unknown): Act => `rules:${digest([what, body])}`;
 /** Thrown inside a write that turned out to need the fingerprint. */
 export class NeedsPrint extends Error {
   constructor(readonly act: Act) {
