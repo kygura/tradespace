@@ -1,6 +1,8 @@
 // The desk loop's pass over the setups inbox (inbox.ts), once per poll on Ample:
 //
 //   expire      a live setup past its expiry
+//   mandate     inside a live mandate (mandate.ts), a routine plan the checker keeps arms itself and one it drops is
+//               cancelled; resting entries are asked back when what cancels them happens
 //   preview     size a new or edited setup for every target account (the engine's preview: nothing sent; logged to the
 //               setups log only when the desk is dry)
 //               so he and the routine see entry, size, $ risk and room before anything fires
@@ -36,6 +38,10 @@ import {
 import { barOpen } from "../charts/settings.ts";
 import type { Bar } from "../types.ts";
 import { firstClose, planGate, FRESH_MIN } from "./plan.ts";
+import { isCurrent, readExitPolicy } from "./exit-policy.ts";
+import { endOf, readMandates, stoppedWhy, viewMandates } from "./mandate.ts";
+import { expireTagged, RESTING_KEY, type RestingEntry } from "../engine/expiry.ts";
+import { ROUTINE_KEY_ID } from "../agent/env-key.ts";
 import { room } from "./risk.ts";
 import { isOrphan, loggedFor, ROUTING, whileRouting } from "./routing.ts";
 import { readModes } from "../engine/modes.ts";
@@ -102,6 +108,10 @@ export interface InboxDeps {
   range?: (coin: string, from: number, now: number) => Promise<{ hi: number; lo: number } | null>;
   /** A coin's 1h bars since `from`, for a plan that waits for a close. Absent or failing: it keeps waiting. */
   bars?: (coin: string, from: number, now: number) => Promise<Bar[]>;
+  /** The desk's env, for the kill switch. */
+  env?: Env;
+  /** Is this ledger thesis still open; null when it can't be read. Absent: a resting entry is not cancelled for it. */
+  thesisOpen?: (id: string) => Promise<boolean | null>;
   /** `--once`: read and decide nothing, write nothing. */
   inspect?: boolean;
   /** Dry desk: each preview also goes to the setups log (status dry), so a setup posted to the inbox shows with the
@@ -165,6 +175,7 @@ export function liveRecheck(s: ManualSetup, trig: { op: "above" | "below"; level
   if (!(mid > 0)) return { ok: false, decision: "hold", reason: "no live price at send time" };
   if (s.side === "long" ? mid <= s.stop : mid >= s.stop) return { ok: false, decision: "skip", reason: `live ${mid} is past the stop ${s.stop} at send time` };
   if (trig && !triggerMet(trig, mid) && pct(mid, trig.level) > nearPct) return { ok: false, decision: "hold", reason: `live ${mid} left the trigger ${trig.op} ${trig.level} by ${pct(mid, trig.level).toFixed(2)}% while deciding` };
+  if (s.rest && s.entries.every((p) => (s.side === "long" ? p > mid : p < mid))) return { ok: false, decision: "hold", reason: `price is already through every resting entry (live ${mid}): it doesn't chase at market` };
   const rr = rrOf(s, mid);
   // No R:R cutoff here either: a low R:R only shrinks size when the ticket is sized; no reward at all skips.
   if (rr != null && rr <= 0) return { ok: false, decision: "skip", reason: `R:R from the live ${mid} is ${rr}: no reward to the first target` };
@@ -191,16 +202,20 @@ export function queueInboxWake(kv: Kv, now: () => number) {
 const iso = (ms: number) => new Date(ms).toISOString();
 const pct = (a: number, b: number) => (Math.abs(a - b) / b) * 100;
 
-export function accountViews(ctx: DeskCtx, mids: Record<string, number>): AccountView[] {
+export function accountViews(ctx: DeskCtx, mids: Record<string, number>, resting: readonly RestingEntry[] = []): AccountView[] {
   const states = ctx.book.states();
   return ctx.accounts.map((a) => {
     const s = states.find((x) => x.accountId === a.id);
     const rm = s ? room(a, s, mids) : null;
+    const held = (s?.firm?.positions ?? s?.positions ?? []).map((p) => p.coin);
+    // An entry still resting counts as a trade: it can fill at any moment.
+    const waiting = new Set(resting.filter((x) => x.accountId === a.id && !held.includes(x.coin)).map((x) => x.coin));
     return {
       id: a.id, label: a.label, platform: a.platform, broker: a.broker, enabled: a.enabled,
       balance: s?.balance ?? null, equity: s?.equity ?? null,
       room: rm ? { dailyUsd: rm.dailyUsd, floorUsd: rm.floorUsd, toTargetUsd: rm.toTargetUsd, binding: rm.binding } : null,
       openPositions: (s?.firm?.positions ?? s?.positions)?.length ?? 0, pendingTickets: s?.pending.filter((t) => t.status === "sent").length ?? 0,
+      openTrades: held.length + (s?.pending.filter((t) => t.status === "sent").length ?? 0) + waiting.size,
     };
   });
 }
@@ -221,8 +236,8 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   const note = market && s.orderType === "limit" ? " (the price went through every rung: at market)" : rungs.length < s.entries.length ? ` (${s.entries.length - rungs.length} rung(s) already through the mark dropped)` : "";
   why = why + note;
   return {
-    origin: s.conjecture ? "conjecture" : "setup", ...(agentKeyOf(s) ? { key: agentKeyOf(s) } : {}), coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
-    stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), ...(s.stopAtCluster ? { stopAtCluster: s.stopAtCluster } : {}), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), ...(s.conjecture ? { horizonH: s.conjecture.horizonH } : {}), ...(s.timeframe ? { timeframe: s.timeframe } : {}),
+    ...(s.rest && !market ? { rest: true } : {}), origin: s.conjecture ? "conjecture" : "setup", ...(agentKeyOf(s) ? { key: agentKeyOf(s) } : {}), coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
+    stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : s.held ? { exit: "hold" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), ...(s.stopAtCluster ? { stopAtCluster: s.stopAtCluster } : {}), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), ...(s.conjecture ? { horizonH: s.conjecture.horizonH } : {}), ...(s.timeframe ? { timeframe: s.timeframe } : {}),
     ...(accounts?.length ? { accounts } : {}),
     trigger: t ? `setup ${s.id}: price ${t.op} ${t.level}` : `setup ${s.id}: market`,
     ...(s.invalidation ? { invalidation: s.invalidation } : {}),
@@ -288,7 +303,15 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
   const doc = await readInboxIfMoved(d.kv);
   // Modes come from the engine's store (src/engine/modes.ts), read at every tick: a switch on the desk page counts at once.
   const modes = await readModes(d.kv);
-  const views = accountViews(d.ctx, mids);
+  const restingNow = (await d.kv.getVersioned(RESTING_KEY)).value;
+  const resting = (Array.isArray(restingNow) ? (restingNow as RestingEntry[]) : []).filter((x) => x.until > now);
+  const views = accountViews(d.ctx, mids, resting);
+  const stopped = await stoppedWhy(d.kv, d.env ?? {});
+  const mandates = viewMandates(await readMandates(d.kv), modes, views, { now, at, stopped });
+  /** The live mandates a setup could go out under. */
+  const covering = (s: ManualSetup) => mandates.filter((m) => m.live && m.coins.includes(s.coin) && (!s.accounts.length || s.accounts.includes(m.account)));
+  /** Trades opened in this pass, per account, which the views don't show yet. */
+  const opened = new Map<string, number>();
   if (!reviewWakeSeen.has(d.kv)) reviewWakeSeen.set(d.kv, (await readInboxState(d.kv)).lastReviewWakeAt);
   const st = { lastReviewWakeAt: reviewWakeSeen.get(d.kv) ?? null };
 
@@ -302,6 +325,67 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       out.push(`setup ${s.id} was interrupted while routing: ${lines.join(" || ")}`);
     } catch (e) {
       out.push(`setup ${s.id}: ${(e as Error).message}`);
+    }
+  }
+
+  /** Ask a setup's resting entries back. The stop of anything that had filled stays. */
+  const withdraw = async (s: ManualSetup, why: string) => {
+    const n = await expireTagged(d.kv, `inbox_${s.id}`, now);
+    await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, withdrawn: { at, why } }, at, `resting entry asked back: ${why}`));
+    if (n) await d.wake({ id: `setup-withdrawn-${s.id}`, severity: "high", text: `Setup ${s.id} ${s.side} ${s.coin}: its resting entry is being cancelled (${why}).`, detail: { type: "setup_withdrawn", setupId: s.id, coin: s.coin, why } });
+    out.push(`setup ${s.id} resting entry asked back (${n}): ${why}`);
+  };
+
+  // Resting entries: what cancels them is checked here, with or without a run of the routine.
+  for (const s of d.inspect ? [] : doc.items.filter((x) => x.fired && (x.rest || x.mandate) && x.orderType === "limit" && (x.state === "fired" || x.state === "cancelled"))) {
+    try {
+      const tag = `inbox_${s.id}`;
+      if (s.withdrawn) {
+        // An approval that came after the withdrawal sent it all the same.
+        if (resting.some((x) => x.tag === tag)) await expireTagged(d.kv, tag, now);
+        continue;
+      }
+      if (!s.expiresAt || Date.parse(s.expiresAt) <= now) continue; // the expiry sweep has it
+      let why = s.state === "cancelled" ? "cancelled" : stopped;
+      if (!why && s.mandate) why = s.accounts.map((id) => mandates.find((m) => m.account === id)).find((m) => !m || m.over)?.why ?? (s.accounts.some((id) => !mandates.some((m) => m.account === id)) ? "its mandate was ended" : null);
+      if (!why && s.invalidationLevel != null) {
+        const r = d.range ? await d.range(s.coin, levelsSince(s), now).catch(() => null) : null;
+        const seen = [mids[s.coin] ?? 0, s.side === "long" ? (r?.lo ?? 0) : (r?.hi ?? 0)].filter((x) => x > 0);
+        if (seen.length && (s.side === "long" ? Math.min(...seen) <= s.invalidationLevel : Math.max(...seen) >= s.invalidationLevel)) why = `the invalidation level ${s.invalidationLevel} traded`;
+      }
+      if (!why && s.thesisId && d.thesisOpen && (await d.thesisOpen(s.thesisId).catch(() => null)) === false) why = "its thesis is no longer open";
+      if (why) await withdraw(s, why);
+    } catch (e) {
+      out.push(`setup ${s.id}: ${(e as Error).message}`);
+    }
+  }
+
+  // Inside a live mandate a routine plan needs no owner: kept, it arms; dropped, it dies. Answers older than the mandate wait.
+  for (const s of d.inspect ? [] : doc.items.filter((x) => x.state === "logged" && x.plan && !x.conjecture && x.submitKey === ROUTINE_KEY_ID && x.thesisId && x.check && !x.checkDue)) {
+    try {
+      const m = covering(s).filter((x) => s.check!.at > x.setAt);
+      if (!m.length) continue;
+      if (s.check!.call === "drop") {
+        const why = `the checker says drop: ${s.check!.objection}`;
+        if (await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "cancelled", ...planOver(x, at, why) }, at, why))) out.push(`plan ${s.id} dropped: ${s.check!.objection}`.slice(0, 300));
+        continue;
+      }
+      // Held by the owner's exit record: one that ends on a close needs the level, or it waits for the owner.
+      const policy = await readExitPolicy(d.kv);
+      const held = !!policy && isCurrent(policy, now) && (s.timeframe === "1d" || s.timeframe === "1w") && policy.hold.includes(s.timeframe);
+      if (held && policy.close !== "none" && s.invalidationLevel == null) continue;
+      const end = Math.max(...m.map((x) => endOf(x)));
+      const armed = await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "armed", mandate: true, held, armKey: ROUTINE_KEY_ID, accounts: m.map((y) => y.account), expiresAt: iso(Math.min(end, x.expiresAt ? Date.parse(x.expiresAt) : end)), needsPreview: true, nearWakeAt: null, decision: null }, at, `armed inside the mandate of ${m.map((y) => y.account).join(", ")}: the checker keeps it`));
+      if (!armed) continue;
+      out.push(`plan ${s.id} armed inside its mandate`);
+      // The plan it takes over from goes, and so does that one's resting entry.
+      for (const old of doc.items.filter((x) => x.id !== s.id && x.mandate && x.coin === s.coin && x.side === s.side && (x.timeframe ?? null) === (s.timeframe ?? null))) {
+        const why = `replaced by ${s.id}`;
+        if (old.state === "armed" || old.state === "held") await commit(d, old.id, old.updatedAt, (x) => ev({ ...x, state: "cancelled", replacedBy: s.id, ...planOver(x, at, why) }, at, why));
+        else if (old.state === "fired" && !old.withdrawn) await withdraw(old, why);
+      }
+    } catch (e) {
+      out.push(`plan ${s.id}: ${(e as Error).message}`);
     }
   }
 
@@ -364,6 +448,14 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         waitingSaid.set(s.id, back);
         continue;
       }
+      // Armed by a mandate: it must still hold, with room for one more trade.
+      const under = s.mandate ? covering(s).filter((m) => m.openTrades + (opened.get(m.account) ?? 0) < m.maxOpenTrades) : null;
+      if (under && !under.length) {
+        const no = `no live mandate with room: ${mandates.filter((m) => s.accounts.includes(m.account)).map((m) => `${m.account} ${m.why ?? "is at its open trades"}`).join("; ") || "ended"}`;
+        if (waitingSaid.get(s.id) !== no) out.push(`plan ${s.id} waits: ${no}`.slice(0, 300));
+        waitingSaid.set(s.id, no);
+        continue;
+      }
       const mid = mids[s.coin] ?? 0;
       if (!(mid > 0)) continue;
       const trig = triggerOf(s);
@@ -397,7 +489,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         continue;
       }
 
-      const targets = views.filter((a) => a.enabled && (!s.accounts.length || s.accounts.includes(a.id)));
+      const targets = views.filter((a) => a.enabled && (!s.accounts.length || s.accounts.includes(a.id)) && (!under || under.some((m) => m.account === a.id)));
       const radar = await d.ctx.market.radar().catch(() => null);
       const vol = radar?.dayVol?.[s.coin];
       const perp = d.perp ? await d.perp(s.coin).catch(() => null) : null;
@@ -445,10 +537,19 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       firedNow++;
       const cap = [s.maxRiskPct, d.cfg.maxRiskPct].filter((x): x is number => x != null);
       const fresh = freshRead(s, now, d.cfg.readMaxAgeMin);
-      const read = readUnlocks(s, fresh) ? fresh : null;
-      const oin = openIn(s, pick ?? (s.accounts.length ? s.accounts : null), `${d.decider.name} take: ${r.reason}`, now, liveMid || mid);
+      // Inside a mandate the checker's fresh keep, or the routine's own fresh read, stands for the read an auto account needs.
+      const kept = !!under && s.check?.call === "keep" && now - Date.parse(s.check.at) <= d.cfg.readMaxAgeMin * 60_000;
+      const read = readUnlocks(s, fresh) || (under && (fresh || kept)) ? (fresh ?? s.check) : null;
+      const oin = openIn(s, pick?.length ? pick : (under ? under.map((m) => m.account) : s.accounts.length ? s.accounts : null), `${d.decider.name} take: ${r.reason}`, now, liveMid || mid);
       // The setup's own cap (and the desk-wide one) is a cap on the risk per account: the engine sizes under it.
       if (cap.length) oin.riskCap = { pct: Math.min(...cap) };
+      // The mandate's risk per trade, and never more than the budget has left.
+      if (under) {
+        oin.riskCap = { pct: Math.min(...cap, ...under.map((m) => m.maxRiskPct)), usd: Math.min(...under.map((m) => m.lossLeftUsd!)) };
+        const end = Math.min(...under.map((m) => endOf(m)));
+        if (oin.restUntil) oin.restUntil = Math.min(oin.restUntil, end);
+        for (const m of under) if (oin.accounts?.includes(m.account)) opened.set(m.account, (opened.get(m.account) ?? 0) + 1);
+      }
       // auto sends only on the back of a fresh read; without one it is held to SETUP_AUTO_WITHOUT_READ (approve by default)
       const held = read == null && views.some((a) => targets.some((t) => t.id === a.id) && modeOf(modes, a.id) === "auto");
       if (read == null) oin.maxMode = d.cfg.autoWithoutRead;

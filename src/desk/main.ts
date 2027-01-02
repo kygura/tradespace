@@ -2,6 +2,7 @@
 // it polls prices every DESK_POLL_SECONDS, runs the code-side upkeep (expired tickets, stops and targets crossed, room
 // near a limit, Propr balances) and waits for a wake trigger (loop.ts). Run exactly one per state dir: two loops send
 // every ticket twice.
+import { runExits } from "./exit.ts";
 import { mapMaxAge, readMarket } from "../market-read.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
@@ -62,6 +63,7 @@ import type { GuardClient } from "../guard/propr-guard.ts";
 import { positionAlerts, positionWatch, proprPositionsReader, watchedPositions, type PositionWatch } from "./position-alerts.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
 import { sweepExpired } from "../engine/expiry.ts";
+import { ThesisStore } from "../thesis/store.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -444,6 +446,11 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       range: hlRange(),
       bars: hlHourly(),
       forced: forcedFromKv(kv),
+      env: d.env,
+      thesisOpen: async (id) => {
+        const t = (await new ThesisStore(kv).all()).flatMap((x) => x.theses).find((x) => x.thesis.id === id);
+        return t ? t.thesis.status === "open" : null;
+      },
       inspect: d.inspect,
       logPreviews: d.dry,
     },
@@ -550,6 +557,7 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
         for (const l of lines) d.ctx.journal(l);
       }
       if (conj) for (const l of await runConjectures(conj, mids).catch((e) => [`conjecture pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
+      if (conj) for (const l of await runExits(conj, mids).catch((e) => [`exit pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
       await sweep();
       // The trade record: read and graded on its own clock. It feeds nothing back into this loop.
       if (d.kv && !d.inspect && d.ctx.now() - casesReadAt >= casesEveryMs(d.env)) {

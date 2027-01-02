@@ -2,6 +2,7 @@
 // straight into Tradespace, no PR and no hardcoded positions; the "tradespace events" routine hydrates them with
 // annotations and a structured read. The desk loop on Ample (src/desk/inbox-run.ts) is the only thing that decides
 // and routes: nothing here sends an order. Switching an account to auto is trade:execute (or his web session).
+import { isCurrent, readExitPolicy, withFallbackTarget } from "../desk/exit-policy.ts";
 import { z } from "zod";
 import { ROUTINE_KEY_ID } from "./env-key.ts";
 import { NotFound } from "../core/journal.ts";
@@ -26,6 +27,8 @@ import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { edgeOf } from "../desk/edge.ts";
 import { checkStories } from "../desk/stories.ts";
+import { readMandates, stoppedWhy, viewMandates } from "../desk/mandate.ts";
+import { readRunLog, RunLogSchema, writeRunLog } from "../desk/runlog.ts";
 import { readModes } from "../engine/modes.ts";
 import { askWithdraw } from "../engine/expiry.ts";
 
@@ -129,6 +132,38 @@ export const SETUP_TOOLS: Tool[] = [
     run: (_a, c) => call(() => checkPacket({ kv: c.kv, now: now(c), candles: (coin, tf, hours) => hlCandles(coin, tf, hours, c.fetch, now(c)), options: () => optionsBoard(c.fetch ?? fetch, now(c)) })),
   },
   {
+    name: "mandates_read",
+    title: "What the routine may do on each account",
+    description: "The owner's mandates, one per account: mode (dry, approve, auto), coins, last day, most risk per trade, most open trades, open now, loss budget left in dollars (null: the account can't be read now), live, and why not. A plan the checker keeps arms itself only inside a live one. `exits` is the owner's exit record (null: none). Nothing writes a mandate or that record through this API: only the owner does, on the server.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    run: async (_a, c) => {
+      const [mandates, modes, state, stopped] = await Promise.all([readMandates(c.kv), readModes(c.kv), readInboxState(c.kv), stoppedWhy(c.kv, c.env)]);
+      const exits = await readExitPolicy(c.kv);
+      return { mandates: viewMandates(mandates, modes, state.accounts, { now: now(c), at: state.at, stopped }), accountsReadAt: state.at, exits: exits && { ...exits, current: isCurrent(exits, now(c)) } };
+    },
+  },
+  {
+    name: "run_log_read",
+    title: "What the last runs left",
+    description: "The run log, newest first: what the desk holds and why, what changed and what it waits for. Read at the start of every run, then checked against the accounts, which are the truth.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 30 } }, additionalProperties: false },
+    run: async (a, c) => ({ runs: (await readRunLog(c.kv)).slice(0, Math.max(1, Math.min(30, Number(a.limit) || 3))) }),
+  },
+  {
+    name: "run_log_write",
+    title: "Write this run to the log",
+    description: "One entry at the end of a run: holds, did and waiting, each a list of lines. Private, unlike the relay.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: schema(RunLogSchema),
+    run: (a, c) => call(() => writeRunLog(c.kv, a, now(c))),
+    statusOf: () => 201,
+  },
+  {
     name: "checker_score",
     title: "The checker's calls against what happened",
     description: "Every plan the checker answered that filled as written and ended, kept next to dropped: how many made money, lost, never filled, and the average result in R after fees. Every plan is graded the same way, traded or not. `ready` from 20 finished plans.",
@@ -151,14 +186,15 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_submit",
     title: "Submit a setup",
     description:
-      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the timeframe (15m, 1h, 4h, 1d or 1w: the chart it is read and its stop drawn on; the stop must clear that chart's ATR, and without one it is measured against the 1h ATR and the preview says so), the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces the live setups on the same coin, side and chart, and any live ids in `replaces`: those go to cancelled, marked with the new id. A key never replaces a setup the owner submitted or armed, and a setup that is only logged never replaces an armed one: both then stay live, and the new setup's events say so. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}. crowd: {stance: with|against|none, why}: where the trade stands to the crowd; at the trigger code holds the setup unless that is what it reads, and with no crowd line it waits, against a crowded side, until that side breaks. The watch reads timing each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
+      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets (left out: the owner's fallback multiple of the risk for that timeframe, when his exit record has one and the entry is a limit), the timeframe (15m, 1h, 4h, 1d or 1w: the chart it is read and its stop drawn on; the stop must clear that chart's ATR, and without one it is measured against the 1h ATR and the preview says so), the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces the live setups on the same coin, side and chart, and any live ids in `replaces`: those go to cancelled, marked with the new id. A key never replaces a setup the owner submitted or armed, and a setup that is only logged never replaces an armed one: both then stay live, and the new setup's events say so. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}. crowd: {stance: with|against|none, why}: where the trade stands to the crowd; at the trigger code holds the setup unless that is what it reads, and with no crowd line it waits, against a crowded side, until that side breaks. The watch reads timing each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(SubmitSchema),
     run: async (a, c) => {
       await storiesOf(a, c, a.coin);
+      const filled = withFallbackTarget(a, await readExitPolicy(c.kv), now(c));
       const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => {
-        const made = newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), key: c.caller.keyId, taken });
+        const made = newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...filled, arm: false } : filled, { now: now(c), by: by(c), key: c.caller.keyId, taken });
         c.guard?.(null, made);
         return made;
       }, c.caller.account)));

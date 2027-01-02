@@ -226,7 +226,7 @@ export const entryDistance: Check = ({ intent: i, profile: p }) => {
   const lim = own != null && atr ? Math.max(own, +((atr * Math.sqrt(ENTRY_AWAY_BARS) * 100) / mid).toFixed(1)) : own;
   const bad: string[] = [];
   if (crossing.length) bad.push(`${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.map((l) => l.price).join(", ")}) ${crossing.length === 1 ? "is" : "are"} more than ${ENTRY_THROUGH_MID_PCT}% through the mid ${num(mid)}: it would fill at once as a taker, use a price that rests or a market order (api, desk)`);
-  if (lim != null && away > lim) bad.push(`nearest rung ${away.toFixed(1)}% from the mid, over ${lim}% (desk: too far to be a plan for today)`);
+  if (lim != null && away > lim && !i.rest) bad.push(`nearest rung ${away.toFixed(1)}% from the mid, over ${lim}% (desk: too far to be a plan for today)`);
   return res("entry_distance", !bad.length, bad.join("; ") || `nearest rung ${away.toFixed(2)}% from the mid, none more than ${ENTRY_THROUGH_MID_PCT}% through it`, lim ?? null, +away.toFixed(4), lim != null ? "desk" : undefined);
 };
 

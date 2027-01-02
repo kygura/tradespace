@@ -348,7 +348,7 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         if (until != null) {
           if (until <= now) return finish({ status: "refused", mode, reasons: ["the plan has expired: nothing sent"] });
           try {
-            await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until, ids: reqs.map((r) => r.orders[0]!.intentId), ...(cur.intent.clip ? { algo: cur.intent.clip.algo } : {}) });
+            await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until, ids: reqs.map((r) => r.orders[0]!.intentId), ...(cur.intent.setup ? { tag: cur.intent.setup } : {}), ...(cur.intent.clip ? { algo: cur.intent.clip.algo } : {}) });
           } catch (e) {
             return finish({ status: "refused", mode, reasons: [`its expiry could not be recorded (${msg(e)}): nothing sent`] });
           }

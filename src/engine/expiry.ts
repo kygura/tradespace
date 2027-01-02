@@ -35,6 +35,8 @@ export interface RestingEntry {
   until: number;
   /** The entries' intent ids. */
   ids: string[];
+  /** The trade's setup name (Intent.setup), so a plan's own entries can be asked back. */
+  tag?: string;
   /** A running algo's clip: only its latest is kept, since it rests one at a time. */
   algo?: string;
   /** Its send got no clear answer: looked for until then (ms), and withdrawn when it shows. */
@@ -70,6 +72,13 @@ export async function noteResting(kv: Kv, e: RestingEntry): Promise<void> {
 /** Bring the expiry of what went out for this trade since `since` forward to now, so the next sweep pulls it. */
 export const expireNow = (kv: Kv, q: { coin: string; side: "long" | "short"; since: number; except?: string[] }, now: number): Promise<void> =>
   change(kv, (l) => l.map((x) => (x.coin === q.coin && x.side === q.side && x.at >= q.since && !q.except?.includes(x.accountId) ? { ...x, until: Math.min(x.until, now) } : x)));
+
+/** Make every recorded entry under `tag` due now, so the next sweep pulls it. Returns how many. */
+export async function expireTagged(kv: Kv, tag: string, now: number): Promise<number> {
+  let n = 0;
+  await change(kv, (l) => ((n = l.filter((x) => x.tag === tag).length), l.map((x) => (x.tag === tag ? { ...x, until: Math.min(x.until, now) } : x))));
+  return n;
+}
 
 /** Whether this system placed the order: the engine's ids, the agent API's and the ladder's. */
 export const isOurs = (o: { intentId?: unknown }): boolean => isEngineId(o.intentId) || isAgentId(o.intentId) || isLadderId(o.intentId);

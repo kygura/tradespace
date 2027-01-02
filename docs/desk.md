@@ -260,7 +260,8 @@ before. Rules in `src/desk/plan.ts`, store in `src/desk/plan-store.ts`.
   strongest objection, for those levels only, and is refused on data over 30 minutes old. An edit to entry, stop, target or
   trigger clears it. One still missing after 30 minutes queues one wake.
 - **What it holds back** (`planGate`): without an answer a plan can't be armed by an agent, and an armed one is not decided
-  or, for a conjecture, not placed. A drop waits for the owner, who arms it anyway or drops it. A keep adds nothing: the
+  or, for a conjecture, not placed. A drop waits for the owner, who arms it anyway or drops it (a routine plan
+  inside a live mandate is cancelled instead: `docs/setups-mcp.md`, "Mandates"). A keep adds nothing: the
   decider, the guards, the sizing and the account modes come after it as before.
 - **Its trigger**: a plan that waits for a close waits in code (`plan.waits`): the desk looks at the closed bars once a bar
   and keeps the time it came.

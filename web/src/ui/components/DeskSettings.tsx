@@ -8,6 +8,7 @@ import { useProposals } from '../../lib/proposals'
 import type { DeskSettings, TodayFeed } from '../../lib/types'
 import { useDesk } from '../../lib/desk'
 import { Button } from './Button'
+import { DeskRules } from './DeskRules'
 import { FoldPanel } from './Panel'
 
 /** All of them, read and saved with the rest of the desk. */
@@ -20,6 +21,7 @@ export function DeskSettingsPanels({ open = true }: { /** The account modes star
   return (
     <>
       {proposals.data && <AccountModes key={String(open)} open={open} modes={proposals.data.modes} onChanged={proposals.refetch} />}
+      <DeskRules />
       <AutoSettings
         doc={today?.settings ?? null}
         onSaved={(s) => {

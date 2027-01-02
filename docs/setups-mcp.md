@@ -31,7 +31,54 @@ the repo is public.
   refused (403); closing, cancelling, exits and reads still work. A setup it armed is skipped then, as after a revoke, unless the
   owner armed or released it himself (`docs/algos.md`, "Getting out, resends and keys").
 - `AGENT_KEY` (the routine) reaches REST only, never MCP: it reads the inbox, submits setups (logged, not armed,
-  unless `SETUP_ROUTINE_ARMS=1`), annotates, writes reads and holds. It cannot arm, cancel, fill or change modes.
+  unless `SETUP_ROUTINE_ARMS=1`), annotates, writes reads and holds. It cannot arm, cancel, fill or change modes. A mandate (below) is how the owner lets its plans arm without being asked.
+
+## Mandates
+
+A mandate is the owner's standing permission for one account: coins, last day, loss budget, risk per trade, open
+trades. It is written on the Agents page (signed in, with the fingerprint that Automatic takes) or from the server's
+shell. The exit record below is on the same page. No agent key or tool can write either.
+
+```
+bun run mandate list
+bun run mandate set <account> coins=BTC,ETH until=<YYYY-MM-DD> lossUsd=<usd> maxRiskPct=<pct> maxOpenTrades=<n>
+bun run mandate end <account>
+```
+
+- Every field is required. The account's equity when it is written is the mark the loss budget is counted from.
+- Inside a live one, a routine plan that names an open thesis arms once the checker keeps it, and is cancelled when the
+  checker drops it. Answers older than the mandate don't count. The account's mode still decides what arming does:
+  dry logs, approve queues, auto sends.
+- On an auto account the checker's fresh keep stands for the fresh read `auto` otherwise needs.
+- A limit with `rest: true` and `invalidation_level` goes out once armed and is exempt from the 4% entry-distance cap.
+  Code asks it back when that level trades, its thesis closes, the mandate ends or is spent, or the desk is stopped.
+- The kill switch, the desk's pause and a pause on agents stop all of it.
+
+### The exit record
+
+One dated record, written on the server and read by code and the routine (`src/desk/exit-policy.ts`). Nothing in it has
+a default, and with no record trades take profit at their targets as usual.
+
+```
+bun run exits show
+bun run exits set hold=1d,1w close=own trail=1M fallback=4h:<R>,1d:<R> until=<YYYY-MM-DD> [note="..."]
+bun run exits end
+```
+
+- `hold`: timeframes whose self-armed trades rest no take-profit. Nothing is sold at a target.
+- `close`: `1d`, `1w`, `own` or `none`. That chart's close past the setup's `invalidation_level` closes what is held. A
+  wick doesn't. Unless `none`, a held plan without the level waits for the owner.
+- `trail`: `1d`, `1w`, `1M` or `none`. The stop moves behind that chart's last swing and only tightens. Months are
+  built from daily bars, and a monthly swing takes at least five months to form.
+- `fallback`: the target, as a multiple of the risk, for a submitted limit setup that names none.
+- `until`: the last day new trades take the record. Held trades keep following the latest one, so `set` changes them.
+
+Off auto, each exit step is a `setup_exit` wake asking the owner. Held trades are Propr accounts only. A swing at a
+liquidation cluster is not stepped past, as it is for a conjecture. Conjecture exits are unchanged.
+
+Limits: conjectures are not restricted by mandates. A spent budget stops new trades and pulls resting entries but
+closes nothing (positions keep their stops). A proposal already in the approval queue can still be approved, and is
+asked back on the next pass. Hand-listed accounts' tickets can't be cancelled by code.
 
 ## What a setup goes through
 

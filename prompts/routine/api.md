@@ -129,6 +129,14 @@ A goal with `plan` (docs/plans.md) also has steps, on paper only. The shapes are
 
 `{"verdict":"keep","reason":"<one line>"}`, with the item's id. `keep` or `close`. `close` makes the guard close at market on its next tick; no answer keeps the stop. 409: already settled, so report it and don't retry.
 
+## Run log: `GET` and `POST /api/v1/runlog`
+
+```json
+{"holds":["<account, coin, side, size, entry, stop, thesis>"],"did":["<what changed and why>"],"waiting":["<what is awaited and what would cancel it>"]}
+```
+
+All three lists, each at most 40 lines of 400 characters; empty is fine. It is private. The server keeps 30; `GET ?limit=3` gives the newest first.
+
 ## Run summary: `POST /api/v1/relay`
 
 `{"summary":"<the final message, at most 6000 characters>"}`. Build the body with `jq -n --arg s "$TEXT" '{summary:$s}'`. 200: saved, with the public `lines` and how many were `withheld`; a withheld line is normal, so don't reword it. Sending the same text again within 10 minutes is safe. 400: the message names the problem; fix it once. 403 or 404: the server is older than this step, so don't retry and leave it out of the summary. Any other failure: retry once, then report it.

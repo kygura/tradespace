@@ -107,6 +107,9 @@ short stop clusters, about 6,000 writes a month, well inside the 500K free budge
 
 ## 2. Deploy the server to Ample from GitHub Actions (23 Dec 2026)
 
+**Retired (2 Jan 2027):** the owner dropped this. The workflow and its script are deleted; deploys use the Ample tools
+(docs/server.md, Ample runbook). The text below is history.
+
 **Update (24 Dec 2026):** option B is in the workflow: a deploy waits for the owner's approval, and stops when the
 `production` environment has no required reviewer. The secrets below go in that environment (docs/server.md, Ample runbook).
 

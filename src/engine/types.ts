@@ -48,7 +48,7 @@ export interface Intent {
   targets: number[];
   /** "owner": no take-profit on purpose, the owner decides when to sell (a daily or weekly bottom or top catch). The
    * size then comes from the stop alone. Without it an intent with no target is refused. */
-  exit?: "owner";
+  exit?: "owner" | "hold";
   reason: string;
   /** Why the stop belongs at the cluster it sits at. Without it an account on auto refuses such an entry. */
   stopAtCluster?: StopAtCluster;
@@ -82,6 +82,8 @@ export interface Intent {
   /** When a limit entry stops being wanted (ms): the desk loop cancels it if it still rests then (expiry.ts). Absent:
    * `expiryMin` from the send. */
   restUntil?: number;
+  /** A limit meant to wait far from price, with what cancels it (the setup's invalidation level): no distance cap. */
+  rest?: boolean;
   /** Folded into the order ids and the ticket id, so a deliberate re-send of the same trade inside one id bucket (a
    * chase's re-price: its old order was withdrawn, price may be back where it was) is not mistaken for a repeat of the
    * withdrawn order. Absent for every other caller: their ids are the trade's alone. */

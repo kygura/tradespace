@@ -17,7 +17,8 @@ import { WatchQueue, toQueued, type QueuedSignal, type SignalPayload } from "./q
 import { applyCooldown } from "./run.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 import { formatTimeframe, tfEnv } from "../timeframe.ts";
-import { atOrAbove, queueWake, routineRefusedForGood, routineWent, wake, withDeskPicture, type WakeCall, type WakeConfig } from "./wake.ts";
+import { atOrAbove, queueWake, routineRefusedForGood, routineWent, wake, wakeText, withDeskPicture, type WakeCall, type WakeConfig } from "./wake.ts";
+import { fallbackOf, planRefused, startFallback } from "./fallback.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -107,7 +108,10 @@ export class WatchDesk {
     let woke = call?.reason ?? "no decision";
     let wakes = 0;
     if (call?.wake && s.wake) {
-      const r = await wake({ ...call, batch: await withDeskPicture(this.kv, call.batch) }, t.generatedAt, this.deps.env, this.deps.fetch, t.cfg.attentionCap);
+      const full = { ...call, batch: await withDeskPicture(this.kv, call.batch) };
+      const r = await wake(full, t.generatedAt, this.deps.env, this.deps.fetch, t.cfg.attentionCap);
+      // The plan refused it: the same run on the API key, when the owner set that up (fallback.ts).
+      if (planRefused(r.routine) && fallbackOf(this.deps.env)) r.routine = `${await startFallback(this.kv, this.deps.env, wakeText(full, t.generatedAt, t.cfg.attentionCap), t.now)}; plan: ${r.routine}`;
       woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}`;
       if (routineWent(r.routine)) {
         wakes = 1;

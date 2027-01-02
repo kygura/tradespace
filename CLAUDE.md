@@ -9,3 +9,8 @@
 - A refresh with no news changes nothing.
 - Retired files say so on line 1, and no job reads them.
 - Before a PR, move the clock forward a year and list what breaks.
+
+## Deploys
+
+- Deploy with the Ample tools, directly (docs/server.md, "Ample runbook"). No GitHub Actions deploy, no deploy tokens.
+- Deploy only when the owner asks. A merge deploys nothing.
