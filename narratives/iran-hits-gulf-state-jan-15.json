@@ -1,0 +1,45 @@
+{
+  "slug": "iran-hits-gulf-state-jan-15",
+  "title": "Iran hits a Gulf state by Jan 15",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Iran carries out a missile, drone or air strike on the territory of a Gulf Arab state between Jan 1 and the end of Jan 15 2027, New York time, confirmed by that state's government or by two major news outlets",
+  "expectedBy": "2027-01-16",
+  "odds": 0.95,
+  "assets": [
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "It trades through the weekend while stock markets are shut, so a strike on the Gulf would show here first. The direction is a judgement, not measured."
+    },
+    {
+      "symbol": "ETH",
+      "ifYes": "down",
+      "note": "The same risk-off channel as BTC. The direction is a judgement, not measured."
+    },
+    {
+      "symbol": "SP500",
+      "ifYes": "down",
+      "note": "A hit on Gulf oil supply would feed inflation and yields. Futures are shut until Jan 3 23:00 UTC, so the index can gap. The direction is a judgement, not measured."
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "down",
+      "note": "The same oil and yield channel as the S&P 500, and the same weekend gap. The direction is a judgement, not measured."
+    }
+  ],
+  "tells": [
+    "Gulf states close their airspace or sound alerts",
+    "Iran names bases or oil sites in the Gulf as targets",
+    "The Brent perp on Hyperliquid trades over its Jan 1 high of 94.77",
+    "Against it: a halt to the strikes or talks are announced"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2027-01-01T23:50:00Z",
+      "odds": 0.95,
+      "note": "Opened as the next step after the US and Israeli strikes of Jan 1. Polymarket prices Iran targeting a Gulf state at 95% by Jan 15 (read Jan 1 23:49Z, $18K volume, so the number is rough, and its exact rules were not read). So far Iran has fired at Israel (Israeli military, 23:28Z, NBC News); no hit on a Gulf state was found."
+    }
+  ]
+}
