@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "Iran carries out a missile, drone or air strike on the territory of a Gulf Arab state between Jan 1 and the end of Jan 15 2027, New York time, confirmed by that state's government or by two major news outlets",
   "expectedBy": "2027-01-16",
-  "odds": 0.95,
+  "odds": 0.98,
   "assets": [
     {
       "symbol": "BTC",
@@ -34,12 +34,17 @@
     "The Brent perp on Hyperliquid trades over its Jan 1 high of 94.77",
     "Against it: a halt to the strikes or talks are announced"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2027-01-01T23:50:00Z",
       "odds": 0.95,
       "note": "Opened as the next step after the US and Israeli strikes of Jan 1. Polymarket prices Iran targeting a Gulf state at 95% by Jan 15 (read Jan 1 23:49Z, $18K volume, so the number is rough, and its exact rules were not read). So far Iran has fired at Israel (Israeli military, 23:28Z, NBC News); no hit on a Gulf state was found."
+    },
+    {
+      "at": "2027-01-02T00:34:00Z",
+      "odds": 0.98,
+      "note": "Odds 0.95 to 0.98, nearing: Al Jazeera's live page lists a Saudi civil defence warning in Al Kharj Governorate (read Jan 2 about 00:24Z), so the alert tell shows. TASS, citing the Baghdad Today portal, reports missiles fired at US bases in the Gulf region without naming a base; no Gulf government has confirmed a hit that this run found, so it stays open. Polymarket is at 99.6% by Jan 15 (00:34Z, $35K volume); its rules count targeting, a lower bar than the hit this outcome needs. Brent perp 94.1, its high has only matched 94.77."
     }
   ]
 }
