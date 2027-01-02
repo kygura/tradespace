@@ -1,11 +1,11 @@
 {
   "slug": "nvda-chip-export-bill-jan-1",
   "title": "AI chip export bill: Trump signs, vetoes or lets it pass by Jan 1",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "The Export Controls Modernization Act becomes law, signed or without a signature, by Jan 2 2027",
   "expectedBy": "2027-01-02",
-  "odds": 0.97,
+  "odds": 1,
   "assets": [
     {
       "symbol": "NVDA",
@@ -75,6 +75,13 @@
       "at": "2027-01-01T10:01:00Z",
       "note": "Odds 0.95 to 0.97: CBS News (Dec 31) says the bill becomes law on Jan 1 without a signature, after President Trump said on Dec 27 he would not sign it but would let it move forward. Not resolved yet: no confirmation dated after it took effect was found. NVDA 135.3 (HL xyz), a lower low of 133.98 on Dec 31 in a broad fall tied to Iran and oil, not to the bill.",
       "odds": 0.97
+    },
+    {
+      "at": "2027-01-02T07:24:00Z",
+      "odds": 1,
+      "note": "Resolved yes, odds 0.97 to 1. Two reports written after the fact say the act became law on Jan 1 without a signature (Let's Data Science, dated Jan 2; Pomegra). Both are secondary, and no public law number was found. China's Commerce Ministry says it will take countermeasures but has named none, so that risk stays with the rare-earth file. NVDA is 130.66 (HL xyz), under the 131.77 low of the 00Z hour, in a fall it shares with XYZ100 after the strikes on Iran."
     }
-  ]
+  ],
+  "resolvedAt": "2027-01-02T07:24:00Z",
+  "resolution": "Yes. The act became law on Jan 1 2027 without the President's signature (Let's Data Science, dated Jan 2; Pomegra, published about Jan 1). No public law number was found, and one outlet dates the start to Jan 2, 00:00 ET, which has also passed."
 }
