@@ -36,6 +36,7 @@ describe("a mandate", () => {
 import { runInbox } from "../src/desk/inbox-run.ts";
 import { addSetup, newSetup, readInbox, setMode, type ManualSetup } from "../src/desk/inbox.ts";
 import { MANDATES_KEY } from "../src/desk/mandate.ts";
+import { cleanExitPolicy, EXITS_KEY } from "../src/desk/exit-policy.ts";
 import { ROUTINE_KEY_ID } from "../src/agent/env-key.ts";
 import { RESTING_KEY } from "../src/engine/expiry.ts";
 import { deskFixture, T0 } from "./fixtures/mandate-desk.ts";
@@ -69,8 +70,9 @@ describe("the desk inside a mandate", () => {
     expect(await one(d.kv, id)).toMatchObject({ state: "armed", mandate: true, accounts: ["propr-10k"] });
   });
 
-  test("a daily plan with no level to close on waits for the owner", async () => {
+  test("a held daily plan with no level to close on waits for the owner", async () => {
     const d = deskFixture();
+    await d.kv.set(EXITS_KEY, cleanExitPolicy({ hold: "1d", close: "own", trail: "none", fallback: "none", until: "2026-12-31" }, T0));
     await d.kv.set(MANDATES_KEY, mandate());
     const s = newSetup({ ...PLAN, rest: false, invalidation_level: undefined, timeframe: "1d" }, { now: T0, by: "routine", key: ROUTINE_KEY_ID, taken: new Set() });
     await addSetup(d.kv, T0, () => ({ ...s, needsPreview: false, checkDue: null, check: { at: new Date(T0).toISOString(), by: "routine", call: "keep" as const, objection: "thin", why: "w", past: "p", found: [], unknown: [], sources: [], dataAt: new Date(T0).toISOString(), on: s } }));

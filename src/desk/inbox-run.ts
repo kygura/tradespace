@@ -38,7 +38,7 @@ import {
 import { barOpen } from "../charts/settings.ts";
 import type { Bar } from "../types.ts";
 import { firstClose, planGate, FRESH_MIN } from "./plan.ts";
-import { runsExitRule } from "./exit.ts";
+import { isCurrent, readExitPolicy } from "./exit-policy.ts";
 import { endOf, readMandates, stoppedWhy, viewMandates } from "./mandate.ts";
 import { expireTagged, RESTING_KEY, type RestingEntry } from "../engine/expiry.ts";
 import { ROUTINE_KEY_ID } from "../agent/env-key.ts";
@@ -237,7 +237,7 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   why = why + note;
   return {
     ...(s.rest && !market ? { rest: true } : {}), origin: s.conjecture ? "conjecture" : "setup", ...(agentKeyOf(s) ? { key: agentKeyOf(s) } : {}), coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
-    stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : runsExitRule(s) ? { exit: "trail" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), ...(s.stopAtCluster ? { stopAtCluster: s.stopAtCluster } : {}), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), ...(s.conjecture ? { horizonH: s.conjecture.horizonH } : {}), ...(s.timeframe ? { timeframe: s.timeframe } : {}),
+    stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : s.held ? { exit: "hold" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), ...(s.stopAtCluster ? { stopAtCluster: s.stopAtCluster } : {}), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), ...(s.conjecture ? { horizonH: s.conjecture.horizonH } : {}), ...(s.timeframe ? { timeframe: s.timeframe } : {}),
     ...(accounts?.length ? { accounts } : {}),
     trigger: t ? `setup ${s.id}: price ${t.op} ${t.level}` : `setup ${s.id}: market`,
     ...(s.invalidation ? { invalidation: s.invalidation } : {}),
@@ -370,10 +370,12 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         if (await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "cancelled", ...planOver(x, at, why) }, at, why))) out.push(`plan ${s.id} dropped: ${s.check!.objection}`.slice(0, 300));
         continue;
       }
-      // A daily or weekly trade needs the level whose close ends it (exit.ts); without one it waits for the owner.
-      if ((s.timeframe === "1d" || s.timeframe === "1w") && s.invalidationLevel == null) continue;
+      // Held by the owner's exit record: one that ends on a close needs the level, or it waits for the owner.
+      const policy = await readExitPolicy(d.kv);
+      const held = !!policy && isCurrent(policy, now) && (s.timeframe === "1d" || s.timeframe === "1w") && policy.hold.includes(s.timeframe);
+      if (held && policy.close !== "none" && s.invalidationLevel == null) continue;
       const end = Math.max(...m.map((x) => endOf(x)));
-      const armed = await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "armed", mandate: true, armKey: ROUTINE_KEY_ID, accounts: m.map((y) => y.account), expiresAt: iso(Math.min(end, x.expiresAt ? Date.parse(x.expiresAt) : end)), needsPreview: true, nearWakeAt: null, decision: null }, at, `armed inside the mandate of ${m.map((y) => y.account).join(", ")}: the checker keeps it`));
+      const armed = await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "armed", mandate: true, held, armKey: ROUTINE_KEY_ID, accounts: m.map((y) => y.account), expiresAt: iso(Math.min(end, x.expiresAt ? Date.parse(x.expiresAt) : end)), needsPreview: true, nearWakeAt: null, decision: null }, at, `armed inside the mandate of ${m.map((y) => y.account).join(", ")}: the checker keeps it`));
       if (!armed) continue;
       out.push(`plan ${s.id} armed inside its mandate`);
       // The plan it takes over from goes, and so does that one's resting entry.

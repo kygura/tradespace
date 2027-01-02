@@ -53,17 +53,27 @@ bun run mandate end <account>
   Code asks it back when that level trades, its thesis closes, the mandate ends or is spent, or the desk is stopped.
 - The kill switch, the desk's pause and a pause on agents stop all of it.
 
-### Exits on daily and weekly trades
+### The exit record
 
-For a `1d` or `1w` setup that armed itself (`src/desk/exit.ts`). It needs an `invalidation_level`, or it waits for the
-owner.
+One dated record, written on the server and read by code and the routine (`src/desk/exit-policy.ts`). Nothing in it has
+a default, and with no record trades take profit at their targets as usual.
 
-- A take-profit for half rests at the first target. The rest has none.
-- A daily or weekly close past the invalidation level closes what is held. A wick doesn't.
-- After the first target trades, the stop trails behind the chart's last swing. It only tightens.
-- Off auto, each step is a `setup_exit` wake asking the owner.
+```
+bun run exits show
+bun run exits set hold=1d,1w close=own trail=1M fallback=4h:<R>,1d:<R> until=<YYYY-MM-DD> [note="..."]
+bun run exits end
+```
 
-It runs on Propr accounts only. A swing at a liquidation cluster is not stepped past, as it is for a conjecture.
+- `hold`: timeframes whose self-armed trades rest no take-profit. Nothing is sold at a target.
+- `close`: `1d`, `1w`, `own` or `none`. That chart's close past the setup's `invalidation_level` closes what is held. A
+  wick doesn't. Unless `none`, a held plan without the level waits for the owner.
+- `trail`: `1d`, `1w`, `1M` or `none`. The stop moves behind that chart's last swing and only tightens. Months are
+  built from daily bars, and a monthly swing takes at least five months to form.
+- `fallback`: the target, as a multiple of the risk, for a submitted limit setup that names none.
+- `until`: the last day new trades take the record. Held trades keep following the latest one, so `set` changes them.
+
+Off auto, each exit step is a `setup_exit` wake asking the owner. Held trades are Propr accounts only. A swing at a
+liquidation cluster is not stepped past, as it is for a conjecture. Conjecture exits are unchanged.
 
 Limits: conjectures are not restricted by mandates. A spent budget stops new trades and pulls resting entries but
 closes nothing (positions keep their stops). A proposal already in the approval queue can still be approved, and is

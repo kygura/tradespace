@@ -39,9 +39,9 @@ Read each named setup with `GET /api/v1/inbox/<id>` (all live: `GET /api/v1/inbo
 
 Only inside a live mandate. Add `"rest": true` and `invalidation_level` to a limit setup, with no `trigger`: once armed, its limits go out at once and rest, however far from price. `invalidation_level` sits past the nearest entry on the stop's side and is what cancels them: code does that with or without a run. Set `expires_in_hours` (at most 720, default 72); the mandate's end caps it. Revisit every one each run. You can't cancel one yourself.
 
-## Daily and weekly exits
+## Targets and held trades
 
-A `1d` or `1w` setup arms inside a mandate only with `invalidation_level`: the level that breaks its thesis, taken from the thesis and checked against this run's data. Code then takes half at `targets[0]`, closes on a daily or weekly close past that level, and trails the rest behind the chart's swings. On an account not on auto it asks the owner instead (`setup_exit`).
+`targets` are yours. Left out on a limit setup with a `timeframe`, the server takes the owner's `fallbackR` for that chart (a multiple of the risk); with no value, the setup is refused. A `1d` or `1w` timeframe in the record's `hold` rests no take-profit: give it `invalidation_level`, the level that breaks its thesis, from the thesis and this run's data. On an account not on auto, code asks the owner to close or move a stop (`setup_exit`).
 
 ## A stop at a cluster
 
