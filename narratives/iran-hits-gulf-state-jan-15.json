@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "Iran carries out a missile, drone or air strike on the territory of a Gulf Arab state between Jan 1 and the end of Jan 15 2027, New York time, confirmed by that state's government or by two major news outlets",
   "expectedBy": "2027-01-16",
-  "odds": 0.98,
+  "odds": 0.99,
   "assets": [
     {
       "symbol": "BTC",
@@ -45,6 +45,11 @@
       "at": "2027-01-02T00:34:00Z",
       "odds": 0.98,
       "note": "Odds 0.95 to 0.98, nearing: Al Jazeera's live page lists a Saudi civil defence warning in Al Kharj Governorate (read Jan 2 about 00:24Z), so the alert tell shows. TASS, citing the Baghdad Today portal, reports missiles fired at US bases in the Gulf region without naming a base; no Gulf government has confirmed a hit that this run found, so it stays open. Polymarket is at 99.6% by Jan 15 (00:34Z, $35K volume); its rules count targeting, a lower bar than the hit this outcome needs. Brent perp 94.1, its high has only matched 94.77."
+    },
+    {
+      "at": "2027-01-02T01:30:00Z",
+      "odds": 0.99,
+      "note": "Odds 0.98 to 0.99: the UAE sounded a missile alert at about 00:23Z and gave the all-clear minutes later (Gulf News, Jan 2). Khaleej Times' live page (Jan 2) says the UAE puts the sounds heard down to air defence interceptions. It stays open: the reports read give no official origin for the missiles and no impact on the ground. The US embassy there raised its travel advisory to level 4. Polymarket is at 99.3% by Jan 15 ($41K volume). BTC 46,935 is over its 00Z low of 46,384, so the alert brought no new low so far; the Brent perp is at about 94.6 and has still only matched 94.77."
     }
   ]
 }
