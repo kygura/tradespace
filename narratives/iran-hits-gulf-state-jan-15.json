@@ -1,11 +1,11 @@
 {
   "slug": "iran-hits-gulf-state-jan-15",
   "title": "Iran hits a Gulf state by Jan 15",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "Iran carries out a missile, drone or air strike on the territory of a Gulf Arab state between Jan 1 and the end of Jan 15 2027, New York time, confirmed by that state's government or by two major news outlets",
   "expectedBy": "2027-01-16",
-  "odds": 0.99,
+  "odds": 1,
   "assets": [
     {
       "symbol": "BTC",
@@ -65,6 +65,13 @@
       "at": "2027-01-02T08:56:00Z",
       "odds": 0.99,
       "note": "Odds stay 0.99. First confirmed hit on a site in a Gulf state: Qatar's Interior Ministry says a drone attack hit a facility in the Wadi Aba Saleel logistics area, with material damage and no casualties (Gulf News, Khaleej Times and Al Jazeera, all Jan 2). It stays open because neither the ministry nor those three reports name where the drone came from, and the outcome needs Iran as the attacker. Khaleej Times now puts the Dubai debris toll at one dead and 12 injured, up from two. The Hyperliquid Brent perp reached 97.621 in the 08Z hour, level with its 05Z high."
+    },
+    {
+      "at": "2027-01-02T09:33:00Z",
+      "odds": 1,
+      "note": "Resolved yes, odds 0.99 to 1. Qatar's Foreign Ministry condemns renewed Iranian attacks on its territory and on six other states and calls them a flagrant violation (Yahoo News with Al Jazeera, AFP and Reuters, 08:42Z; the state agency WAM carries the same statement, read through search only). With the Interior Ministry's confirmed drone damage at Wadi Aba Saleel, Qatar's government confirms both the hit and the attacker, in two separate statements; neither one ties Iran to that drone by name. New since: QatarEnergy suspended all operations at the Ras Laffan and Mesaieed ports and ordered every vessel out (Türkiye Today, 09:19Z; Marhaba, Jan 2), and one search result says the Interior Ministry later called the threat over. The Hyperliquid Brent perp is at about 96.8, under its 97.621 high, and BTC is about 46,980, over its 00Z low of 46,384, so neither made a new extreme on it."
     }
-  ]
+  ],
+  "resolvedAt": "2027-01-02T09:33:00Z",
+  "resolution": "Yes. Qatar's Interior Ministry confirmed on Jan 2 2027 that a drone damaged a facility in the Wadi Aba Saleel logistics area, and its Foreign Ministry condemned renewed Iranian attacks on Qatari territory the same day. The two statements are read together; neither names Iran as the sender of that drone."
 }
